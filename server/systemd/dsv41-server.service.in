@@ -1,0 +1,25 @@
+[Unit]
+Description=DeepSeek V4.1 Flash server (own engine on six Arc Pro B70 cards; OpenAI API on port 8000)
+After=network-online.target local-fs.target b70-stable-boot.service
+Wants=network-online.target
+RequiresMountsFor=@MODEL_DIR@
+StartLimitIntervalSec=1800
+StartLimitBurst=6
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@KIT@/server
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@KIT@/server/venv/bin/python -I @KIT@/server/server.py
+# SIGTERM goes to the server only: it asks the engine to quit between steps, then exits
+KillMode=mixed
+TimeoutStopSec=240
+Restart=always
+RestartSec=30
+StandardOutput=append:@KIT@/server/logs/service.log
+StandardError=append:@KIT@/server/logs/service.log
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,85 @@
+ckpath-1.patch -- cutting the fixed cost of the guess-check path (DeepSeek V4.1, six cards)
+=========================================================================================
+2026-11-11. Apply from the engine dir:  patch -p1 < /home/steve/dsv41-work/ckpath/ckpath-1.patch
+Patched against the current (uncommitted, tp89) tree; `patch -p1 --dry-run` applies cleanly on copies of those files.
+Files: planning/dsv41-fixtures/own_run_v41.cpp (switches), src/stage2/packet3/backend/backend_sycl_v41_mt.inc,
+backend_sycl_v41_draft.inc, src/stage2/packet3/kernels/sycl_v41.hpp (one new copy kernel, RingCommitN).
+Every switch is OFF by default. With all of them off the engine runs exactly as before (no changed default path).
+
+What the overhead is (one-token check, i.e. no guesses, vs a plain one-token step; tg88 timelines, card busy
+time per check, both on the same card):  plain 10.45 ms busy, check 11.82 ms busy, +1.37 ms. Ranked:
+  1. q_a / kv / mix-dots placement (OWN_MT_RIDE form)           ~546 us  (kv in its own launch ~322; dots in the
+                                                                           router's launch +277; one-token: kv rides
+                                                                           free in q_a's launch, dots in the norm +0.7/layer)
+  2. attention mix finish beside the q_a/kv norms                ~171 us  (8.2 vs 3.9 us per layer)
+  3. expert-major grouping at M = 1 (ExpertGroupM + RoutedU)     ~179 us  (40 x 3.65 + 32)
+  4. block exchanges (XchgPushM + XchgP + longer pull waits)     ~114 us
+  5. small per-token M forms (HcPostPrePM, SwigluBothSM, ...)    ~104 us
+  6. check-only work (injection ~85, features ~4, argmax same)    ~89 us
+  7. attention M wrappers                                         ~20 us  (+~117 us that was only a longer context
+                                                                           in the check timeline, not a real cost)
+  8. outside the check: the next draft's 43 ring moves           ~100 us  + the draft's embed wait 10-30 us
+  host side: ~0.25-0.35 ms of the 1.9 ms gap is not card time (thread hand-offs; same for plain steps).
+At M = 2 the kv launch (245 us), finish+norms (329), the norm (601) and ExpertGroupM (164) barely move: items
+1-3 are fixed costs of every small check, not only of the empty one.
+
+Switches
+--------
+OWN_CK1=1          A check of the anchor alone (no guesses, ~28 % of code rounds) runs the PLAIN one-token step's
+                   code (tp_card_step's embed / tp_phase / tp_head on the one-token buffers) plus the check's own
+                   work: the draft's features at layers 37-39 (the same StreamMeanM at m = 1) and the draft's
+                   injection of this position (the same dr_inject at n = 1), written straight to its window slot.
+                   commit_block(1) then has nothing to move (no staged rows), so the next draft skips its 43 ring
+                   moves. Needs OWN_DEV_INDEX=1 (the default); otherwise it falls back to the block path.
+                   Expected: zero-guess check 12.8 -> ~11.0 ms, plus ~0.1 ms off the next draft: up to ~1.8-1.9 ms
+                   per empty round, ~0.5 ms per round on average for code.
+                   Bit-identical because: the target's work IS the plain step (the gates already prove plain steps
+                   after block steps, and the plain step leaves the same state: ring row pos%128 = WindowAppendP's
+                   row, compressed rows/tlen, the ratio-2 carried state in slot 0/1 the block path reads and
+                   writes the same way); the argmax is tp_argmax's order-free rule over the same logits; the draft's
+                   rows use the same kernels at n = 1 as the check's own injection, and DraftKvRows unstaged
+                   applies the same bf16 conversion that staged + RingCommitM's pure copy gives. One-token checks
+                   always keep their token, so staging buys nothing there. With OWN_HEAD_CQ the argmax readback
+                   goes on the copy queue (waiting on the argmax launch) and the injection follows on the card's
+                   queue, as in the block form.
+OWN_MT_RIDE_MIN=m  OWN_MT_RIDE only for blocks of >= m tokens; smaller blocks put the mix dot rows back in the
+                   norm launch (the OWN_MT_RIDE=0 form, which the gates already ran). Try m = 7 (checks off, prompt
+                   blocks keep it). Expected up to ~200-280 us per small check (router launch 15.7 vs 8.8 us at
+                   M = 1); MEASURE at M = 2..6, it can lose.
+OWN_MT_KVPAIR=1    q_a's rows and kv's rows (+ the dot rows when riding) in ONE launch (the one-token step's pair).
+                   Only when both are packed, same type and width, and dense_m would run plain DenseRowsG for both
+                   (no row blocks, no W16/TGW forms); else the old two launches. Expected ~150-300 us per small check.
+                   Bit-identical: RowsPair dispatches by row index; every row runs the same rowg<G> on the same input.
+OWN_MT_FIN_QB=1    The attention mix finish rides in q_b's launch (where the one-token step has it) instead of
+                   beside the q_a/kv norms; q_b's own rows keep their form. Expected ~150-170 us per small check.
+                   Bit-identical: the finish is one sub-group's code wherever it runs; nothing between the two
+                   launches reads its outputs (first reader is the post-attention mix in phase 3).
+OWN_MT_EU_MIN=m    OWN_MT_EU (expert-major routed rows + ExpertGroupM) only for blocks of >= m tokens; smaller ones
+                   use the slot-major kernels (the OWN_MT_EU=0 form). Expected up to ~150-180 us at M = 2; at M >= 3
+                   expert-major may win it back. MEASURE m = 2, 3, 4, 7.
+                   Bit-identical: a slot's sums do not depend on its group (the OWN_MT_EU design rule).
+OWN_RING_ONE=1     commit_pending's 43 RingCommitM launches (40 target rings + 3 draft rings) as one RingCommitN
+                   launch. Expected ~95 us per round that kept a guess. Bit-identical: a pure copy, same rows, same
+                   condition (rows past the last 128 skipped), source and destination rows never overlap.
+OWN_DR_NOWAIT=1    The draft step's embed does not wait for the card (the check's leftover injection and ring
+                   moves may still run). Nothing on the host is read by those launches (token rows are on the card,
+                   the [1,0,0,0] weights are a static array or OWN_PRE_K's kernel). Expected 10-30 us per round.
+                   Bit-identical: changes no launch, only when the host submits.
+
+Not done: fusing the injection's launches (~20 us), reordering OWN_HEAD_CQ (the host is ahead of the card).
+
+Status: syntax check PASSED 2026-11-11 (23 s, no new warnings: 794 warning lines with and without the patch):
+  cd /home/steve/dsv41-work/ckpath/b && icpx -fsycl -fsyntax-only -std=c++20 -I planning/dsv41-fixtures -I src planning/dsv41-fixtures/own_run_v41.cpp
+Not built for the card and not run: the main thread's gate does both.
+
+What the gate must cover (all with traces / answers / OWN_SPEC_LOG kk and n columns identical to the switch off):
+  - OWN_CK1=1 on code, analysis and the 3K document, prompt blocks 16 and 256, OWN_SPEC=5 tau 0.5;
+    with and without OWN_HEAD_CQ=1; with OWN_ENG_LATE=1 and OWN_ENG_EARLY=1 variants; the n-gram path
+    (OWN_SPEC_NGRAM=3); and all-empty rounds (OWN_SPEC_TAU=1.01: every round is a one-token check) -- that run
+    must also equal a plain decode (OWN_SPEC=0) token for token.
+  - OWN_MT_KVPAIR / FIN_QB / RIDE_MIN / EU_MIN at M = 2..6 checks AND prompt blocks of 16 / 256 (they apply to every
+    block step); RING_ONE and DR_NOWAIT with guesses kept.
+  - Speed: check ms by kk from OWN_SPEC_LOG (kk = 0 for CK1), code + analysis rounds/s.
+Also flagged: with NEW + OWN_HEAD_CQ the 6-token check got slower in tg88 (code 28.81 vs 26.49 ms, analysis 28.01
+vs 25.97). And OWN_TP_SPIN_US > 0 (card threads spin instead of sleeping between steps) may take some of the
+~0.3 ms host hand-off off every step and check; untested here.

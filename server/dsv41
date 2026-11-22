@@ -1,0 +1,14 @@
+#!/bin/bash
+# dsv41: control the DeepSeek LAN server.  dsv41 status | restart | stop | start | logs | test
+U=dsv41-server.service
+D=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+case "${1:-status}" in
+  status)  systemctl status $U --no-pager -n 0 | head -5; echo; curl -s --max-time 5 http://127.0.0.1:8000/health | python3 -m json.tool 2>/dev/null || echo "server not answering on port 8000";;
+  restart) sudo systemctl restart $U && echo "restarting; the model takes about a minute to load (dsv41 status)";;
+  stop)    sudo systemctl stop $U && echo stopped;;
+  start)   sudo systemctl start $U && echo "starting; the model takes about a minute to load (dsv41 status)";;
+  logs)    tail -n ${2:-40} $D/logs/server.log; echo "--- engine: $(ls -t $D/logs/engine-*.log 2>/dev/null | head -1)"; tail -n 15 $(ls -t $D/logs/engine-*.log 2>/dev/null | head -1) 2>/dev/null;;
+  test)    curl -s --max-time 600 http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
+             -d '{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"Say hello in five words."}],"enable_thinking":false,"max_tokens":40}' | python3 -m json.tool;;
+  *) echo "usage: dsv41 status|restart|stop|start|logs [n]|test"; exit 2;;
+esac

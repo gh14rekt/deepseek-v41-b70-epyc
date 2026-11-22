@@ -1,0 +1,319 @@
+draft/ -- what the DSpark draft costs per guessing round, how to make it cheaper, and which guess rule wins
+=========================================================================================================
+2026-11-11. DeepSeek V4.1 Flash, own SYCL engine, six B70 cards (OWN_TP=6), tg89 build (tp89) + the tg90 tree.
+CPU-only study: nothing was run on the cards and nothing was compiled. Data: runs/tg89 (tl_ck.txt check timeline,
+gprof_all.log, *_a88-spec.txt guess logs), runs/p80, data/dsv41-bringup-20261109 round18-e67 / e80 profiles,
+tools/perf, the engine source (backend_sycl_v41_draft.inc, _mt.inc, backend_sycl_v41.hpp, kernels).
+
+IN PLAIN WORDS
+--------------
+* The draft takes 2.2 ms of each 19.3 ms round (code prompt). The check takes the other 17.1 ms. Even a draft
+  that cost nothing would only lift code from ~119 to ~134 tok/s. The draft is worth trimming, but it is not
+  the road to 200.
+* The three best draft fixes together save about 0.45-0.55 ms per round (about +3 tok/s on code):
+    1. Score only ~50,000 likely tokens in the draft's last step instead of all 129,280:  -0.33 ms, +1.6-2.1 tok/s
+       (OWN_DR_VOCAB; the draft misses ~0.3-0.7 % of the guesses it would have got right; the answers do not
+       change because the check decides).
+    2. Use the faster matrix kernels (already built for the checks, OWN_MT_WS) in the draft too:  -0.21 ms,
+       +1.3 tok/s, and the guesses come out bit-for-bit the same (OWN_DR_WS). About -0.06 ms once fix 1 is on,
+       unless the fast kernel's row rule is widened to the smaller head.
+    3. Small trims to the draft's token-by-token chain (anchor passed directly, etc.):  -0.03-0.1 ms, +0.2-0.6.
+  The tg90 switches OWN_RING_ONE + OWN_DR_NOWAIT already cover another ~0.1-0.13 ms.
+* The biggest free win is the guess rule: check guesses while the running product of the draft's confidences
+  stays >= 0.34 instead of 0.5 (OWN_SPEC_TAU=0.34). Code 118.5 -> ~123 tok/s, analysis 131 -> 133, 3K 122 -> 123.
+* For 200 tok/s, the check must get cheaper. Roughly, the empty check must come down to the plain step (~10 ms,
+  from 12.6 today), and each extra guessed token must cost ~1 ms to check instead of 2.8 ms. The draft must also
+  stay under ~1 ms. With those numbers the model gives code 202, analysis 222 and 3K 199 tok/s.
+
+Patch: draft-head-1.patch (every new behaviour behind an OWN_* switch that is off by default; nothing compiled).
+
+
+1. WHERE THE DRAFT'S 2.2 MS GOES (one round, code prompt)
+---------------------------------------------------------
+  part                                         ms/round   how measured
+  ring moves before the draft (commit_pending)   ~0.10    43 RingCommitM launches (ckpath README; OWN_RING_ONE)
+  embed + its host wait                          ~0.02-0.03 (OWN_DR_NOWAIT removes the wait)
+  3 draft stages                                 ~1.30    ~430 us each on card 2: dense rows ~155, experts ~88,
+                                                          norm+dots 2 x 24.5, finishes 16, attention ~19,
+                                                          4 exchanges ~10-25 each (p80 / e80 / tl_ck forms)
+  head (output rows + Markov chain)              ~0.64    head gemv 0.395 (21,547 Q6_K rows x 5 tokens, GR<3,4>;
+                                                          e80 draft-cycle profile 369 us) + 5 chain rows x ~45 us
+  host bubbles + thread hand-offs                ~0.1-0.2 pageable anchor copy, final copies + wait, tp_go/tp_join
+  total                                          ~2.2     OWN_SPEC_LOG draft column: 2.20 / 2.22 / 2.21 ms
+
+Which cards: all six. Copied on every card: q_a, kv, router, hyper-connection fn, markov_w1. Split by head group
+(whole groups of 8 heads): q_b, o_a. Cards 2 and 5 hold 16 heads, the others 8, so cards 2 and 5 do ~36 us more
+per stage (q_b 52 vs 28, o_a 28 vs 16). That is ~0.11 ms per round, and every other card waits for it at the
+next exchange. Split by rows: o_b, experts, shared expert, fc. Split by vocabulary (~21,547 rows per card): the
+head and markov_w2.
+
+Launches and exchanges per round: ~178 launches, 17 card-to-card exchanges (~36 launches and 3.4 exchanges per
+guessed position).
+  - 43 ring moves.
+  - Embed: 10 launches.
+  - DraftIdx: 1.
+  - Each stage: 30-31 launches and 4 exchanges:
+      P0 norm+dots pair, q_a, kv, finish+norms, q_b, rope
+      P1 kv rows, score, softmax, out, o_a, exchange
+      P2 o_b, exchange
+      P3 HcPostPrePM, norm+dots, router, RoutePM, finish, shared gate, shared up, ExpertGroupM, routed gate+up,
+         Swiglu, exchange
+      P4 routed down, shared down, MoeCombine, exchange
+      P5 HcPostPrePM
+  - Head: NormRows, gemv, an anchor copy, then 5 x (MarkovAdd, ArgmaxP1OM, DraftBest, DraftSumExp, exchange,
+    DraftPick), then 2 copies back to the host.
+  The p80 RoutePM time (21.9 us) is from tp79, which had a 256-expert bug and no two-stage route_q. The current
+  value is probably 5-9 us.
+
+Weight bytes read per round, per card: ~430 MB.
+  - Stages ~264 MB: per stage ~16 MB copied + 24-34 MB split + ~38 MB experts (~12 distinct experts x 3.13 MB).
+  - Head: 90 MB.
+  - markov_w2: 11 MB x 5 rows.
+  At ~550 GB/s that is a ~0.78 ms floor, so the draft runs at ~2.8x its byte floor. The gap is launch and
+  exchange count, small grids and the chain's serial steps, not bytes.
+
+Host waits:
+  - the embed wait (OWN_DR_NOWAIT)
+  - qs.memcpy(dprev, dr_toks, 4) from pageable host memory before the chain. It blocks until the queue drains
+    (tg87 precedent); ~10-30 us bubble (OWN_DR_ANCHOR_ARG below).
+  - the final two copies + twait
+  - two thread hand-offs per round. The draft -> check hand-off is exposed: ~40-130 us (tg90 tests
+    OWN_TP_SPIN_US).
+
+"The draft on one card" is not possible, and it would not be faster:
+  - The draft is 7.98 GB (experts 7.2 GB), and the cards have 2.2-2.6 GiB free each.
+  - On one card a round would read ~6 x 380 MB + 48 MB = ~2.3 GB, which is >= 4.2 ms at 550 GB/s, against
+    2.2 ms today.
+
+
+2. FIXES, RANKED (ms per round; tok/s on code at +6.5 tok/s per ms off the draft, tau 0.5)
+-------------------------------------------------------------------------------------------
+ #  fix                                   switch                      ms/round     tok/s code  guesses
+ 1  candidate-vocabulary head             OWN_DR_VOCAB (patch)        -0.33        +1.6-2.1    -0.3..0.7 % kept
+ 2  weight-stationary rows in the draft   OWN_DR_WS=1 (patch)         -0.21 alone  +1.3        bit-identical
+                                                                      (-0.06 with #1)
+ 3  chain trims                           OWN_DR_ANCHOR_ARG=1 (patch) -0.01-0.03   +0.1-0.2    bit-identical
+                                          + designs below             -0.03-0.07   +0.2-0.4
+ 4  one token group for the rest of the   OWN_DR_TGW=5 (patch)        0 .. -0.1    0 .. +0.6   bit-identical
+    draft's dense rows                                                (uncertain; watch the check's clocks)
+ 5  draft heads balanced over the cards   OWN_TP_HEADS_DR=1 (exists)  -0.02-0.035  +0.1-0.2    differs (heads split)
+ 6  fc injection in the light cards'      (design only)               ~-0.06-0.1   +0.4-0.6    same
+    check idle time                                                   (of the check)
+ 7  draft + check as one card task        (design only)               -0.05-0.1    +0.3-0.6    same
+ -  already in tg90: OWN_RING_ONE (~-0.095), OWN_DR_NOWAIT (-0.01-0.03), OWN_TP_SPIN_US (hand-offs)
+ -  closed: draft skipping after a zero-guess round. It is a wash (+1-2 tok/s at best, only with a ~10 ms
+    one-token check, else worse). FP32 HcDots in the draft would save ~0.07 ms but changes the draft's values;
+    no gain over #1-2, so it is not in the patch.
+
+Totals: #1 + #2 + #3 ~ -0.45-0.55 ms (+3 tok/s on code). With tg90's ring/no-wait the draft goes from ~2.2 to
+~1.55-1.65 ms. Free draft (the ceiling): code 133.6 tok/s.
+
+#1 OWN_DR_VOCAB: the draft's head over a candidate vocabulary.
+  - Each card gets a packed copy of ~1/6 of the candidate output.weight rows, round-robin in id order and
+    ascending, so tie rules are unchanged. It also gets the matching markov_w2 rows.
+  - The head gemv, Markov bias, argmax and sum-exp then run over ~8.4K rows per card instead of 21.5K:
+      gemv ~395 -> ~165 us
+      chain per row ~45 -> ~26 us (MarkovAdd 19 -> ~8, argmax 4 -> ~2.5, sum-exp 7 -> ~3.5; the exchange,
+      DraftBest and DraftPick stay the same)
+  - A token outside the set is never guessed, and the confidence becomes "probability within the set". The
+    check is unchanged, so the answers are too.
+  - Why not "top base logits, then add the Markov bias": the bias is large (std 4.2 logits, max - median ~19,
+    markov_bias.py). A token far down the base logits can end up on top, so the bias must be applied to every
+    candidate row, as the patch does.
+  - Choice of set (cover_freq.py; answers from runs/tg89 *_a88 and runs/e57 *_plain, 2,816 tokens; "lost" =
+    kept guesses that would have been lost, from the a88 guess logs; + prompt ids in all rows):
+      set (ids)                             outside the set  kept lost  prose outside
+      corpus top 16,384                     7.1 %            4.4 %      18.8 %
+      corpus top 32,768                     2.5 %            0.5 %       9.0 %   <- fails on prose
+      cand-c16k-dict (41,235)               2.0 %            2.4 %       2.7 %
+      cand-c24k-dict (45,445)               1.5 %            0.9 %       1.8 %
+      cand-c32k-dict (49,897)               0.8 %            0.3 %       0.8 %   <- recommended
+      cand-c32k-dict + the answer's earlier 0.5 %            0.3 %       0.8 %   (not in the patch: rows would
+        tokens                                                                    be added at run time; ~no gain)
+    The corpus (build_freq.py: repo .md/.py/.sh, the python3.12 stdlib, /usr/share/doc; 9.4M tokens, 37,149
+    distinct ids) is technical. Everyday words (" childhood", " sea", " lamp") were missing, which is why
+    prose failed. The fix was adding every /usr/share/dict word that is one token (" word", " Word", "word":
+    32,204 ids, 15,003 new).
+  - Lowest-id sets are useless: 14.8 % of code tokens fall outside the lowest 32K ids.
+  - The ids also cannot simply stay in each card's own vocabulary slice: card 0's slice holds 10.9K of the top
+    32K, so card 0 would set the pace. That is why the patch builds round-robin copies.
+  - Cost: ~40 MB per card, plus a few seconds at load (reads ~50K rows through the weight table's file mapping).
+
+#2 OWN_DR_WS: dense_m keeps the weight-stationary forms (OWN_MT_WS, WsTab) out of draft steps. WsTab already lists
+  two draft shapes at 5 tokens:
+  - the full head (Q6_K 5120 cols, >= 16,384 rows): bench 385 -> 232 us
+  - q_b (Q8_0 1280 cols, 4,096-8,192 rows): 49.3 -> 29.5 us, ~-19 us on the 16-head cards per stage
+  The forms give the same sums bit for bit, so the guesses are unchanged. Gain: ~-0.15 (head) - 0.06 (q_b x 3)
+  = -0.21 ms.
+  With #1 the head has ~8.4K rows. That is under WsTab's 16,384-row head rule, so the head keeps GR<3,4> and
+  only q_b gains. Benching WfK5R2 at ~8.4K rows (bench_dense_ws) and widening the rule if it wins would add
+  ~-0.06 ms.
+
+#3 chain trims:
+  - OWN_DR_ANCHOR_ARG=1 (patch): row 0's Markov bias takes the anchor as a kernel argument (MarkovAddA), so the
+    pageable 4-byte copy and its queue drain are gone. ~10-30 us.
+  - Designs, not in the patch:
+    (a) Sum-exp off the chain: each row keeps its own logits buffer, so the 5 rows' DraftSumExp and confidence
+        can run after the loop in one launch + one exchange. ~20-30 us with the full head, less with #1.
+    (b) Early exit: a device flag set by DraftPick once the running product < tau. The later rows' kernels
+        return at entry, but the exchange still runs. ~70 us with the full head (1.8 rows per round wasted on
+        code), only ~15 us with #1. It conflicts with (a).
+
+#4 OWN_DR_TGW=g (patch): in a draft step every plain dense launch with token groups uses TGW's one-group form, so
+  the weights are read once for 5 tokens instead of twice (G3). The sums are the same (rowg is per token).
+  - e67 (the old head-only form): the draft gained 0.12 ms, but the checks lost 0.5 ms, said to be the 230 W
+    cards' clocks.
+  - A draft-only switch separates the two effects. Keep it only if check ms does not move.
+  - WS (#2) runs before it, for the shapes WS covers.
+
+#5 OWN_TP_HEADS_DR=1 with an OWN_TP_HEADS split (existing switch): it removes part of cards 2/5's +36 us per stage
+  but adds pair exchanges. Net ~20-35 us; measure it.
+
+#6 The fc projection of the block's features (15360 -> 5120, the inject tail of 95-185 us after each check) could
+  run for all block rows on the four light cards during layers 40-42's waits (they idle ~0.6 ms per step), and
+  commit only the kept rows. Complex.
+
+#7 The host decides the guess count between draft and check. On the device each card has the same confidences,
+  so a device-side tau rule plus building the check block on the cards would remove one hand-off. Intrusive.
+
+
+3. THE PATCH: draft-head-1.patch
+--------------------------------
+Against the current repo working tree (12d8d21cd + uncommitted tp90 changes = /home/steve/dsv41-work/src90 for
+these files). Checked with `git apply --check` in the repo and `patch -p4 --dry-run -d src90`. Not compiled.
+  Apply from the repo root:   git apply /home/steve/dsv41-work/draft/draft-head-1.patch   (or patch -p1)
+  Apply from the engine dir:  patch -p4 < /home/steve/dsv41-work/draft/draft-head-1.patch
+Files:
+  - planning/dsv41-fixtures/own_run_v41.cpp
+  - backend/backend_sycl_v41_draft.inc
+  - backend/backend_sycl_v41_mt.inc
+  - kernels/sycl_v41_draft.hpp (two new kernels: MarkovAddA, DraftBestMap)
+
+Switches (all off by default; with none set the engine runs exactly as before):
+  OWN_DR_VOCAB=<file>     Lines of "id [count]", most useful first. Recommended file:
+                          /home/steve/dsv41-work/draft/vocab/cand-c32k-dict.txt (49,897 ids).
+                          The fixture adds the prompt's ids and calls be.dr_vocab_set(ids) after the upload; it
+                          prints "draft vocabulary: N ids ... -> a .. b rows per card".
+  OWN_DR_VOCAB_N=n        Use the file's first n ids (default 32768; pass 60000 for the whole recommended file).
+  OWN_DR_VOCAB_PROMPT=0   Do not add the prompt's ids.
+  OWN_DR_WS=1             OWN_MT_WS's WsTab forms in draft steps too (independent of OWN_MT_WS).
+  OWN_DR_ANCHOR_ARG=1     Row 0's Markov bias with the anchor as a kernel argument (no host copy).
+  OWN_DR_TGW=g            Draft steps: plain dense launches in token groups of g (1-6), no row blocks.
+Code notes:
+  - dr_vocab_set packs rows with pk41::pack_row from the mapped GGUF rows, the same bytes the upload packs.
+  - It refuses a head that is not packed Q6_K [vocab x 5120] or a markov_w2 that is not BF16 [vocab x 256].
+  - It allocates its own logits/argmax buffers ([5][n], [5][G]), drops duplicates and out-of-range ids, and can
+    run only once.
+  - dr_head runs the head gemv with the same kernel gemv_m would pick (dense_m + GemvQ6KP<20>) on the copy, then
+    ArgmaxP1OM over the local rows (none = n). DraftBestMap maps the best local row to its token id, which keeps
+    the lower-id tie rule because the rows ascend, and maps none to vocab. DraftPick is unchanged.
+
+WHAT MUST BE TESTED (six-card, after the tg90 gate; prompts code / analysis / p3k, plus prose for #1)
+  T0 Patched build, no new switch: answers SAME AS the plain run. OWN_SPEC_LOG guess logs must be identical to
+     the unpatched tp90 build (c1..c5 to the printed digits, k and kept per round), with draft ms within noise.
+  T1 OWN_DR_WS=1: guess logs identical to T0 (same sums). Draft ms about -0.2. Check ms unchanged: compare the
+     check column and telemetry clocks, since e67 saw checks slow down. SAME AS plain.
+  T2 OWN_DR_ANCHOR_ARG=1: guess logs identical to T0. Draft ms -0.01..-0.03.
+  T3 OWN_DR_TGW=5 (and 3): guess logs identical to T0. Draft ms; check ms must not rise (clocks).
+  T4 OWN_DR_VOCAB sanity: a file with every id (seq 0 129279) and OWN_DR_VOCAB_N=129280 should give 21,546-21,547
+     rows per card. Guesses, k and kept per round must be identical to T0. Confidences may differ in the last
+     digits, because a card's sum-exp order changes. Any different guess means the id mapping is wrong.
+  T5 OWN_DR_VOCAB=/home/steve/dsv41-work/draft/vocab/cand-c32k-dict.txt OWN_DR_VOCAB_N=60000:
+     - answers SAME AS plain on code, analysis, p3k and prose, also with OWN_PROMPT_BLOCK=16 and 256
+     - "rows per card" ~8.3-8.4K
+     - draft ms about -0.33
+     - tokens per round within ~1 % of T0 (expect -0.3..-0.7 % of kept guesses; prose is the risk case)
+     - free card memory at load ~40 MB lower per card; load time + < 3 s
+     Then T5 + OWN_DR_WS=1 + OWN_DR_ANCHOR_ARG=1 together.
+  T6 (existing switches) OWN_SPEC_TAU=0.34 and 0.40: expect code +4.5, analysis +1.3, p3k +1.5 tok/s vs 0.5.
+     Also OWN_TP_HEADS_DR=1 with the OWN_TP_HEADS split the checks use, and OWN_MT_TGR_DRAFT=0 (does the draft
+     gain from 4-row blocks at all).
+
+
+4. THE GUESS POLICY MODEL (policy_model.py -> policy_model.out)
+---------------------------------------------------------------
+Model: tok/s = tokens per round / (draft + check(k)).
+  - tokens = 1 + kept.
+  - check(k) = the log's median check ms for k guesses, or the fit F + s*k:
+      code F 12.58, s 2.78 ms
+      analysis F 12.68, s 2.79 ms
+      p3k F 13.83, s 3.04 ms
+  - Today's medians for code by k: 12.4 / 15.5 / 18.1 / 20.3 / 24.0 / 26.5 ms.
+  - Draft 2.2 ms.
+Rules are replayed on the logged rounds (code 223, analysis 180, p3k 95). First order: later rounds are taken
+as they were logged.
+
+Assumptions for unchecked positions. A position the run did not check is scored with a(c): the chance a guess
+with confidence c is right, given every earlier guess was right. It is fitted on the observed positions:
+  conf bin    0.548  0.654  0.755  0.850  0.926  0.973  0.998
+  kept share  0.581  0.627  0.688  0.825  0.847  0.906  0.990
+The draft is overconfident from 0.6 to 0.97 (by up to 0.08) and about right below 0.6. No position below c = 0.5 was ever
+checked (tau 0.5), so three variants are reported:
+  - cal: a(c) = 1.06 c
+  - raw: a(c) = c
+  - low: a(c) = 0.6 c
+Other limits:
+  - The draft makes 5 guesses at most.
+  - A cheaper check is assumed not to change which guesses are right.
+
+(1) What 1 ms is worth, in tok/s (tau 0.5 kept / tau re-chosen):
+                              code           analysis       p3k
+  zero-guess check F -1 ms    +6.5 / +6.1    +6.3 / +6.1    +5.4 / +5.2
+  per-guess cost s -1 ms      +11.0 / +16.2  +16.6 / +19.7  +12.8 / +15.4   (re-chosen tau 0.20 / 0.32 / 0.28)
+  draft -1 ms                 +6.5 / +6.1    +6.3 / +6.1    +5.4 / +5.2
+So 1 ms off the per-guess cost is worth 2-3x 1 ms off the fixed cost or the draft, provided the rule is re-tuned
+to check more guesses.
+
+(2) Which rule wins (tok/s, replay, cal):
+  today (tau 0.5)                     code 119.0   analysis 131.9   p3k 121.8
+  best fixed k (k=3)                  116.3        124.0            113.3   <- every fixed k loses
+  running product >= tau, best tau    123.0 (0.34) 133.2 (0.34)     123.3 (0.32)
+    pessimistic ("low")               119.9 (0.40) 132.3 (0.48)     122.4 (0.38)
+  product of calibrated a(c)          122.7        133.2            123.4   <- no better than the raw product
+The running-product rule stays the right shape. Only its threshold should move, and it follows a simple law:
+  tau* ~ (tokens per ms) x (ms per extra guess) = tok/s x s / 1000
+Today that is 0.1185 x 2.78 = 0.33. Cheaper fixed costs raise tau*; a cheaper per-guess cost lowers it.
+  scenario (best tau)                 code           analysis       p3k
+  F -2 ms                             135.5 (0.34)   145.3 (0.68)   130.4 (0.54)
+  s 2.8 -> 1.5 ms                     144.9 (0.18)   158.8 (0.26)   145.5 (0.20)
+  F -2 and s 1.5                      161.7 (0.20)   176.5 (0.32)   160.9 (0.28)
+  ... and draft -0.6 ms               167.6          182.8          166.4
+  F = 10.0, s 1.5, draft 1.0          180.5          196.6          178.3
+  F = 10.0, s 1.0, draft 0.8          202.5 (0.18)   221.7 (0.26)   198.9 (0.16)
+
+(3) Reaching 200 tok/s. The largest fixed cost per round (draft + zero-guess check, ms) that still gives 200,
+with the best tau:
+  per-guess cost s     2.8    2.0    1.5    1.0    0.5
+  code                 6.96   8.40   9.53   10.97  12.65
+  analysis             7.86   9.43   10.85  12.47  14.35
+  p3k                  7.55   9.12   10.46  11.97  13.78
+The zero-guess check cannot be cheaper than the plain step (~10.0 ms). So for code, 200 tok/s needs
+s <= ~1.0 ms per extra guess AND the draft <= ~1 ms, or a plain step faster than 10 ms. Today s ~ 2.8 ms is
+near a no-overlap floor for the routed experts (~2.4 ms per extra token on card 2). Getting it down means
+cheaper expert kernels for 2-6 tokens, or more overlap of different tokens' experts.
+
+Draft skipping after a zero-guess round:
+  - Code has 62 such rounds; 42 % of their next rounds are also zero-guess.
+  - Skipping and running a one-token check instead gives 116.3 / 118.8 / 120.7 tok/s at a 12.4 / 11.0 / 10.0 ms
+    one-token check, against 119.0 base.
+  - It only pays if the one-token check is ~10 ms (i.e. OWN_CK1 hits the plain step). Analysis and p3k gain
+    even less.
+
+
+5. FILES (all in /home/steve/dsv41-work/draft)
+----------------------------------------------
+Run Python with ~/.venvs/vllm-xpu/bin/python -I. These scripts are read-only on the data and use CPU only.
+  draft-head-1.patch           the patch (section 3)
+  patchwork/a, patchwork/b     the four files before / after the patch (b = the patched copies)
+  policy_model.py / .out       the guess-policy model (section 4); usage in its docstring
+  cover_freq.py / .out         candidate-set coverage + kept guesses lost (--ns=N1,.. ; N past the list = all)
+  cover_dict.out               the same for the dictionary-augmented sets
+  build_freq.py                vocab/freq.txt ("id count", most frequent first) from a local corpus + tokenizer
+  vocab/freq.txt               37,149 corpus ids by frequency
+  vocab/cand-c{8,16,24,32}k-dict.txt   corpus top-K + one-token dictionary words (36,730 / 41,235 / 45,445 / 49,897)
+  vocab_cover.py               lowest-id coverage (why id ranges do not work)
+  markov_bias.py               the Markov bias's size (why "top-T base logits first" is unsafe)
+  tl_dump.py                   one check's launches on one card (device clock) from tl_ck.txt
+  tl_ckinfo.py                 per check: block size, launches, spans, inject tail, device/host gap between checks
+  tl_kern.py                   per-launch times of kernels matching a regex
+  tl_mform.py                  mean dense-kernel time by block size M (cards 0 and 2)

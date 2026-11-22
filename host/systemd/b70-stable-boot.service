@@ -1,0 +1,13 @@
+[Unit]
+Description=B70 stable mode: every card's root link at Gen4 x16, the cards' audio functions kept awake
+After=systemd-modules-load.service systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/b70-stable/b70-stable-boot.sh
+RemainAfterExit=yes
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,378 @@
+attn wa-1 / wa-2 (2026-11-11): the block window append inside the check attention launch (OWN_ATT_WA, opt-in)
+=========================================================================================================
+STATUS (19:56):
+- wa-1 is in the repo (tp99, 184e62c52): OWN_ATT_WA=1. tg99: all 11 WA trace arms TRACE_IDENTICAL + IDS40_SAME.
+- wa-2 (wa/wa-2.patch, 156 lines, on top of 184e62c52's tree, `git apply --check` passes, not applied) adds
+  OWN_ATT_WA=2: the same kernels, chosen per shape from a card-3 table. Backend only, plus the bench.
+- Its bench is built (own_run_v41 syntax compile OK) and passes bitwise on card 3 at M 2/3/5/6 on all 16 slot
+  counts. It is timed directly (WA_TF=6, out-w6a / w6b).
+
+What it changes
+---------------
+- Today, every check of M >= 2 tokens (the mt_small block path) launches WindowAppendM before the attention,
+  once per layer: 2.24-2.31 us x 40 = 90-93 us per check in the six-card timelines (1.5-1.8 us on card 3 alone).
+- OWN_ATT_WA=1 (wa-1): for blocks of up to 8 tokens where OWN_ATT_T runs, WindowAppendM's work moves into the
+  attention launch:
+  - one launch (SparseOutF) where att_f_on picks it (M <= 4, or <= 160 / >= 640 slots);
+  - otherwise the score launch (SparseScoreT), with SparseOutJE after it unchanged.
+- OWN_ATT_WA=2 (wa-2): per (heads 16 / 12 / 8, M, slots) one of three choices, from backend att_wa_form's table:
+  - 'F': the one launch with the append;
+  - 'T': the score launch with the append;
+  - '-': no WA (WindowAppendM, then att_f_on's form).
+  - The choice is whichever was faster than WindowAppendM + today's form by >= 0.25 us per layer on card 3.
+- Blocks over 8 tokens (prompt reading), OWN_ATT_T=0 and OWN_ATT_WA=0 (the default) keep WindowAppendM and
+  production's kernels.
+- The same values land in the same places, bit for bit:
+  - ring rows 128 + t;
+  - the lists, entries 0 .. 127 + nc of token t;
+  - out, ry and attn_w.
+- How the launch avoids reading what it writes (the a2 lesson):
+  - the lists come from WindowAppendM's own formulas and cidx (att_wa_win / att_wa_c);
+  - the block's own key rows (window entries 127 - t .. 127) are converted from kv where they are read
+    (bf16b(rd(kv)), WindowAppendM's bits), never loaded from the ring;
+  - the ring rows and lists are stored at the end of the output work-groups (SparseOutF), or in each token's
+    first tile (SparseScoreT, read only by the next launch);
+  - nothing in the launch reads them, so no hand-over or fence is needed for them. The scores' hand-over is
+    a2's, unchanged.
+- Files:
+  - wa-1: src/stage2/packet3/kernels/sycl_v41_attn.hpp (SparseScoreT / SparseOutF WA flag), backend_sycl_v41.hpp
+    (opt att_wa, score_ta, out_f<NI, WIN, WA>), backend_sycl_v41_mt.inc (the block step), own_run_v41.cpp
+    (OWN_ATT_WA), tools/bench/bench_attn_a1.cpp (WA, WA_STEPS).
+  - wa-2: backend_sycl_v41.hpp (att_wa_form, att_wa unsigned), backend_sycl_v41_mt.inc, own_run_v41.cpp, and the
+    bench: 16 slot counts (128-640 in steps of 32 but 608), WA_TF=2|3|6 (time the WA chain in F, T or wa-2's
+    form), WA_CIDX_HOT=1.
+
+Kernel form history (card 3)
+----------------------------
+- First form: the list entry was chosen per entry (`x < 128 ? formula : cidx[x - 128]`).
+  - The cidx loads sat under divergent branches (58 against 19 gotos at 160 slots) and ran one after another.
+  - Result: +1.5..+2.4 us per layer at 160-384 slots.
+- v2 (branch-free per entry): LLVM sank the loads back into branches. Same counts.
+- v3 (= wa-1 as gated): window / compressed chosen per 32-entry block (sb, k, g: uniform per sub-group); loads
+  made at clamped indices; the block rows' words loaded by the whole tile (AttWaRows).
+  - ISA: no loads in divergent blocks at 160 slots.
+  - Remaining loss: at 352-416 and 512 slots, 128-register one launch, about +2 us at M1-2. Hot cidx made no
+    difference, and at 256 registers WA beats production at 256 everywhere. So it is code generation at
+    128 registers.
+- v4 (stores early, block-row pieces loaded at use): spills at 128-192 slots, +2 us there. Dropped.
+
+Bitwise checks (tools/bench/bench_attn_a1.cpp, card 3, v3 = the tree's kernels): every run PASS, 0 differences
+------------------------------------------------------------------------------------------------------------------
+- WA=1, against WindowAppendM + production (ScoreM + SoftmaxM + OutMC). Compared:
+  - out and ry (every head);
+  - the kept weights and the kept raw scores;
+  - the whole ring (its block area starts stale);
+  - the lists (M x 640).
+- WA=1 covers:
+  - forms: WindowAppendM + the engine's form, F WA, T8 WA + JE, T16 WA + JE;
+  - 16 / 12 / 8 heads x 10 slot counts x block starts 1000 / 125 / 60 / 0;
+  - normal and peaky data;
+  - M = 1-8 (wa/out-c23, c45, c68).
+- WA_STEPS=60: 60 consecutive checks x 2 layers per shape. M = 1-8 (out-s1), and M = 2/4/6/8 with CONC=2
+  (out-s2).
+- wa-2 uses only these kernels, so its bitwise rests on them.
+
+Timing (us per layer, WA chain minus WindowAppendM + today's form, median of 60, L2 flushed except kv / q,
+between 128-register neighbour kernels; wa/out-x14, x58, x58f, x14t; tables by wa/tab.py, table.py)
+----------------------------------------------------------------------------------------------------------
+- 16 heads, v3 (OWN_ATT_WA=1):
+  - 128-320 slots, M1-4: -1.0..-1.8.
+  - 352-416, M1-2: +1.9..+2.7.
+  - 512, M1-2: +1.2.
+  - 576-640: -1.0..-1.9.
+  - M5-8 in the score-launch form, 192-576 slots: -4.6..+5.3, strongly shape dependent.
+  - WindowAppendM alone: 1.5-1.8.
+- wa-2 measured directly (WA_TF=6, the table's choice per shape; '-' cells read +-0.1 = the noise floor).
+- Per round, weighted by tg98b's check sizes (code 63/64/41/21/14/20, analysis 27/40/32/24/21/36 rounds of
+  M = 1..6; M1 = the one-token path, no WA), us per round (wa/perround.py):
+
+  context                                        heads   code: wa-1 / wa-2   analysis: wa-1 / wa-2
+  short (18 x 160 + 20 x 192..576 slots, even)    16       -22 / -37              -21 / -45
+                                                  12       -18 / -32              -18 / -40
+                                                   8       -11 / -26              -10 / -32
+  3K (18 x 160 + 20 x 640)                        16       -42 / -37              -49 / -42
+                                                   8       -32 / -30              -34 / -32
+
+  - At 3K both modes pick the same kernels in every layer (128 / 160 / 640 slots are all 'F'). The 3-7 us
+    difference there is the run-to-run spread of two separate runs.
+- Per check, 16 heads, short (wa-1 / wa-2): M2 -31/-43, M3 -53/-58, M4 -45/-44, M5 +7/-60, M6 +1/-63.
+
+Gate arms suggested for wa-2 (six cards, on top of the defaults; traces byte-identical, 40 answers same)
+-------------------------------------------------------------------------------------------------------
+1. OWN_ATT_WA=2 at prompt blocks 2, 3, 4, 5, 6 and 8.
+2. OWN_ATT_WA=2 OWN_ATT_F=0 at 2 and 5: only the 'T' and '-' entries then.
+3. OWN_ATT_WA=2 OWN_TP_HEADS_MIN=3 at 5: the 12-head table.
+4. OWN_ATT_WA=2 at 16 and 64: blocks over 8 keep WindowAppendM, nothing moves.
+5. Speed: guessing code / analysis on short prompts and the 3K-prompt run, OWN_ATT_WA=0 / 1 / 2, alternated
+   twice.
+   - Expect wa-2 to beat wa-1 on short prompts by about 15-25 us per round, and to match it after 3K.
+6. Watch for "attention (one launch) timed out" and any "multi-token step" error.
+
+attn a2 (2026-11-11): fixes a1's score hand-over; a1 was NOT bit-identical in the engine
+=========================================================================================
+
+In short
+--------
+- a1 failed gate tg95: one-launch attention (OWN_ATT_T=1, OWN_ATT_F=1) gave different traces, and the
+  two-launch form (OWN_ATT_F=0) was identical.
+- a2 passed gate tg96 (tp96): every OWN_ATT_T=1 trace is byte-identical to base.trc and the 40 answers match.
+  That covers blocks 1 / 2 / 4 / 5 / 6 / 8 / 16 / 64 / 256, ATT_F=0 at 1, 12 heads at 5, and ck-2 at 2 / 5.
+- Patch: /home/steve/dsv41-work/attn/attn-a2.patch, on top of a1. It touches only
+  src/stage2/packet3/kernels/sycl_v41_attn.hpp and tools/bench/bench_attn_a1.cpp.
+  - `git apply --check` passes on the repo working tree with k7 applied. So does `patch --dry-run` on src95.
+  - Syntax-only compile of own_run_v41.cpp on a copy of that tree (a2/srcR) exits 0.
+  - a2/mk.sh regenerates the patch.
+- Cost: ~0.02 ms per step slower than a1. It is still ~0.25 ms per one-token step faster than production.
+
+The cause (plain words)
+-----------------------
+In one launch, the score work-groups write the scores and then bump a counter. The output work-groups wait
+for the counter, then read the scores.
+a1 wrote the "make my stores visible first" fence in every item just before a barrier. The relaxed counter
+add came after the barrier from item 0, and the acquire fence sat on the reading side the same way. By the
+SYCL rules those fences do not pair with the counter, because a fence only orders the item's own later
+atomic.
+IGC (oneAPI 2026.1, AOT bmg_g31) folded both fences into the barriers. The ISA has only
+`fence.ugm.none.group`: no GPU-scope fence and no L1 invalidate.
+So the counter could be seen before the scores had left the writing core. The reading core could also use
+stale lines from its own L1, which is not kept coherent across Xe cores within a launch.
+
+The fix (the form production's xchg_tail already uses)
+-----------------------------------------------------
+- Score tiles:
+  - the stores go past L1 (write hint uncached at L1: `store.ugm.d32.a64.uc.wb`);
+  - then group_barrier;
+  - then item 0 does `atomic_fence(release, device)` and the fetch_add.
+- Output work-groups:
+  - item 0 spins, then does `atomic_fence(acquire, device)`;
+  - then group_barrier, then the loads.
+- The ISA now has `fence.ugm.none.gpu` and `fence.ugm.invalidate.gpu`.
+- One token: the own slot (list entry 127) and skipped slots now load from q, not from a ring row. No load
+  reads the row this launch writes.
+- The float ops and their order are unchanged (-fp-model=precise -ffp-contract=off).
+- Variants tried and dropped (a2/v, buildv.sh, out-tv*.txt):
+  - a GPU-scope fence in every item: +1-3 us, +8 us at M2 640 slots;
+  - 16 counters polled by 16 lanes: slow, and spills at 160 slots;
+  - per-lane L1-uncached loads: spill at 288 slots;
+  - score+tag 64-bit words: slow at large n, and the 64-bit store splits into two 32-bit stores.
+
+What the bench shows, and what it does not
+------------------------------------------
+- New RACE mode in bench_attn_a1.cpp:
+  - two layers share F's score array, over consecutive window steps;
+  - production runs beside it on its own copies;
+  - an on-card bitwise compare counts differing words;
+  - env RACE=n, RACE_M=1,2,.. (blocks), WIN, SPOIL=1, RFLUSH=1, CONC=1|2.
+- CONC=2 adds streaming kernels on a second queue.
+- With CONC=2, the old a1 form fails in blocks in every run: 7 of 7 (out-c3o.txt, out-rep1old..rep6old.txt,
+  rep.log). The new form fails in 0 of 7 (out-c3n.txt, out-rep*new.txt).
+  - Example: "rb h12 n128 M4 FAIL: 11136 words". Failing shapes include h8 n128 M1 / M2 / M8, h12 n160 M2 and
+    h8 n160 / n288 M2.
+  - The failure always shows in the first launch of a shape.
+- One token: the bench never reproduced the failure, for either form. That holds with and without
+  CONC / SPOIL / RFLUSH, and over 3 x 400 window steps (out-repw*).
+  So for one-token steps the bench does not prove the fix. tg96's byte-identical traces (h1 / h256 decode
+  included) are the evidence there.
+- All the a1 checks still pass with a2 (out-f1n..f5n, out-r1n..r4n, out-c1n..c3n). No timeouts.
+
+Times (us per layer, 16 heads, one token, card 3; a2 / a1 / production)
+-----------------------------------------------------------------------
+  slots   128    160    192    288    320    384    448    512    576    640
+  a2      8.65   9.38   9.90  10.73  13.85  14.90  15.94  17.08  19.69  21.56
+  a1      8.33   8.85   9.38  10.62  13.65  14.69  15.73  16.98  19.17  20.83
+  prod   15.00  15.42  16.25  18.96  19.69  20.73  23.12  24.06  27.40  28.96
+Per step on the 16-head card (est2.py; prod -> a2):
+- one token: short 635 -> 384 us, 3K 891 -> 617, 32K 989 -> 717 (-0.25 to -0.27 ms)
+- check M2: 589 -> 387, 912 -> 710, 1036 -> 779
+- check M4: 690 -> 478, 1144 -> 990, 1330 -> 1133
+- check M6: 811 -> 626, 1390 -> 1293, 1626 -> 1572
+
+What the six-card gate should watch (the bench cannot stand in for one-token steps)
+----------------------------------------------------------------------------------
+1. OWN_ATT_T=1 traces stay byte-identical to base.trc, run at least twice each, because the failure is
+   timing-dependent. Most important are the one-token decode runs (h1, h256) and the guessing arms in tg96b.
+   - a1 failed in the engine on one-token steps, which the bench could not reproduce.
+   - Any difference in a one-token step means a2 is not enough there. Fall back to OWN_ATT_F=0.
+2. The spec / guessing logs and the 40 answers are the same.
+3. No "attention (one launch) timed out".
+4. tok/s against tg95's a1 ATT runs: expect about 0.02 ms per step slower than a1, still ~0.25 ms per
+   one-token step faster than production.
+
+Same hazard elsewhere (not changed here)
+----------------------------------------
+- XchgP's flags, XchgPull and XchgPair use the a1 pattern: an `atomic_fence(release, system)` in every item
+  right before a group_barrier, and on the reading side an acquire fence in every item before a barrier.
+- A probe compile (a2/xchk/xchk.cpp, ISA in a2/xchk/isa) shows the same folding there: both become
+  `fence.ugm.none.group`. The xchg_tail form (item 0 fences after the barrier) keeps a real fence.
+- The probe asked for system scope, but even the kept fence came out as `.gpu` scope.
+- Production's exchanges have been exact so far, so this is a watch item, not a known failure.
+
+Files (a2)
+----------
+/home/steve/dsv41-work/attn/attn-a2.patch      the patch (on top of a1; engine-relative paths)
+/home/steve/dsv41-work/attn/a2/b/              the patched files
+/home/steve/dsv41-work/attn/a2/out-*.txt       bench outputs; rep.log is the old/new repeat summary
+/home/steve/dsv41-work/attn/a2/isa-old, isa-new  ISA of a1 and a2 (fence lines are the evidence above)
+/home/steve/dsv41-work/attn/a1/README.a1       this file before the a2 edit
+
+attn a1 (2026-11-11): the one-token and check-size sparse attention in one launch
+(superseded by a2: a1's one-launch form was NOT bit-identical in the engine; the bench below missed it)
+=================================================================================================
+
+In short
+--------
+- What changes: each layer's sparse attention runs in ONE launch (SparseOutF) instead of four (one token:
+  WindowAppendP + score + softmax + output) or three (checks: score + softmax + output after WindowAppendM).
+  The float operations and their order are production's. Every bench output is bit-identical.
+- Speed (card 3, 16 heads, per layer, timed between 128-register neighbour kernels as in the engine):
+  - one token at 128-192 slots: 15.2-16.4 -> 8.3-9.4 us
+  - one token at 640 slots: 29.1 -> 20.9 us
+  - checks of 2-4 tokens: 13-18 -> 9-12 us at short context
+- Expected per step on the 16-head card:
+  - one token: ~640 -> ~365 us at short context (-0.27 ms, ~2.7 % of a 10 ms step); 3K: 890 -> 595; 32K: 985 -> 700
+  - each check of 2-6 tokens: -0.19 to -0.22 ms at short context
+- Off by default. To turn it on: OWN_ATT_T=1 (it needs OWN_ATT_OUT_C on, the default, and OWN_PF off, the default).
+- Patch: /home/steve/dsv41-work/attn/attn-a1.patch, against src93 (tp92 + skn-1). It also applies to the repo's
+  working tree (DSPLIT / SKDOTS thresholds at 4).
+
+What was slow (production, measured on card 3, 16 heads, the card's cache flushed before each run)
+-----------------------------------------------------------------------------------------------
+- Four launches in a row per layer for one token: WindowAppendP + SparseScoreHG<512,1> (SparseScoreP<512> at
+  128 slots) + SparseSoftmaxP<n> + SparseOutJC<512,16,128>. Each launch costs ~1.3 us of fixed start-up.
+- The score: each chain of 512 multiply-adds waits one memory latency per 32-element chunk of its key row.
+- The softmax: one sub-group per head in its own launch, 4.4-6.3 us.
+- The output: a barrier per 128-slot chunk, 2-byte local loads, 3.6-4.7 us at 128-192 slots, 12.6 at 640.
+
+The change (src/stage2/packet3/kernels/sycl_v41_attn.hpp, new; backend + runner edits)
+-----------------------------------------------------------------------------------
+SparseOutF<512, n, WIN, Act, SHG>: one launch per layer.
+ 1. Score tiles first: 32 slots x SHG heads per work-group of 512 items. The 32 key rows are block-loaded into
+    local memory once for all heads, then each lane runs its slot's 512-step chain from local memory.
+    - SHG 8: sub-groups 8-15 only load rows, so a 16-head card runs one chain per vector engine instead of two.
+      That is 0.5-0.7 us faster on 16 heads where att_f_s8 picks it.
+    - One token (WIN): WindowAppendP's list comes from its formulas plus cidx, without a branch. The token's own
+      row (window slot 127) is converted from kv into local memory.
+ 2. Output work-groups next, with SparseOutJC's split (16 heads x a 32-column span). Each one loads its list and
+    every slot's 16-byte piece of its columns while the tiles run (the rows do not depend on the scores) and stores
+    them into local memory as bf16 pairs. Its item 0 then waits on a per-card device counter for this launch's
+    tiles. Then: an acquire fence, the raw scores, the softmax in registers (SparseSoftmaxP's arithmetic: the
+    same max, exps, serial sum in slot order and division), and the output chain with 16-byte local loads.
+    - One token: WindowAppendP's widx, the concatenated list and the ring row are stored at the end. Nothing in
+      the launch reads them; the own slot is always taken from kv.
+ 3. The counter:
+    - Each tile fences (release, device scope) and adds 1.
+    - The host keeps a running target per card (attseq[c], like the exchanges' seq), so nothing is reset between
+      launches. The counter is attc[c], 64 zeroed bytes per card.
+    - Progress relies on the card dispatching work-groups in id order. The tiles have the lower ids, so every
+      tile is dispatched before any output work-group that waits for it, resident or not (blocks of 8 tokens are
+      up to 288 work-groups).
+    - A wait past XSPIN polls sets xerr[c][1]. The step then fails with "attention (one launch) timed out
+      waiting for its score tiles". This never happened in any bench run.
+ 4. A skipped slot adds (w * x AND 0x80000000) instead of -0.0f. This gives the same sums: o starts at +0 and is
+    never -0, and o + (+0) == o + (-0) == o.
+ 5. bf16 -> f32 is one shift or one AND (the same bits as ops41::bf16).
+ 6. Registers (att_f_grf, fixed per shape at build time): 128 up to 288 slots with the window append and up to
+    512 without it, 256 above.
+    - The engine's decode kernels all run at 128 registers, and each 256-register launch between them costs two
+      register-mode changes, ~1.3 us each. The bench measures this with 1-work-group neighbour kernels (NB=128).
+    - That cost sank the first 256-register version. With 128-register neighbours it was only 0.1-0.6 us faster
+      than two launches at short context.
+    - Above those slot counts the 128-register build slows sharply (one token at 320 slots: 15.4 vs 13.7 us),
+      so 256 is used there.
+Larger blocks: att_f_on picks the one launch for blocks of up to 4 tokens, at <= 160 slots, and at 640 slots.
+Other blocks of 5-8 tokens use two launches: SparseScoreT<512, 8> tiles, then SparseOutJE<512, n, 16> with the
+softmax inside. Blocks of more than 8 tokens (OWN_ATT_T_M_MAX) keep production's forms, so the 3K read at blocks
+of 256 is unchanged.
+attn_w holds the raw scores afterwards. Nothing reads it after the output.
+Kernel count added to the build: 43 SparseOutF instances + 17 SparseOutJE + 2 SparseScoreT.
+
+Bitwise checks (tools/bench/bench_attn_a1.cpp, card 3, memcmp against production; all PASS)
+------------------------------------------------------------------------------------------
+- What is compared, every value: out, the inverse-rope'd ry, the kept slots' weights, and the kept slots' raw
+  scores. One token also checks the ring row, widx and the concatenated list.
+- Shapes:
+  - one token: 8 and 16 heads x 10 slot counts (128 160 192 288 320 384 448 512 576 640) x positions 1000, 60,
+    127 and 0 (early windows with skipped slots)
+  - blocks: 8, 12 and 16 heads x M = 1, 2, 4, 6, 8 x the 10 slot counts, with normal and peaky data (q x 6, 40
+    skipped window slots, 1/8 of the chosen rows skipped)
+- Stale NaN / inf / huge values in the score array, NaN in out / ry before each run.
+- Every form was checked: the engine's per-shape choice (FGRF=0) and each register size / tile size forced.
+- The two-launch forms T8 / T16 + JE were checked too.
+- Output files: /home/steve/dsv41-work/attn/a1/out-fw.txt, out-fw0.txt, out-fm0.txt, out-fm1.txt, out-fm2.txt,
+  out-fm3.txt, plus out-rw1..rw9 and out-rm1..rm13 (forced forms).
+- Engine: own_run_v41.cpp with the patch, syntax-checked on a copy of src93 (icpx -fsycl -fsyntax-only, exit 0).
+  Not built or run in the engine (no six-card time).
+
+Results (us per layer, card 3, median of 60, cache flushed, between 128-register neighbour kernels)
+--------------------------------------------------------------------------------------------------
+One token with the window append (out-fw.txt):
+  slots          128    160    192    288    384    448    512    576    640
+  16 heads prod 15.21  15.52  16.35  19.17  20.83  23.23  24.17  27.40  29.06
+  16 heads one   8.33   8.85   9.38  10.52  14.69  15.73  16.88  19.27  20.94
+   8 heads prod 15.00  15.42  16.25  19.06  20.73  22.81  24.06  26.25  28.33
+   8 heads one   8.23   8.85   9.27  10.42  14.48  15.21  15.94  18.54  20.10
+Without neighbour kernels (out-fw0.txt, 16 heads): one launch 6.98 / 8.02 / 17.81 us at 128 / 192 / 640 slots.
+Checks (production -> what the patch launches; out-fm1..3.txt):
+  slots            128            160            192            384            640
+  h16 M1    14.1 ->  8.5   13.8 ->  9.0   14.6 ->  9.3   18.9 -> 11.7   27.1 -> 21.2
+  h16 M2    13.3 ->  8.8   14.5 ->  9.3   15.1 ->  9.7   21.4 -> 13.1   31.1 -> 24.7
+  h16 M4    15.4 -> 10.6   16.7 -> 11.5   18.1 -> 12.3   26.8 -> 19.1   41.2 -> 36.5
+  h16 M6    18.3 -> 12.3   19.0 -> 14.0   21.8 -> 17.5   32.5 -> 29.8   51.2 -> 48.9
+  h16 M8    19.0 -> 15.8   23.3 -> 19.5   24.4 -> 19.9   36.9 -> 33.1   72.4 -> 56.9
+  h8  M4    13.8 ->  9.1   14.4 ->  9.5   15.6 ->  9.9   21.8 -> 14.6   33.5 -> 28.1
+  h8  M6    14.3 ->  9.8   15.4 -> 10.6   17.1 -> 14.5   24.8 -> 19.3   39.7 -> 32.4
+
+Expected time per step on the 16-head card (est2.py: 40 layers; L0-1 128 slots, L2-19 160 / 384, L20-39 192 /
+640 for short / 3K / 32K context)
+-----------------------------------------------------------------------------------------------------------
+  one token         short  637 -> 364 us   3K  891 -> 595   32K  987 -> 700   (-0.27 to -0.30 ms per step)
+  check, 2 tokens   short  589 -> 378      3K  910 -> 678   32K 1034 -> 748
+  check, 4 tokens   short  693 -> 473      3K 1156 -> 957   32K 1338 -> 1094
+  check, 6 tokens   short  813 -> 626      3K 1403 -> 1253  32K 1647 -> 1538
+  (8- and 12-head cards: one token 633 -> 361 at short context; checks similar to 16 heads; out of est2.py)
+Production in the bench (637 us) is close to the in-engine profile (card 2 g82: ~680 us per one-token step).
+On a ~10 ms one-token step that is ~2.7 %. On a ~15.8 ms check that is ~1.3 % per check. Every card gains about
+the same, so the pace (cards 2 and 5) moves by that much.
+
+Is attention now near its floor?
+--------------------------------
+Mostly. At 192 slots the one launch is 8.0 us without neighbours (pf128/pf256 stamps: rows in 1.4 us, score
+chain to 4.5, softmax to 6.4, output chain to 7.5, then the launch end). The fixed chains alone are 512 + 192 +
+192 dependent adds (~3.3 us), plus one row load, one wake-up and one launch (~3.5 us): a floor of ~7 us, so the
+launch is within ~1.15x of it.
+What is left:
+- ~1.5-2 us per layer of launch start / end. Removing it needs fusing with the q or output-a launches.
+- 1.3 us x 2 register-mode changes at 320+ slots (3K / 32K context).
+- At 640 slots, the 128-register build needs work: the output chain is issue-bound with skipped slots, and
+  register-limited at 128 registers.
+The next items above their floor in the table are the norms / stream-mix dots after smallk and the Q6_K dense
+rows (not looked at here).
+
+What to gate
+------------
+1. OWN_ATT_T=1 against the current best (tg93 settings), one-token decode and guessing at the usual lengths.
+   - Traces / answers / spec logs must be SAME.
+   - Expect ~+2.5 % plain decode and ~+1-1.5 % guessing.
+2. OWN_ATT_T=1 OWN_ATT_F=0 (two launches, T8 tiles), as the fallback measure.
+3. The 3K read at blocks of 256: unchanged code (blocks > OWN_ATT_T_M_MAX=8 keep production's kernels).
+   Expect the same tok/s; a check that nothing else moved.
+4. With OWN_TP_HEADS_MIN=3/4 too (12-head cards in checks: bench-checked, att_f_on covers them).
+Watch for "attention (one launch) timed out" in any run. It would mean a dispatch-order assumption failed, and
+OWN_ATT_F=0 avoids it.
+Note: one bench build (07:38) overlapped the start of a six-card run (tune91) by ~30 s. Nothing else ran during
+six.active.
+
+Files
+-----
+/home/steve/dsv41-work/attn/attn-a1.patch                 the patch (engine-relative paths; mk.sh regenerates it)
+/home/steve/dsv41-work/attn/patch/b/                      the patched files (kernels/sycl_v41_attn.hpp new,
+                                                          backend_sycl_v41.hpp, backend_sycl_v41_mt.inc, own_run_v41.cpp,
+                                                          tools/bench/bench_attn_a1.cpp new: copy to move into the repo)
+/home/steve/dsv41-work/attn/patch/tools/edit_f.py         the backend edits as a script (rebase: copy src93's files to
+                                                          patch/a and patch/b, run it, run mk.sh)
+/home/steve/dsv41-work/attn/a1/out-*.txt                  bench outputs (a1/go1-go4.sh made them)
+/home/steve/dsv41-work/attn/est2.py                       the per-step sums (python3 -I est2.py WINFILE MAINFILES...)
+/home/steve/dsv41-work/attn/a1/src, srcv, bench_attn_a1*.cpp, bench_attn_prof.cpp   the work forms (not for the repo)
+Bench build: icpx -fsycl -fsycl-targets=intel_gpu_bmg_g31 -Xsycl-target-backend=intel_gpu_bmg_g31
+"-options -ze-intel-enable-auto-large-GRF-mode" -O2 -std=c++20 -fp-model=precise -ffp-contract=off -I src
+tools/bench/bench_attn_a1.cpp. Env: WIN=1 (one token), MS=1,2,4,6,8, NB=128, FGRF=0|128|256, SHG=8|16, ONLY=.

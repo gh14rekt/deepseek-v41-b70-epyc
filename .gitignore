@@ -1,0 +1,11 @@
+# machine-specific and built files
+settings.env
+build/
+state/
+server/config.json
+server/venv/
+server/logs/
+server/bin/
+server/lib/
+__pycache__/
+*.pyc
