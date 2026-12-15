@@ -271,16 +271,20 @@ struct Live86 {
             dcur=(owners[n-1]+1)%4;
             auto r=be.spec79(n,w,anchors,map,eos,owners,limits,gated);
             if(lab93){bytes93+=r.bytes;bypass93+=r.bypass;}
-            check(r.verified_width==w || (gated && r.verified_width==6),"bad verified width");
+            check(r.verified_width==w || (gated && r.verified_width==6)
+#ifdef OWN_LAB_DRAFT128
+                  || (lab93 && gated && r.verified_width==4)
+#endif
+                  ,"bad verified width");
             w=r.verified_width;
 #ifdef OWN_LAB_FFN103
-            if (lab93 && gated)traceWidths.push_back(w==8 ? '7' : '5');
+            if (lab93 && gated)traceWidths.push_back(w==8 ? '7' : w==4 ? '3' : '5');
 #endif
             for(int j=0;j<n;++j) {
                 auto &slot=slots[owners[j]];
                 if(n>1)++slot.multi;
                 else if(w==8)++slot.seven;
-                else ++slot.five;
+                else if(w==6)++slot.five;
                 policy.update(owners[j],r.keep[j],w,limits[j]);
                 emit(slots[owners[j]],r.predictions+w*j,r.keep[j]);
             }

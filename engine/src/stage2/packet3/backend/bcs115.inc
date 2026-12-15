@@ -21,8 +21,16 @@ long request115=0;
 bool use115=false;
 unsigned span120=0;
 unsigned spans120() const { return request115==10?1u:4u; }
+#ifdef OWN_LAB_DRAFT128
+#ifdef OWN_LAB_KV129
+struct alignas(64) KV129 { unsigned calls[2]{}; } kv129[TILES]{};
+#endif
+bool fused120() const { return true; }
+bool both119() const { return true; }
+#else
 bool fused120() const { return request115==10 || request115==50; }
 bool both119() const { return request115==10 || request115>=40; }
+#endif
 unsigned count119() const {
     return use115 ? spans120()*25*15*(both119()?2:1) : 0;
 }
@@ -72,7 +80,16 @@ void arm115(long rid) {
                !o.px && !o.px_bcs && !o.trace48 && !tl_path && !o.wire85 &&
                o.pipe48 && o.pipe49 && o.start70 && o.xchgp8==3 && o.tp==8, "configuration");
     request115=rid;
+#ifdef OWN_LAB_DRAFT128
+#ifdef OWN_LAB_KV129
+    for(auto &k:kv129) k=KV129{};
+#endif
+    require115(rid<=30 && mt_tg_of(4)==0,"128 shape");
+    std::fprintf(stderr,"draft128 rid=%ld tg4=0\n",rid);
+    use115=true;
+#else
     use115=rid!=20; // prime the candidate, then compare rotate vs copy
+#endif
     span120=0;
     for(int c=0;c<8;++c){
         auto &v=copy115[c];
@@ -178,6 +195,12 @@ void finish115(long rid) {
     require115(span120==spans120(),"span coverage");
     for(int c=0;c<8;++c){
         auto &v=copy115[c];
+#ifdef OWN_LAB_KV129
+        const auto &k=kv129[c];
+        require115(k.calls[0]==16*spans120() && k.calls[1]==16*spans120(), "129 coverage");
+        std::fprintf(stderr,"kv129 card=%d arm=%ld ws=%d l1=%u l14=%u\n",
+                     c,rid,int(rid!=20),k.calls[0],k.calls[1]);
+#endif
         require115(v.issued==v.joined && v.joined==count119() &&
                    v.fused==(fused120()?640*spans120():0),"coverage");
         std::fprintf(stderr,"bcs120 arm=%ld card=%d copies=%u joined=%u fused=%u spans=%u\n",

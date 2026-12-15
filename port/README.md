@@ -48,3 +48,25 @@ Submit these five requests in order, waiting for each to finish. Use the same in
 | 50 | 16384 / 4096 | Both copy paths plus paired shared Q8 gate and up |
 
 Copy paths operate on the first 15 slots of each 16-slot span at layers 15 through 39. The final slot retains the original exchange. Setup time for peer checks, command lists and events belongs in time to first token. Reject runs with missing coverage or mismatched output. This diagnostic binary expects the fixed sequence above.
+
+## STEVE-130 combined comparison
+
+Run `SYCL_JOBS=16 bash port/compile130.sh` from the repository root. The script sets both experimental flags together. The Engram dispatch in this build requires the draft comparison worker. Use the same model tables, bank, environment and stdin protocol as above.
+
+```bash
+/src/build/bin/own_run_v41_130 - 4096 /out/ids.txt 526336
+```
+
+Submit the three requests in order in one worker. These numbers select paths inside the diagnostic binary. Wait for the end of each response before sending the next one.
+
+| Request | Input / output tokens | Prompt Engram KV | Verified DSpark proposals |
+|---|---|---|---|
+| 10 | 4096 / 96 | X8R2L, chunk 32 | 3 for warmup |
+| 20 | 16384 / 4096 | G8 | 5 or 7 |
+| 30 | 16384 / 4096 | X8R2L, chunk 32 | 3, 5 or 7 |
+
+Use the same input for both timed requests. Keep the STEVE-120 X3 and X4 copy paths and paired shared Q8 enabled in both. The Engram kernel operates on full 256-token blocks of the Q8 projection at layers 1 and 14. Check 64 calls per layer on every rank for each timed request.
+
+The [width selector](../engine/src/stage2/packet3/backend/gate88.hpp) keeps seven-proposal rounds intact. For a five-proposal round it can verify three when all four initial scores are valid and at least one falls below 0.5. The verifier also processes an anchor, so these choices correspond to four, six or eight rows. Draft generation stays the same.
+
+Measure from submission to first token and from first to last token separately. Check the full generated sequence and final prompt logits for equality. The number of rounds and the token boundaries can change with verification width. Keep raw tokens, logits and traces local.

@@ -742,6 +742,21 @@ void dense_m(int c, DK dk, const void *w, const act_t *x, size_t xs, act_t *y, s
     if (!mt) mt = (unsigned)mt_n;
     auto go = [&](const auto &d) {
         using D = std::decay_t<decltype(d)>;
+#ifdef OWN_LAB_KV129
+        // Match only the measured G8 launch on a complete prompt block.
+        using Base129 = ops41sycl::DenseRowsG<ops41sycl::GemvQ8P<192, ops41sycl::ActF32>, 8>;
+        if constexpr (std::is_same_v<RD, ops41sycl::NoRows> && std::is_same_v<D, Base129>) {
+            if (active36 && !dr_step && mt==256 && d.k.rows==3200 && !d.k.xn && xs==6144 && ys==51200 &&
+                (x==tengm[c][0] || x==tengm[c][1])) {
+                ++kv129[c].calls[x==tengm[c][1]];
+                if (request115!=20) {
+                    using K = ops41sycl::DenseRowsWSC<ops41sycl::WsQ8<192>,8,2,2,1>;
+                    const K k{{d.k.rows,0},static_cast<const uint8_t *>(w),x,xs,y,ys,mt,mt/8,32/8};
+                    return launch_rows<0>(c,k.n(),0,ops41sycl::RowsP<K>{k});
+                }
+            }
+        }
+#endif
         if constexpr (std::is_same_v<RD, ops41sycl::NoRows>) launch_rows<0>(c, d.n(), 0, ops41sycl::RowsP<D>{d});
         else if constexpr (ops41sycl::is_qbm_heavy_v<RD>) qbm_heavy_launch(c, rider, d); // OWN_QB_OFF_M (qb-off-2)
         else if (!ck2_dots<DK>(c, rider, d)) { // (OWN_CK2 bit 2: the router's dot rows as work-groups)
@@ -968,7 +983,7 @@ bool gemv_pair_m(int c, const std::string &wa, act_t *ya, size_t ysa, const std:
     // Exclusive S control vs S+pair. Keep exactly the two DenseRowsM row functions,
     // with an optional dot rider in front. No graph state or pointer caching.
     if constexpr (std::is_same_v<act_t,float>) {
-        if(pair101 && borrowed95.limit && !dr_step && !tg && (mt==6 || mt==8)
+        if(pair101 && borrowed95.limit && !dr_step && !tg && ((m4_128 && mt==4) || mt==6 || mt==8)
             && ea.type==iq3::Type::Q8_0 && ea.cols==5120 && nra==1280 && nrb==512
             && xs==5120 && ysa==1280 && ysb==512 && (!mt_tgr_rows || mt_tgr_rows>1280)) {
             using D=ops41sycl::DenseRowsM<ops41sycl::GemvQ8P<160,Act>,MTF>;
@@ -982,7 +997,7 @@ bool gemv_pair_m(int c, const std::string &wa, act_t *ya, size_t ysa, const std:
                 const PR rp{rider,pr};
                 launch_rows<0>(c,rp.n(),0,ops41sycl::RowsP<PR>{rp});
             }
-            ++(mt==6 ? hits101[c].six : hits101[c].eight);
+            ++(mt==4 ? hits101[c].four : mt==6 ? hits101[c].six : hits101[c].eight);
             return true;
         }
     }
@@ -3344,7 +3359,7 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         // (OWN_MT_DSPLIT: the finish after the act pull; prt-1 bit 1: the top-k of this card's tokens)
         shared_done = mt_rfuse && route_shared_m(c, p, bias, !dsp, ru0, ru1 - ru0);
 #ifdef OWN_LAB_FFN103
-        if(route104 && borrowed95.limit && !dr_step && mt_heads && (M==6 || M==8)){
+        if(route104 && borrowed95.limit && !dr_step && mt_heads && ((m4_128 && M==4) || M==6 || M==8)){
             if(seg!=PX_ALL || px_run[c] || rsp || dsp || xt[c].on || active36 || mt_rfuse ||
                 ru0 || ru1!=unsigned(M) || mt_tg_of(M) || !route_shared_m(c,p,bias,true,0,unsigned(M)))
                 throw std::runtime_error("route104 eligibility");

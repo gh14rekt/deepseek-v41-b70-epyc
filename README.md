@@ -2,6 +2,17 @@
 
 This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://github.com/steveseguin/deepseek-v4.1-flash-b70/tree/3c50ad6e724853d9bca567157d480b8fe6054ac7). It targets two AMD EPYC processors, eight 32 GB B70 cards and the [Unsloth 1214 UD-Q4_K_XL GGUF](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF) with Q8_0 DSpark. The model exceeds aggregate VRAM. A fixed subset of experts stays on the GPUs while the rest stream from host memory.
 
+## Combined Engram and adaptive verification
+
+Both arms used the copy engines, paired shared Q8 and residual DPAS with FP32 exchange. One worker ran a warmup, then the same 16,384-token coding input twice in the order shown. Each response contained 4,096 tokens. Input rate includes time through the first token. Decode rate covers the remaining 4,095 tokens.
+
+| Engram KV | Proposals | Input, tok/s | First token, s | Decode, tok/s | Total, s |
+|---|---|---:|---:|---:|---:|
+| G8 | 5/7 | 415.05 | 39.475 | 94.76 | 82.688 |
+| X8R2L chunk 32 | 3/5/7 | 418.74 | 39.127 | 99.00 | 80.491 |
+
+Both arms reproduced the full output and final prompt logits of the earlier FP32 profile. This is a single coding example with no independent quality grade. The order can affect timing. [Build and protocol](port/README.md#steve-130-combined-comparison) · [Aggregate CSV](port/evidence/combo130/results.csv)
+
 ## A single coding request
 
 One loaded offline worker processed 16,384 input tokens and generated 4,096 tokens. Input rate includes time through the first token. Decode rate excludes that token. Model load and warmup are excluded.

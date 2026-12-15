@@ -67,7 +67,13 @@ Entry103 ffn103[TILES][2*layers103];
 struct alignas(64) Counts103 { unsigned built=0,submitted=0,shared=0,route=0; } hits103[TILES]{};
 bool route104=false,graph103=false, shared104=false;
 #endif
-struct alignas(64) PairCount101 { unsigned six=0, eight=0; } hits101[TILES]{};
+static constexpr bool m4_128 =
+#ifdef OWN_LAB_DRAFT128
+    true;
+#else
+    false;
+#endif
+struct alignas(64) PairCount101 { unsigned six=0, eight=0, four=0; } hits101[TILES]{};
 void arm101(long rid, bool wide) {
 #ifdef OWN_LAB_FFN103
     pair101=wide;
@@ -89,6 +95,10 @@ void report101(long rid) const {
     for(int c=0;c<o.tp;++c)
         std::fprintf(stderr,"pair101 rid=%ld card=%d enabled=%d six=%u eight=%u\n",
                      rid,c,int(pair101),hits101[c].six,hits101[c].eight);
+#ifdef OWN_LAB_DRAFT128
+    for(int c=0;c<8;++c)
+        std::fprintf(stderr,"pair128 rid=%ld card=%d four=%u\n",rid,c,hits101[c].four);
+#endif
 }
 #endif
 #ifdef OWN_LAB_TILE106
@@ -116,7 +126,7 @@ static bool rid_in106(const char *env, long rid) {
     return hit;
 }
 bool tile106=false;
-struct alignas(64) TileCount106 { unsigned six=0, eight=0; } hits106[TILES]{};
+struct alignas(64) TileCount106 { unsigned six=0, eight=0, four=0; } hits106[TILES]{};
 void arm106(long rid, bool wide) {
     if (!wide || !std::getenv("OWN_LAB_1214") || !std::getenv("OWN_TEST104") ||
         std::getenv("OWN_TEST103") || !std::getenv("OWN_PAIR107_RIDS"))
@@ -135,6 +145,10 @@ void report106(long rid) const {
     for(int c=0;c<o.tp;++c)
         std::fprintf(stderr,"tile106 rid=%ld card=%d enabled=%d six=%u eight=%u\n",
                      rid,c,int(tile106),hits106[c].six,hits106[c].eight);
+#ifdef OWN_LAB_DRAFT128
+    for(int c=0;c<8;++c)
+        std::fprintf(stderr,"tile128 rid=%ld card=%d four=%u\n",rid,c,hits106[c].four);
+#endif
 }
 #endif
 private:
@@ -728,11 +742,11 @@ void mx_rows(int c, const ops41draft::RoutedMXFP4 &k, const uint8_t *w, const fl
         if(k.nsl==36) compute.template operator()<36>();
         else compute.template operator()<48>();
         ++count108[c].decode;
-    } else if (tile106 && borrowed95.limit && (k.nsl==6u*6u || k.nsl==6u*8u)) {
+    } else if (tile106 && borrowed95.limit && ((m4_128 && k.nsl==24) || k.nsl==6u*6u || k.nsl==6u*8u)) {
         // mx_rows already fixed rows (288 | 640), cols, spt and xtok above.
         if (k.rows%2) throw std::runtime_error("tile106 shape");
         submit_grouped(q4group::RoutedMXFP4G2<8,true,2>{k.rows,k.cols,k.spt,k.xtok,k.per_slot_x},2);
-        ++(k.nsl==36 ? hits106[c].six : hits106[c].eight);
+        ++(k.nsl==24 ? hits106[c].four : k.nsl==36 ? hits106[c].six : hits106[c].eight);
 #endif
     } else if (o.q4_tile2 && k.nsl==256*6) {
         submit_grouped(q4group::RoutedMXFP4G2<8,true,2>{k.rows,k.cols,k.spt,k.xtok,k.per_slot_x},2);

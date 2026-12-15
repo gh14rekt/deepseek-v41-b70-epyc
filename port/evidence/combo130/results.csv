@@ -1,0 +1,3 @@
+engram,verified_proposals,input_tokens,output_tokens,input_tok_s,first_token_s,post_first_s,decode_tok_s,total_s,rounds,three,five,seven
+G8,5/7,16384,4096,415.050024,39.474760,43.212753,94.763691,82.687513,858,0,553,305
+X8R2L chunk 32,3/5/7,16384,4096,418.737916,39.127099,41.364075,98.998951,80.491174,864,245,313,306
