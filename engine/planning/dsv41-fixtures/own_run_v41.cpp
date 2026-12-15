@@ -138,14 +138,14 @@ static void host_io_line(own41::Backend41 &be, int tp, std::pair<long, long> io0
 }
 
 // GGUF single-tensor table locator (from the validated CPU runner).
-static const uint8_t *map_engram(const char *path, int li) {
+static const uint8_t *map_engram(const char *path, int li, eng1214::Format *fmt) {
     int fd = open(path, O_RDONLY);
     if (fd < 0) { perror("open engram"); exit(1); }
     struct stat st; fstat(fd, &st);
     auto rd = [&](void *dst, size_t n) { if (read(fd, dst, n) != (ssize_t)n) die("engram hdr"); };
     uint32_t magic, ver; uint64_t nt, nkv;
     rd(&magic, 4); rd(&ver, 4); rd(&nt, 8); rd(&nkv, 8);
-    if (magic != 0x46554747) die("engram magic");
+    if (magic != 0x46554747 || ver!=3 || nt!=1 || nkv>4096) die("engram magic");
     auto skip_str = [&] { uint64_t n; rd(&n, 8); lseek(fd, n, SEEK_CUR); };
     for (uint64_t i = 0; i < nkv; ++i) {
         skip_str();
@@ -167,17 +167,19 @@ static const uint8_t *map_engram(const char *path, int li) {
     }
     std::map<std::string, uint64_t> offs;
     for (uint64_t i = 0; i < nt; ++i) {
-        uint64_t nl; rd(&nl, 8);
+        uint64_t nl; rd(&nl, 8); if(nl>256) die("Engram tensor name");
         std::string name(nl, 0);
         rd(name.data(), nl);
         uint32_t nd; rd(&nd, 4);
-        lseek(fd, 8 * nd, SEEK_CUR);
+        uint64_t shape[2]; if (nd!=2 || nt!=1) die("Engram rank"); rd(shape,16);
         uint32_t type; uint64_t toff;
         rd(&type, 4); rd(&toff, 8);
-        (void)type;
+        if ((type!=43 && type!=8) || shape[0]!=256 || shape[1]!=768022850 || toff) die("Engram geometry");
+        *fmt = eng1214::format_of(type, shape[0]); // engram1214: MXFP8 (1017) or Q8_0 (1214), else refused
         offs[name] = toff;
     }
     off_t ds = (lseek(fd, 0, SEEK_CUR) + 31) / 32 * 32;
+    if (ds!=192 || st.st_size!=ds+768022850LL*(long long)fmt->row_bytes) die("Engram size");
     const uint8_t *m = (const uint8_t *)mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
     if (m == MAP_FAILED) { perror("mmap engram"); exit(1); }
     // OWN_ENG_EARLY (default on): a row read that misses the page cache fetches its page only, not the 128 KiB
@@ -187,7 +189,7 @@ static const uint8_t *map_engram(const char *path, int li) {
     auto it = offs.find("per_layer_token_embd.weight");
     if (it == offs.end()) die("engram table name");
     const uint8_t *base = m + ds + it->second;
-    return li == 0 ? base : base + (size_t)384006168 * 176; // Q5_K row = 176B
+    return li == 0 ? base : base + (size_t)384006168 * fmt->row_bytes; // MXFP8 264, Q8_0 272
 }
 
 using TraceKey = std::tuple<int, int, int>; // step, layer, tag
@@ -206,6 +208,13 @@ static std::map<TraceKey, std::vector<float>> read_trace(const char *path) {
     return m;
 }
 
+#if defined(OWN_Q4_XL) && !defined(OWN41_ACT_BF16)
+#include "native76.hpp"
+#include "packed78.hpp"
+#include "spec79.hpp"
+#include "batch86.hpp"
+#include "live86.hpp"
+#endif
 int main(int argc, char **argv) {
     if (argc < 4) {
         std::fprintf(stderr, "usage: %s state.bin ndecode out_ids.txt [max_ctx]\n", argv[0]);
@@ -223,7 +232,7 @@ int main(int argc, char **argv) {
     const char *state_path = argv[1];
     int ndecode = atoi(argv[2]);
     int max_ctx = argc > 4 ? atoi(argv[4]) : 16384;
-    std::string root = "/home/steve/b70-optimization-lab/experiments/own-xpu-runtime/engine";
+    std::string root = "/src/engine";
 
     own41::Backend41::Options opt;
     opt.debug = getenv("OWN_DEBUG") != nullptr;
@@ -247,7 +256,7 @@ int main(int argc, char **argv) {
     auto weights = [](const char *e, int *w) { // "w0,w1,...": relative row shares per card
         std::stringstream ss(e);
         std::string tok;
-        for (int d = 0; d < 6 && std::getline(ss, tok, ','); ++d) w[d] = atoi(tok.c_str());
+        for (int d = 0; d < 8 && std::getline(ss, tok, ','); ++d) w[d] = atoi(tok.c_str());
     };
     if (const char *e = getenv("OWN_TP_WEIGHTS")) weights(e, opt.tp_w);
     if (const char *e = getenv("OWN_TP_VWEIGHTS")) weights(e, opt.tp_vw);
@@ -284,6 +293,17 @@ int main(int argc, char **argv) {
     if (const char *e = getenv("OWN_PAIR_G128")) opt.pair_g128 = atoi(e) != 0; // xperm-1: IQ2_S gate+up at 128 registers
     if (const char *e = getenv("OWN_DR_FC_SPLIT")) opt.dr_fc_split = atoi(e) != 0;
     if (const char *e = getenv("OWN_DR_MXP")) opt.dr_mxp = atoi(e) != 0;
+#ifdef OWN_Q4_XL
+    if (const char *e = getenv("OWN_TP_PIN")) { // strict: "c0,...,c{tp-1}[;m]" (tp_affinity.hpp), main in tp_pin[TILES]
+        constexpr int TL = own41::Backend41::TILES;
+        std::string err = tpaff::parse(e, opt.tp, TL, opt.tp_pin);
+        cpu_set_t allowed;
+        CPU_ZERO(&allowed);
+        if (err.empty() && sched_getaffinity(0, sizeof allowed, &allowed) != 0) err = "OWN_TP_PIN: cannot read the process mask";
+        if (err.empty()) err = tpaff::validate(opt.tp_pin, opt.tp, TL, allowed);
+        if (!err.empty()) die(err.c_str());
+    }
+#else
     if (const char *e = getenv("OWN_TP_PIN")) { // "c0,..,c5[,m]": CPUs for the six card threads and the main thread
         std::string v = e;
         int i = 0;
@@ -295,6 +315,7 @@ int main(int argc, char **argv) {
         }
         if (i < 6) die("OWN_TP_PIN: six CPU ids for the card threads (and optionally a seventh for the main thread)");
     }
+#endif
     if (const char *e = getenv("OWN_Q2K_FAST")) opt.q2k_fast = atoi(e) != 0;
     if (const char *e = getenv("OWN_BF16_ROWS")) opt.bf16_rows = atoi(e) != 0;
     if (const char *e = getenv("OWN_DOWN_WG")) opt.down_wg = atoi(e);
@@ -625,33 +646,240 @@ int main(int argc, char **argv) {
 
     try {
         // ---- weights ----
+        const bool v1214=std::getenv("OWN_LAB_1214")!=nullptr;
+        if(v1214 && std::string(std::getenv("OWN_LAB_1214"))!="1") die("Invalid lab profile");
+        const auto profile=root+(v1214 ? "/../port/profile1214/" : "/../port/profile/");
         std::map<std::string, std::pair<std::string, long>> shards;
         {
-            std::ifstream sj(root + "/planning/dsv41-fixtures/data/shards.tsv");
+            std::ifstream sj(profile + "shards.tsv");
             if (!sj) die("shards.tsv missing");
             std::string name, path;
             long ds2;
             while (sj >> name >> path >> ds2) shards[name] = {path, ds2};
         }
         own41::WeightTab wt;
-        own41::load_weights(wt, root + "/profiles/dsv41-iq2xxs/placement.tsv", shards);
+        own41::load_weights(wt, profile + "placement.tsv", shards);
         // OWN_DSPARK=<dspark gguf>: the official DSpark draft's tensors ("dsp." names, absolute offsets) in the
         // same table (profiles/dspark-q8/placement.tsv, tools/mk_dspark_placement.py)
         if (const char *dp = getenv("OWN_DSPARK"); dp && *dp) {
             std::string base = dp;
             base = base.substr(base.find_last_of('/') + 1);
-            own41::load_weights(wt, root + "/profiles/dspark-q8/placement.tsv", {{base, {std::string(dp), 0L}}});
+            own41::load_weights(wt, (v1214 ? profile+"draft.tsv" : root + "/profiles/dspark-q8/placement.tsv"), {{base, {std::string(dp), 0L}}});
             opt.dspark = true;
         }
         std::fprintf(stderr, "store: %zu tensors\n", wt.w.size());
 
         flash::Directory d;
         {
-            std::ifstream df(root + "/planning/dsv41-fixtures/data/dsv41-directory.tsv");
+            std::ifstream df(profile + "directory.tsv");
             if (!df) die("directory tsv missing");
             d = flash::read_directory(df);
         }
         flash41::Plan41 plan = flash41::model_plan_v41(d, max_ctx);
+        if (opt.tp!=4 && opt.tp!=8) die("Q4_XL requires 4 or 8 devices");
+        if (getenv("OWN_SERVE") || getenv("OWN_TRACE")) die("unsupported Q4 test mode");
+        opt.q4_block=prompt_q4::parse(getenv("OWN_PROMPT_BLOCK"));
+        const int base_layers=opt.tp==8?28:12;
+        const int high_layers=opt.tp==8?31:14;
+        opt.resident_layers=base_layers;
+        if (const char *r=getenv("OWN_STATIC_LAYERS")) {
+            if (std::string(r)==std::to_string(high_layers)) opt.resident_layers=high_layers;
+            else if (std::string(r)!=std::to_string(base_layers)) die("unsupported Q4 resident layer count");
+        }
+        if(const char *x=getenv("OWN_Q4_XCHGP8")) {
+            if(x[0]<'0' || x[0]>'3' || x[1] || (x[0]!='0' && opt.tp!=8))
+                die("OWN_Q4_XCHGP8 expects 0, or 1/2/3 on TP8");
+            opt.xchgp8=x[0]-'0';
+        }
+        if (const char *v=getenv("OWN_Q4_GROUPS")) {
+            if (v[0]<'0' || v[0]>'2' || v[1] || (v[0]!='0' && opt.q4_block!=256))
+                die("OWN_Q4_GROUPS expects 0, or 1/2 with block 256");
+            opt.q4_groups=v[0]-'0';
+        }
+        if (const char *v=getenv("OWN_Q4_TILE2")) {
+            if ((v[0]!='0' && v[0]!='1') || v[1] || (v[0]=='1' && !opt.q4_groups))
+                die("OWN_Q4_TILE2 expects 0 or 1 with grouping enabled");
+            opt.q4_tile2=v[0]=='1';
+        }
+        if (const char *v=getenv("OWN_Q4_UP_QUEUE")) {
+            if (std::string_view(v)!="0") {
+                if (std::string_view(v)!="1" || !opt.q4_tile2 || opt.q4_groups!=2 ||
+                    opt.q4_block!=256 || opt.tp!=8)
+                    die("OWN_Q4_UP_QUEUE expects 0 or 1 for TP8 R2");
+                opt.q4_uq=true;
+            }
+        }
+        if (const char *v=getenv("OWN_Q4_CHUNK")) {
+            const std::string_view mode(v);
+            if (mode!="0") {
+                if (!opt.q4_tile2 || opt.q4_groups!=2 || opt.q4_block!=256 || opt.tp!=8 ||
+                    (mode!="bank" && mode!="g8" && mode!="gu8" && mode!="all8" && mode!="all16" && mode!="all4"))
+                    die("OWN_Q4_CHUNK expects 0 or a valid TP8 R2 prompt mode");
+                opt.q4_host_bank=mode=="bank";
+                if (!opt.q4_host_bank) {
+                    opt.q4_chunk=mode=="all16" ? 16 : mode=="all4" ? 4 : 8;
+                    opt.q4_parts=mode=="g8" ? 1 : mode=="gu8" ? 2 : 3;
+                }
+            }
+        }
+        if (const char *v=getenv("OWN_Q4_PARALLEL_FILL")) {
+            if (std::string(v)!="0") {
+                if (std::string(v)!="1" || !opt.q4_host_bank || opt.tp!=8)
+                    die("OWN_Q4_PARALLEL_FILL expects 0 or 1 with TP8 host bank");
+                opt.q4_parallel_fill=true;
+            }
+        }
+        if (const char *v=getenv("OWN_Q4_SPLIT36")) {
+            if (std::string_view(v)!="0") {
+                if ((std::string_view(v)!="1" && std::string_view(v)!="2" &&
+                     std::string_view(v)!="3" && std::string_view(v)!="4") || !opt.q4_parallel_fill || !opt.dspark ||
+                    opt.skip39 || opt.skip39_check || (opt.dr_last && std::string_view(v)!="4") || opt.q4_block!=256)
+                    die("OWN_Q4_SPLIT36 requires TP8 parallel bank, DSpark and no prompt skips");
+                opt.q4_split36=v[0]-'0';
+                if (opt.q4_split36>=3 && !opt.q4_uq) die("E2 needs independent transfer queue");
+            }
+        }
+        if (const char *v=getenv("OWN_Q4_HASH37")) {
+            if (std::string_view(v)!="1" || opt.tp!=8 || opt.q4_block!=256 ||
+                !opt.q4_tile2 || !opt.dspark || (opt.q4_split36!=0 && opt.q4_split36!=3))
+                die("OWN_Q4_HASH37 requires a TP8 diagnostic fixture");
+            opt.q4_hash37=true;
+        }
+        if (auto v=std::getenv("OWN_BATCH44")) {
+            if((std::strcmp(v,"1") && std::strcmp(v,"2")) || opt.q4_split36!=4 ||
+                !opt.q4_uq || opt.tp!=8 || opt.q4_block!=256)die("invalid E2b increment");
+            opt.q4_batch44=v[0]-'0';
+        }
+        if (auto v=std::getenv("OWN_DP42")) {
+            if(std::strcmp(v,"1") || opt.q4_split36!=4 || opt.q4_hash37 || !opt.q4_tile2 ||
+               opt.q4_groups!=2 || opt.tp!=8) die("DPAS42 needs TP8 E2b");
+            opt.q4_dpas42=true;
+        }
+        if(auto v=std::getenv("OWN_SPAN46")) {
+            if(std::strcmp(v,"8") || opt.q4_split36!=4 || opt.q4_hash37 || opt.q4_dpas42 ||
+                opt.q4_groups!=2 || opt.tp!=8 || opt.q4_block!=256 || !opt.q4_uq)
+                die("span46 requires exact mode 4");
+            opt.q4_span46=8;
+        }
+        if(auto v=std::getenv("OWN_TAIL47")) {
+            if(std::strcmp(v,"1") || opt.q4_split36!=4 || opt.q4_hash37 || opt.q4_dpas42 ||
+                opt.q4_groups!=2 || opt.tp!=8 || opt.q4_block!=256 || !opt.q4_uq || !opt.dr_last)
+                die("tail47 requires exact mode 4 and DR_LAST");
+            opt.q4_tail47=true;
+        }
+        if (auto v=std::getenv("OWN_X3PIPE48")) {
+            if ((std::strcmp(v,"1") && std::strcmp(v,"trace")) || !opt.q4_tail47 ||
+                opt.q4_span46!=8 || opt.q4_batch44!=1 || opt.xchgp8!=3 || opt.px)
+                die("X3 overlap needs the TP8 tail47 schedule");
+            opt.pipe48=true;
+            opt.trace48=!std::strcmp(v,"trace");
+        }
+        if (const char *v=std::getenv("OWN_X4PIPE49")) {
+            if (std::strcmp(v,"1") || !opt.pipe48 || opt.trace48 || opt.q4_hash37)
+                die("X4 overlap requires unprofiled X3 and no hash probe");
+            opt.pipe49=true;
+        }
+        if (const char *v=std::getenv("OWN_SHARED56")) {
+            if (!opt.pipe49 || (std::strcmp(v,"1") && std::strcmp(v,"2")))
+                die("shared56 needs TP8 X4 and mode 1 or 2");
+            opt.shared_mode56=v[0]-'0';
+        }
+        if (const char *v=std::getenv("OWN_RESIDENT60")) {
+            if (std::strcmp(v,"1") || !opt.pipe49 || opt.shared_mode56)
+                die("resident60 requires exact X3/X4 with standard shared projections");
+            opt.resident60=true;
+        }
+        if (const char *v=std::getenv("OWN_CACHE62")) {
+            if (std::strcmp(v,"1") || !opt.pipe49 || opt.shared_mode56 || !opt.q4_host_bank ||
+                std::getenv("OWN_SPEC_NGRAM") || std::getenv("OWN_SPEC_TAU"))
+                die("cache62 requires exact X3/X4, host bank and fixed speculation");
+            opt.cache62_on=true;
+        }
+        if (const char *v=std::getenv("OWN_CACHE63")) {
+            if (std::strcmp(v,"1") || !opt.cache62_on || !opt.q4_uq)
+                die("cache63 requires cache62 and the independent up queue");
+            opt.cache63_on=true;
+        }
+        if (const char *v=std::getenv("OWN_START70")) {
+            if (std::strcmp(v,"15") || !opt.resident60) die("start70 requires resident60 and start 15");
+            opt.start70=true;
+        }
+        if (const char *v=std::getenv("OWN_CACHE71")) {
+            if (std::strcmp(v,"9") || !opt.cache63_on || !opt.resident60) die("cache71 requires async63 + resident60");
+            opt.cache71=true;
+        }
+        if (const char *v=getenv("OWN_MIXED72")) {
+            if (std::strcmp(v,"1") || !opt.cache71 || opt.tp!=8) die("mixed72 needs cache71 TP8");
+            opt.mixed72=true;
+        }
+        if (const char *v=getenv("OWN_HOST_EMBED73")) {
+            if (std::strcmp(v,"1") || !opt.cache63_on || opt.tp!=8 || (max_ctx>135424 && !(max_ctx==526336 && getenv("OWN_LIVE86"))))
+                die("embed73 needs async63 TP8 with bounded context or the 512K live pool");
+            opt.host_embed73=true;
+        }
+        if (const char *v=getenv("OWN_LIVE66")) {
+            if (!opt.cache63_on || opt.tp!=8 || !opt.dspark || (std::strcmp(v,"5") && std::strcmp(v,"7")))
+                die("live66 expects 5 or 7 on async63 TP8");
+            opt.live66=v[0]=='7';
+        }
+        if (const char *v=getenv("OWN_PROMPT_IDX67")) {
+            if (!opt.cache63_on || opt.tp!=8 || !opt.idx_bc || opt.idx_r || opt.q4_block!=256 ||
+                (std::strcmp(v,"2") && std::strcmp(v,"4")))
+                die("prompt idx67 needs async63 TP8, non-split 256-row prompts and SG16");
+            opt.prompt_idx67=unsigned(v[0]-'0');
+        }
+        if (auto v=std::getenv("OWN_SPAN84")) {
+            if (std::strcmp(v,"16") || opt.q4_span46!=8 || !opt.start70 || !opt.mixed72 ||
+                !opt.host_embed73 || !opt.live66 || !opt.pipe49 || !opt.cache63_on ||
+                opt.q4_dpas42 || opt.shared_mode56 || opt.trace48 || max_ctx!=20736 ||
+                std::getenv("OWN_NATIVE76") || std::getenv("OWN_SPEC79") || std::getenv("OWN_PACKED78"))
+                die("span84 requires exact TP8 START15 mixed72 and the 16K lab profile");
+            opt.q4_span46=16;
+            std::fprintf(stderr,"span84 slots=16 tokens=4096\n");
+        }
+        if (const char *v=getenv("OWN_TEST85")) {
+            if (opt.q4_span46!=16 || !opt.start70 || !opt.live66 || !opt.host_embed73 ||
+                !opt.mixed72 || opt.shared_mode56 || opt.q4_dpas42 || !opt.pipe49 || max_ctx!=20736)
+                die("test85 requires span84");
+            const std::string mode(v);
+            if(mode=="routed" || mode=="all") opt.q4_dpas42=opt.down85=true;
+            if(mode=="half" || mode=="all") opt.wire85=true;
+            if(mode=="shared" || mode=="all") opt.shared_mode56=2;
+            if(mode!="control" && !opt.down85 && !opt.wire85 && !opt.shared_mode56)
+                die("bad test85 mode");
+            std::fprintf(stderr,"test85 mode=%s\n",v);
+        }
+        if (opt.q4_split36==3 && !opt.q4_hash37) die("E2b first chunk needs hash validation");
+        if (opt.q4_block>8) {
+            auto is=[](const char *key,const char *value) {
+                const char *s=getenv(key);
+                return s && std::string_view(s)==value;
+            };
+            const char *plan=getenv("OWN_Q4_FIXED");
+            if (opt.q4_block>own41::Backend41::MTX || opt.tp!=8 || opt.xchgp8!=3 || opt.resident_layers!=31 ||
+                !plan || !*plan || !is("OWN_Q4_DEDUPE","1") || !is("OWN_Q4_PAIR","1") ||
+                !is("OWN_Q4_FIXED_PAIR","1") || !is("OWN_Q4_DOWN_REUSE","2"))
+                die("wide Q4 prompt requires TP8, strategy 3, 31 layers, fixed paired dedupe and early down");
+            std::fprintf(stderr,"wide Q4 block=%u slots=%u staging_rows=%u\n",opt.q4_block,
+                         prompt_q4::slots(opt.q4_block),prompt_q4::rows(opt.q4_block));
+        }
+        if(opt.xchgp8) std::fprintf(stderr,"Q4 XchgP8 TP8 static_layers=%d peer_dma_buf=on strategy=%d\n",opt.resident_layers,opt.xchgp8);
+        else std::fprintf(stderr,"Q4 host exchange TP%d static_layers=%d peer_ipc=off\n",opt.tp,opt.resident_layers);
+        opt.tp_threads=true;
+        // Q4 historically loads kernel images lazily. Allow explicit eager compilation
+        // without enabling any of the six-tile peer or split paths.
+        const char *prebuild = getenv("OWN_PREBUILD");
+        if (prebuild && (std::string(prebuild) != "0" && std::string(prebuild) != "1"))
+            die("OWN_PREBUILD expects 0 or 1");
+        opt.prebuild = prebuild && prebuild[0] == '1';
+        std::fprintf(stderr, "Q4 prebuild=%d\n", int(opt.prebuild));
+        opt.kv_shard=opt.idx_split=opt.idx_dsplit=opt.idx_dtopk=opt.idx_dtopk_m=0;
+        opt.prt=opt.px=opt.px_bcs=opt.xpush2=opt.xll=opt.k7=opt.qkv_split=opt.qb_off=0;
+        opt.xpull=opt.xtail=opt.mt_dsplit=opt.eng_dev=opt.px_big=false;
+        if (getenv("OWN_PLAN_ONLY")) {
+            std::fprintf(stderr,"Q4 plan TP%d, %zu weights loaded\n",opt.tp,wt.w.size());
+            return 0;
+        }
 
 #ifndef OWN41_ACT_BF16
         // default since 2026-11-10 (note section 28, e81): six cards split the attention heads 12, 12, 12, 12, 8, 8
@@ -692,19 +920,39 @@ int main(int argc, char **argv) {
             if (be.tile_active(t))
                 std::fprintf(stderr, "tile %d card %s: %.2f GiB free after load\n", t, be.tile_pci(t).c_str(),
                              be.free_bytes(t) / 1073741824.0);
+        if (opt.q4_split36>=3) for (int t=0;t<8;++t)
+            if (!be.tile_active(t) || be.free_bytes(t)<(1ULL<<30))
+                die("E2b requires 1 GiB free on every card after load");
         be.alloc_report("after load"); // allocmap-1 (OWN_ALLOC_LOG=1)
-        if (opt.tp_pin[6] >= 0) { // OWN_TP_PIN's seventh entry: the main thread, after the upload's threads are gone
+#ifdef OWN_Q4_XL
+        if (opt.tp_pin[own41::Backend41::TILES] >= 0) { // the main thread, after the upload's threads are gone
+            const int m = opt.tp_pin[own41::Backend41::TILES];
+            const std::string err = tpaff::apply(pthread_self(), m);
+            if (!err.empty()) die(("main thread: " + err).c_str());
+            std::fprintf(stderr, "pin main cpu=%d core=%s\n", m, tpaff::sysfs_core(m).c_str());
+        }
+#else
+        if (opt.tp_pin[8] >= 0) { // OWN_TP_PIN's seventh entry: the main thread, after the upload's threads are gone
             cpu_set_t cs;
             CPU_ZERO(&cs);
-            CPU_SET(opt.tp_pin[6], &cs);
+            CPU_SET(opt.tp_pin[8], &cs);
             if (pthread_setaffinity_np(pthread_self(), sizeof cs, &cs) != 0) die("OWN_TP_PIN: cannot pin the main thread");
         }
+#endif
         if (getenv("OWN_LOAD_ONLY")) return 0;
 
         // ---- engram tables + prep ----
-        const char *eng_path = "/mnt/fast-ai/llm-models/DeepSeek-V4.1-Flash-1017-GGUF/UD-IQ2_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ2_XXS-00006-of-00006.gguf";
-        be.eng_base[0] = map_engram(eng_path, 0);
-        be.eng_base[1] = map_engram(eng_path, 1);
+        const char *eng_path = v1214
+            ? "/weights/UD-Q4_K_XL/DeepSeek-V4.1-Flash-1214-UD-Q4_K_XL-00008-of-00009.gguf"
+            : "/weights/UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00008-of-00009.gguf";
+        eng1214::Format ef0{}, ef1{};
+        be.eng_base[0] = map_engram(eng_path, 0, &ef0);
+        be.eng_base[1] = map_engram(eng_path, 1, &ef1);
+        if (ef0.t != ef1.t || ef0.row_bytes != ef1.row_bytes) die("engram format mismatch");
+        if (ef0.t != iq3::Type::MXFP8 && opt.eng_dev) die("OWN_ENG_DEV: card decode is MXFP8 only (engram1214)");
+        if((ef0.t==iq3::Type::Q8_0)!=v1214) die("Mismatched Engram profile");
+        be.eng_fmt = ef0;
+        std::fprintf(stderr, "engram1214 table type=%s row_bytes=%u\n", ef0.t == iq3::Type::Q8_0 ? "Q8_0" : "MXFP8", ef0.row_bytes);
         std::vector<int32_t> token_map(129280);
         {
             std::ifstream pf(root + "/../data/dsv41-reference/engram_prep.bin", std::ios::binary);
@@ -1237,6 +1485,13 @@ int main(int argc, char **argv) {
         }
         // ---- prompt on the cards (OWN_PROMPT): one decode step per prompt token ----
         const int eos = getenv("OWN_EOS") ? atoi(getenv("OWN_EOS")) : 1;
+#if defined(OWN_Q4_XL) && !defined(OWN41_ACT_BF16)
+        if (const char *v=std::getenv("OWN_LIVE86")) return native76::live86(be,token_map,eos,v,max_ctx);
+        if (std::getenv("OWN_BATCH86")) return native76::trial86(be,token_map,eos);
+        if (std::getenv("OWN_SPEC79")) return native76::trial79(be,token_map,eos,max_ctx);
+        if (std::getenv("OWN_PACKED78")) return native76::trial78(be,token_map,eos,max_ctx);
+        if (std::getenv("OWN_NATIVE76")) return native76::trial(be,token_map,eos,max_ctx);
+#endif
         const bool prompt_head = getenv("OWN_PROMPT_HEAD") && atoi(getenv("OWN_PROMPT_HEAD")) != 0;
         if (!prompt.empty()) {
             double tp0 = now(), t_first = 0;
@@ -1250,6 +1505,20 @@ int main(int argc, char **argv) {
                 const long ahead = getenv("OWN_ENG_AHEAD") ? atol(getenv("OWN_ENG_AHEAD")) : std::max(16, pblock);
                 be.dr_keep_from = std::max<long>(0, be.pos + (long)prompt.size() - 128); // drlast-1 (OWN_DR_LAST)
                 for (size_t i = 0; i < prompt.size();) {
+#if defined(OWN_Q4_XL) && !defined(OWN41_ACT_BF16)
+                    if (opt.q4_split36) {
+                        const size_t span_tokens=split36::width*opt.q4_span46;
+                        if (prompt.size()%span_tokens || be.pos!=(long)i || pblock!=256 || prompt_head)
+                            die("E1 requires complete aligned chunks starting from zero");
+                        const double t1=now();
+                        be.trace_on=false;
+                        first=be.chunk36(prompt,token_map,ahead);
+                        be.gprof_collect();
+                        if (!i) { t_first=now()-t1; first_n=span_tokens; }
+                        i+=span_tokens;
+                        continue;
+                    }
+#endif
                     const int m = be.px_block_take((int)std::min<size_t>((size_t)pblock, prompt.size() - i)); // (OWN_PX_BIG)
                     for (int k = 0; k < m; ++k) be.comp_ids.push_back(token_map[prompt[i + k]]);
 #ifndef OWN41_ACT_BF16
@@ -1294,6 +1563,10 @@ int main(int argc, char **argv) {
             std::fprintf(stderr, "prompt: %zu tokens read on the cards in %.2fs (%.1f tok/s; first step %.2fs incl. kernel build), first token %d\n",
                          prompt.size(), dtp, prompt.size() > first_n ? (prompt.size() - first_n) / (dtp - t_first) : 0.0, t_first,
                          first);
+            be.host_phase_report("prompt");
+#if defined(OWN_Q4_XL) && !defined(OWN41_ACT_BF16)
+            if(opt.q4_split36==4 && std::getenv("OWN_SAVE42"))be.save42();
+#endif
         }
 
 #ifndef OWN41_ACT_BF16
@@ -1362,6 +1635,7 @@ int main(int argc, char **argv) {
                                  be.kprof_n[kn] / nc, t * 1e6 * nc / std::max(1L, be.kprof_n[kn]), kn.c_str());
                 std::fprintf(stderr, "  kernels %.3f ms per cycle (wall %.3f ms per cycle)\n", ktot * 1e3, dt / cycles * 1e3);
             }
+            be.host_phase_report("decode");
             std::ofstream of(argv[3]);
             for (int t : out) of << t << "\n";
             return same ? 0 : 3;
@@ -1372,7 +1646,7 @@ int main(int argc, char **argv) {
         // greedy text by construction; OWN_VERIFY_REF (a plain run's ids) checks that.
         if (const char *sv = getenv("OWN_SPEC"); sv && !prompt.empty()) {
             if (!opt.dspark) die("OWN_SPEC needs OWN_DSPARK");
-            const int k = std::max(1, std::min(atoi(sv), (int)own41::Backend41::DR_BLOCK));
+            int k = std::max(1, std::min(atoi(sv), (int)own41::Backend41::DR_BLOCK));
             std::vector<int> ref;
             if (const char *rf = getenv("OWN_VERIFY_REF")) {
                 std::ifstream f(rf);
@@ -1390,6 +1664,20 @@ int main(int argc, char **argv) {
             const float tau = getenv("OWN_SPEC_TAU") ? (float)atof(getenv("OWN_SPEC_TAU")) : 0.0f;
             const int kmin = getenv("OWN_SPEC_KMIN") ? std::max(0, atoi(getenv("OWN_SPEC_KMIN"))) : 1; // 0: a round may check no guess
             FILE *slog = getenv("OWN_SPEC_LOG") ? std::fopen(getenv("OWN_SPEC_LOG"), "w") : nullptr;
+            // Lab only. Use the same first five draft rows and check up to seven.
+            constexpr int probe_max=own41::Backend41::DR_PROBE65;
+            const char *probe=getenv("OWN_LIVE66");
+            if (probe && (!slog || std::strcmp(sv,"5") || getenv("OWN_DR_VOCAB") ||
+                          getenv("OWN_SPEC_TAU") || getenv("OWN_SPEC_NGRAM")))
+                die("live66 needs full vocabulary and base spec 5");
+            const char *gate68=getenv("OWN_GATE68");
+            if (gate68 && (!probe || !opt.live66 || std::strcmp(gate68,"1")))
+                die("gate68 requires the full live66 width");
+            if (gate68) std::fprintf(stderr,"gate68 min5=0.8 sixth=0.7\n");
+            if (opt.live66) k=probe_max;
+            FILE *probe_log=probe ? std::fopen("/out/live66.tsv","w") : nullptr;
+            if (probe && !probe_log) die("live66 cannot open log");
+            if (probe) std::fprintf(stderr,"live66 checked=%d grouped_limit=%d\n",k,k+1);
             // OWN_SPEC_NGRAM=n (2..8; 2026-11-11): before each round the text's last n tokens (prompt + answer so
             // far) are looked up in the text before them; on a match, the tokens that followed their most recent
             // earlier occurrence are the round's guesses (up to OWN_SPEC_NGRAM_MAX, default 8, at most 63) and the
@@ -1414,8 +1702,8 @@ int main(int argc, char **argv) {
             EngWarm warm(eng_path); // eng-warm-1 (OWN_ENG_WARM): the answers' rounds
             const double ts0 = now();
             while ((int)out.size() < ndecode) {
-                int32_t d[own41::Backend41::DR_BLOCK];
-                float conf[own41::Backend41::DR_BLOCK];
+                int32_t d[probe_max]{};
+                float conf[probe_max]{};
                 const double ta = now();
                 int kk = std::min(k, ndecode - (int)out.size());
                 std::vector<int32_t> ngg; // the lookup's guesses (empty: the draft's)
@@ -1434,7 +1722,8 @@ int main(int argc, char **argv) {
                         }
                     }
                 }
-                if (ngg.empty()) be.draft_tp(cur, d, kk, conf, token_map[cur]);
+                const int proposed=kk;
+                if (ngg.empty()) be.draft_tp(cur, d, proposed, conf, token_map[cur]);
                 else
                     for (int j = 0; j < own41::Backend41::DR_BLOCK; ++j) conf[j] = 0.0f;
                 const double tb = now();
@@ -1446,6 +1735,11 @@ int main(int argc, char **argv) {
                     while (kt < kk && (run *= conf[kt]) >= tau) ++kt;
                     kk = std::max(std::min(kmin, kk), kt);
                 }
+                // Keep all seven proposals for audit. Only submit the two extra rows
+                // when the prefix and sixth pass the fixed confidence thresholds.
+                if (gate68 && proposed>5 &&
+                    (proposed<7 || *std::min_element(conf,conf+5)<0.80f || conf[5]<0.70f))
+                    kk=5;
                 std::vector<int32_t> blk{cur};
                 for (int j = 0; j < kk; ++j) blk.push_back(ngg.empty() ? d[j] : ngg[j]);
                 for (int32_t t : blk) be.comp_ids.push_back(token_map[t]);
@@ -1458,6 +1752,15 @@ int main(int argc, char **argv) {
                 const double tc = now();
                 t_draft += tb - ta;
                 t_check += tc - tb;
+                if (probe_log) {
+                    std::fprintf(probe_log,"%zu %d %d",out.size(),kk,proposed);
+                    for(int j=0;j<proposed;++j) {
+                        uint32_t bits=0;
+                        std::memcpy(&bits,&conf[j],sizeof(bits));
+                        std::fprintf(probe_log," %d %08x",d[j],bits);
+                    }
+                    std::fputc('\n',probe_log);
+                }
                 if (slog) {
                     for (int j = 0; j < own41::Backend41::DR_BLOCK; ++j) std::fprintf(slog, "%.4f ", conf[j]);
                     std::fprintf(slog, "%d %d %.3f %.3f %d\n", kk, n - 1, (tb - ta) * 1e3, (tc - tb) * 1e3, ngg.empty() ? 0 : 1);
@@ -1495,6 +1798,7 @@ int main(int argc, char **argv) {
                                  be.kprof_n[kn] / nc, t * 1e6 * nc / std::max(1L, be.kprof_n[kn]), kn.c_str());
                 std::fprintf(stderr, "  kernels %.3f ms per cycle\n", ktot * 1e3);
             }
+            if (probe_log && std::fclose(probe_log)) die("live66 log write failed");
             if (slog) std::fclose(slog);
             out.resize(std::min<size_t>(out.size(), (size_t)ndecode));
             const double dt = now() - ts0;
@@ -1514,6 +1818,7 @@ int main(int argc, char **argv) {
             if (ngram)
                 std::fprintf(stderr, "lookup guesses (OWN_SPEC_NGRAM=%d, up to %d): %ld rounds, %ld of %ld guesses kept\n",
                              ngram, ngmax, ng_rounds, ng_kept, ng_guessed);
+            be.host_phase_report("decode");
             std::ofstream of(argv[3]);
             for (int t : out) of << t << "\n";
             return ref.empty() || same ? 0 : 3;
@@ -1623,6 +1928,7 @@ int main(int argc, char **argv) {
                              tot * 1e3, (tot - ktot) * 1e3);
             }
         }
+        be.host_phase_report("decode");
         std::ofstream of(argv[3]);
         for (int t : out_ids) of << t << "\n";
         of.close();

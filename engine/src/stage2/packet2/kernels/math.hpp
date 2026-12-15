@@ -12,14 +12,14 @@
 // The generated tables are credited normative GGUF format data.
 namespace iq3 {
 enum class Type : uint32_t { F32=0,F16=1,Q8_0=8,Q2_K=10,Q3_K=11,Q4_K=12,Q5_K=13,Q6_K=14,
-                            IQ2_XXS=16,IQ2_XS=17,IQ3_XXS=18,IQ1_S=19,IQ4_NL=20,IQ3_S=21,IQ2_S=22,IQ4_XS=23,BF16=30,MXFP4=39,Q2_0=42 };
+                            IQ2_XXS=16,IQ2_XS=17,IQ3_XXS=18,IQ1_S=19,IQ4_NL=20,IQ3_S=21,IQ2_S=22,IQ4_XS=23,BF16=30,MXFP4=39,Q2_0=42,MXFP8=43 };
 struct Layout { uint32_t elements, bytes; };
 inline constexpr Layout layout(Type t) {
   switch(t) {
     case Type::F32:return {1,4};
     case Type::F16:case Type::BF16:return {1,2};
     case Type::Q8_0:return {32,34}; case Type::Q3_K:case Type::IQ3_S:return {256,110};
-    case Type::Q4_K:return {256,144};case Type::Q5_K:return {256,176};case Type::IQ4_XS:return {256,136};case Type::Q2_0:return {64,18};
+    case Type::Q4_K:return {256,144};case Type::Q5_K:return {256,176};case Type::MXFP8:return {256,264};case Type::IQ4_XS:return {256,136};case Type::Q2_0:return {64,18};
     case Type::Q6_K:return {256,210}; case Type::IQ3_XXS:return {256,98};
     case Type::IQ4_NL:return {32,18}; case Type::IQ2_S:return {256,82};
     case Type::Q2_K:return {256,84}; case Type::IQ2_XXS:return {256,66};
@@ -74,6 +74,14 @@ inline uint16_t half_bits(float f) {
   return uint16_t(sign|value);
 }
 inline float decode(Type t,const uint8_t* b,uint32_t i) {
+  if (t==Type::MXFP8) {
+    const auto *p=b+33*(i/32);
+    unsigned k=p[1+i%32], a=k&127, e=a>>3, m=a&7;
+    if (a==127 || p[0]==255) return bits_float(0x7fc00000);
+    float x=e? bits_float(((e+120u)<<23)|(m<<20)): float(m)/512.0f;
+    float scale=bits_float(p[0]?uint32_t(p[0])<<23:0x00400000u);
+    return (k&128?-x:x)*scale;
+  }
  const unsigned type=unsigned(t);
 
  if(type==42){const unsigned code=(b[2+i/4]>>(2*(i%4)))&3;return float(int(code)-1)*iq3::half(iq3::u16(b));}

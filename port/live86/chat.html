@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>DeepSeek · B70 Lab</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#101317;--panel:#181c22;--line:#303640;--muted:#a6afbc;--ink:#f0f3f6;--mint:#86eac0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,sans-serif}
+header,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:15px clamp(16px,4vw,50px);border-bottom:1px solid var(--line);justify-content:space-between}
+#brand{font-weight:620;font-size:16px;letter-spacing:-.25px}
+svg{vertical-align:middle}
+#brand svg{color:var(--mint);margin-right:8px}
+small,.stats,summary,#status,label{color:var(--muted);font-size:13px}
+#status{font:12px/1.6 ui-monospace,monospace}
+#status:before{content:"";display:inline-block;width:7px;height:7px;margin:0 7px 1px 0;background:#e9b86d;border-radius:50%}
+#status.ready:before{background:var(--mint)}
+button,select,input{font:inherit;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);padding:8px 13px}
+button,select,summary{cursor:pointer}
+button:hover:not(:disabled),input:focus{border-color:var(--mint)}
+button:disabled,select:disabled{opacity:.5;cursor:default}
+.primary{color:#0e241c;background:var(--mint);font-weight:620}
+button{font-size:14px}
+main{width:min(850px,100%);padding:0 20px;margin:auto;height:calc(100dvh - 78px);display:flex;flex-direction:column}
+#log{flex:1;overflow:auto;scrollbar-width:thin;padding:0 10px 24px 0;overscroll-behavior:contain}
+#empty{margin:clamp(42px,12vh,130px) auto 0;max-width:570px}
+h1{font-size:clamp(29px,5vw,41px);letter-spacing:-1.6px;line-height:1.16;margin:12px 0 15px}
+.tag{color:var(--mint);font:600 12px/1.5 ui-monospace,monospace;letter-spacing:1.4px}
+p{color:var(--muted);max-width:520px}
+#auth{display:flex;gap:10px;margin:26px 0 6px}
+#key{flex:1;min-width:0;padding:12px}
+#f{border:1px solid #3b444e;background:var(--panel);border-radius:16px;padding:13px 15px}
+#f:focus-within{border-color:#628c83}
+textarea{background:none;color:var(--ink);resize:vertical;border:0;width:100%;font:inherit;min-height:64px;max-height:28vh;outline:none}
+select{font-size:13px;padding:4px 8px}
+input[type=checkbox]{accent-color:var(--mint)}
+footer{justify-content:space-between;padding:8px 4px 16px}
+#send,#stop{margin-left:auto}
+#stop{color:#ffc7a6}
+.msg{margin:24px 0 8px}
+.user{margin-left:auto;background:#202730;max-width:87%;width:fit-content;padding:11px 16px;border-radius:14px 14px 3px 14px}
+.body,details div{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+pre{background:#0b0e11;padding:15px;border:1px solid var(--line);border-radius:9px;white-space:pre;overflow:auto;max-width:100%;font-size:13px}
+details div{color:var(--muted);font-size:14px;margin:8px 0 14px;padding-left:13px;border-left:2px solid var(--line)}
+.stats{margin-top:11px;font-variant-numeric:tabular-nums}
+#note{color:#ffc7a6;font-size:14px}
+[hidden]{display:none!important}
+@media(max-width:640px){header{gap:6px;padding:10px 13px}#status{order:3;flex:1 0 100%}main{height:calc(100dvh - 104px);padding:0 12px}#empty{margin-top:40px}#shortcut{display:none}.row{gap:6px}button{padding:8px 10px}#f{padding:11px}}
+</style>
+<header>
+<div id="brand"><svg width="26" height="24" viewBox="0 0 26 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M1 7 11 2l10 5-10 5zM1 12l10 5 10-5M1 17l10 5 10-5"/></svg>B70 Lab</div>
+<span id="status" role="status">Łączenie…</span>
+<div class="row"><button id="new" disabled>Nowy czat</button><button id="exit" disabled>Wyloguj</button></div>
+</header>
+<main>
+<section id="log" aria-label="Rozmowa">
+<div id="empty">
+<div class="tag">8 × ARC PRO B70 &nbsp; / &nbsp; UD-Q4_K_XL</div>
+<h1>DeepSeek V4.1 Flash</h1>
+<p id="info">Wpisz swój klucz, żeby rozpocząć rozmowę. Klucz i historia czatu pozostają w tej karcie do jej odświeżenia.</p>
+<form id="auth" autocomplete="off"><input type="password" id="key" placeholder="Klucz dostępu" aria-label="Klucz dostępu" required autocomplete="off" spellcheck="false"><button class="primary">Połącz</button></form>
+</div>
+</section>
+<div id="note" role="alert"></div>
+<form id="f" hidden>
+<textarea id="inp" rows="2" placeholder="Napisz wiadomość lub wklej kod…" aria-label="Wiadomość"></textarea>
+<div class="row">
+<label><input id="think" type="checkbox"> Myślenie</label>
+<select id="effort" aria-label="Poziom rozumowania" disabled><option value="low">Niski</option><option value="medium">Średni</option><option value="high" selected>Wysoki</option><option value="max">Maksymalny</option></select>
+<button id="send" class="primary">Wyślij ↑</button><button type="button" id="stop" hidden>Zatrzymaj</button>
+</div></form>
+<footer><small id="meter"></small><small id="shortcut" hidden>Ctrl + Enter &nbsp;·&nbsp; Wyślij</small></footer>
+</main>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const add=(parent,tag,cls,text='')=>{
+ const e=document.createElement(tag); e.className=cls; e.textContent=text; parent.append(e); return e
+}
+let key='',msgs=[],controller=null,limit=0,epoch=0
+const auth=()=>({'Authorization':'Bearer '+key})
+const fmt=n=>n.toLocaleString('pl-PL')
+const warn=s=>{$('note').textContent=s}
+async function status(){
+ const gen=epoch
+ try{
+  const h=await (await fetch('/health',{cache:'no-store'})).json()
+  if(gen!==epoch)return
+  limit=h.maxctx||0
+  $('status').className=h.status==='ready'?'ready':''
+  $('status').textContent=h.status==='ready'?'Gotowy · '+fmt(limit)+' tokenów / sesję':'Uruchamianie silnika…'
+  if(key){
+   const r=await fetch('/v1/session',{headers:auth(),cache:'no-store'})
+   if(!r.ok)return
+   const s=await r.json()
+   if(gen===epoch)$('meter').textContent='Sesja '+(s.owner+1)+' · w pamięci silnika '+fmt(s.held_tokens)+' / '+fmt(limit)
+  }
+ }catch{ $('status').className=''; $('status').textContent='Brak połączenia' }
+}
+$('auth').onsubmit=async ev=>{
+ ev.preventDefault()
+ const token=$('key').value.trim()
+ $('key').value=''
+ try{
+  const r=await fetch('/v1/session',{headers:{Authorization:'Bearer '+token},cache:'no-store'})
+  if(!r.ok)throw Error('Sprawdź klucz dostępu.')
+  key=token; epoch++; warn('')
+  $('auth').hidden=true
+  $('info').textContent='Rozpocznij rozmowę. Przy każdej odpowiedzi zobaczysz czas do pierwszego tokenu i szybkość generowania.'
+  $('f').hidden=$('shortcut').hidden=false
+  $('new').disabled=$('exit').disabled=false
+  $('inp').focus(); status()
+ }catch(e){warn(e.message)}
+}
+$('new').onclick=()=>{
+ if(controller)return
+ msgs=[]; $('log').replaceChildren($('empty')); $('empty').hidden=false
+ $('inp').value='';warn('');$('inp').focus()
+}
+$('exit').onclick=()=>{controller?.abort();key='';msgs=[];location.reload()}
+$('think').onchange=()=>{$('effort').disabled=!$('think').checked}
+$('stop').onclick=()=>controller?.abort()
+$('inp').onkeydown=ev=>{if((ev.ctrlKey||ev.metaKey)&&ev.key==='Enter'){ev.preventDefault();$('f').requestSubmit()}}
+function show(body,text){
+ body.replaceChildren()
+ text.split('```').forEach((part,i)=>{
+  if(i%2)add(body,'pre','',part.replace(/^[a-zA-Z0-9_+#.-]*\n/,''))
+  else body.append(document.createTextNode(part))
+ })
+}
+$('f').onsubmit=async ev=>{
+ ev.preventDefault()
+ const text=$('inp').value.trim()
+ if(!text||!key||controller)return
+ warn('');$('empty').hidden=true;$('inp').value=''
+ controller=new AbortController()
+ $('send').hidden=$('new').disabled=true;$('stop').hidden=false
+ const history=msgs.concat([{role:'user',content:text}])
+ const box=$('log')
+ add(box,'div','msg user body',text)
+ const a=add(box,'article','msg')
+ add(a,'div','tag','DEEPSEEK')
+ const det=add(a,'details','');det.hidden=true
+ const title=add(det,'summary','','Myślenie…'),th=add(det,'div',''),body=add(a,'div','body')
+ const stats=add(a,'div','stats','Odczyt promptu…')
+ box.scrollTop=box.scrollHeight
+ let content='',reason='',buffer='',tm,end=false
+ const start=performance.now()
+ const timer=setInterval(()=>{stats.textContent='Oczekiwanie · '+((performance.now()-start)/1000).toFixed(1)+' s'},500)
+ try{
+  const r=await fetch('/v1/chat/completions',{method:'POST',headers:{...auth(),'Content-Type':'application/json'},signal:controller.signal,
+   body:JSON.stringify({model:'deepseek-v4.1-flash',messages:history,stream:true,stream_options:{include_usage:true},
+   enable_thinking:$('think').checked,reasoning_effort:$('effort').value})})
+  if(!r.ok)throw Error((await r.json()).error.message)
+  const reader=r.body.getReader(),d=new TextDecoder()
+  while(!end){
+   const {value,done}=await reader.read();if(done)break
+   buffer+=d.decode(value,{stream:true})
+   let i
+   while((i=buffer.indexOf('\n\n'))>=0){
+    const block=buffer.slice(0,i);buffer=buffer.slice(i+2)
+    if(!block.startsWith('data: '))continue
+    const raw=block.slice(6)
+    if(raw==='[DONE]'){end=true;break}
+    const j=JSON.parse(raw)
+    if(j.error)throw Error(j.error.message)
+    if(j.timings)tm=j.timings
+    const follow=box.scrollHeight-box.scrollTop-box.clientHeight<70
+    for(const c of j.choices||[]){
+     if(c.delta?.reasoning_content){reason+=c.delta.reasoning_content;th.textContent=reason;det.hidden=false}
+     if(c.delta?.content){content+=c.delta.content;body.textContent=content;title.textContent='Rozumowanie'}
+     if(content||reason){clearInterval(timer);stats.textContent='Generowanie…'}
+    }
+    if(follow)box.scrollTop=box.scrollHeight
+   }
+  }
+  if(!end)throw Error('Strumień zakończył się przedwcześnie.')
+  msgs=history.concat([{role:'assistant',content,reasoning_content:reason}])
+  show(body,content)
+  stats.textContent=tm?'Pierwszy token '+tm.ttft_s+' s · '+tm.answer_tok_per_s+' tok/s · ponownie użyte tokeny '+(tm.reused||0):'Gotowe'
+ }catch(e){
+  stats.textContent=e.name==='AbortError'?'Zatrzymano':'Błąd odpowiedzi'
+  if(e.name!=='AbortError')warn(e.message)
+  if(!$('inp').value)$('inp').value=text
+ }finally{
+  clearInterval(timer);controller=null;$('send').hidden=$('new').disabled=false;$('stop').hidden=true
+  $('inp').focus();status()
+ }
+}
+status();setInterval(status,7000)
+</script></html>

@@ -27,6 +27,7 @@ inline std::string grid_name(Type t) {
   case Type::F16:return "F16";
   case Type::IQ3_XXS:return "IQ3_XXS";
   case Type::Q4_K:return "Q4_K";
+  case Type::MXFP8:return "MXFP8";
   case Type::Q5_K:return "Q5_K";
   case Type::IQ4_XS:return "IQ4_XS";
   case Type::Q2_0:return "Q2_0";
@@ -41,7 +42,7 @@ inline std::string grid_name(Type t) {
 }
 inline Type grid_type(const std::string &name) {
   for (auto t : {Type::F32, Type::BF16, Type::Q8_0, Type::Q6_K, Type::IQ2_S,
-                 Type::IQ3_S, Type::IQ4_NL, Type::F16, Type::IQ3_XXS, Type::Q4_K, Type::Q5_K, Type::IQ4_XS, Type::Q2_0,
+                 Type::IQ3_S, Type::IQ4_NL, Type::F16, Type::IQ3_XXS, Type::Q4_K, Type::Q5_K, Type::MXFP8, Type::IQ4_XS, Type::Q2_0,
                  Type::Q2_K, Type::IQ2_XXS, Type::IQ2_XS, Type::IQ1_S, Type::MXFP4})
     if (grid_name(t) == name)
       return t;

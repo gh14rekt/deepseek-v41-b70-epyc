@@ -20,7 +20,12 @@ struct MtN {
     }
 };
 MtN mt_n;
-long bpos() const { return pos + px_tok; } // the running block's (OWN_PX: half's) first position
+// Single target row per request. Never treat adjacent owners as a causal prefix.
+int packed78=0;
+int stride79=1;
+long position78[8]{};
+const std::vector<int64_t> *history78[8]{};
+long bpos() const { return packed78 ? position78[px_tok] : pos + px_tok; } // the running block's (OWN_PX: half's) first position
 const int32_t *mt_toks = nullptr;
 std::vector<Scratch> scm[TILES];  // per-token views of the block's buffers (mtb_n() tokens, mt_alloc)
 Scratch sc_keep[TILES] = {};
@@ -359,21 +364,7 @@ bool ck1_run = false;     // decode_verify_tp -> tpm_card_step: this check is on
 bool vck1 = false;        // the checked block ran as a one-token step (commit_block: nothing staged)
 // xchg for a block: the stores by XchgPushM, then XchgP without slots for the release, flags and wait
 uint32_t xchg_m(int c, unsigned off, unsigned stride, unsigned nslot, unsigned r0, unsigned r1, int mode, int part) {
-    if (!mt_xpush || use_pull(part, nslot) || x2_form(c, part, nslot, mode)) // (OWN_XPUSH2: xchg's XchgQ / XchgP)
-        return xchg(c, off, stride, nslot, r0, r1, mode, 0, part);
-    if ((r1 - r0) % 4) throw std::runtime_error("multi-token exchange: rows not a multiple of 4");
-    const size_t nv = (size_t)nslot * ((r1 - r0) / 4);
-    const size_t nwg = std::max<size_t>(1, std::min<size_t>(64, (nv + 2047) / 2048));
-    float *P[6] = {};
-    for (int d = 0; d < o.tp; ++d) P[d] = (float *)xpeer[c][d];
-    if (mt_xpush == 2) {
-        const unsigned gpp = std::max(1u, std::min<unsigned>(mt_xgpp, (unsigned)((nv + 255) / 256)));
-        launch(c, (size_t)gpp * (o.tp - 1) * 256, 256, ops41sycl::XchgPushD{o.tp, c, off, stride, nslot, r0, r1, gpp},
-               P[0], P[1], P[2], P[3], P[4], P[5]);
-    } else
-        launch(c, nwg * 256, 256, ops41sycl::XchgPushM{o.tp, c, off, stride, nslot, r0, r1}, P[0], P[1], P[2], P[3],
-               P[4], P[5]);
-    return xchg(c, off, stride, 0, r0, r1, mode);
+    return xchg(c,off,stride,nslot,r0,r1,mode,0,part);
 }
 // OWN_MT_DSPLIT: the cards' tokens [t0[d], t1[d]) of a block of M, consecutive in card order, by integer weights:
 // OWN_MT_DSPLIT_WA / _WF if set, else for the attention mix (fa) 4 on the cards with fewer heads than the most in
@@ -381,7 +372,7 @@ uint32_t xchg_m(int c, unsigned off, unsigned stride, unsigned nslot, unsigned r
 // the others, for the FFN mix 1 on every card. Host arithmetic of (M, layout, options) only: the same on every card.
 void ds_split(unsigned M, bool fa, const HeadLay &h, unsigned *t0, unsigned *t1) const {
     const int *ow = fa ? o.dsplit_wa : o.dsplit_wf;
-    long w[6] = {}, W = 0;
+    long w[TILES] = {}, W = 0;
     bool set = false;
     int hmax = 0;
     for (int d = 0; d < o.tp; ++d) set |= ow[d] > 0, hmax = std::max(hmax, h.hq1[d] - h.hq0[d]);
@@ -492,7 +483,94 @@ void mt_offsets(size_t base) {
         xrtM = (e + 15u) & ~15u;
     }
 }
+#include "union37.inc"
+// Slot zero uses the original device buffers. Rebind the other three only
+// between joined ranges. Keep the 256-token kernel shapes and allocation padding.
+sycl::half *input56[TILES]={};
+uint8_t *panel56[TILES]={};
+void shared_pair56(int c,const std::string &p,const float *x,float *yg,float *yu) {
+    const auto gn=p+"ffn_gate_shexp.weight",un=p+"ffn_up_shexp.weight";
+#ifdef OWN_LAB_FFN103
+    if (shared104 && borrowed95.limit && !active36 && !dr_step && mt_heads && (mt_n==6 || mt_n==8)) {
+        const auto &ga=wgt[c].at(gn),&up=wgt[c].at(un);
+        if (!ga.packed || !up.packed || !ga.p || !up.p || ga.nrows!=288 || up.nrows!=288 ||
+            we(gn).type!=iq3::Type::Q8_0 || we(un).type!=iq3::Type::Q8_0 ||
+            we(gn).cols!=5120 || we(un).cols!=5120 || g.h!=5120 || g.mid!=2304 || mt_tg_of(mt_n))
+            throw std::runtime_error("shared104 eligibility");
+        using D=ops41sycl::DenseRowsM<ops41sycl::GemvQ8P<160,Act>,MTF>;
+        using P=ops41sycl::RowsPair<D,D>;
+        const unsigned m=unsigned(mt_n);
+        const P pair{D{{288,0},static_cast<const uint8_t*>(ga.p),x,5120,yg,2304,m},
+                     D{{288,0},static_cast<const uint8_t*>(up.p),x,5120,yu,2304,m}};
+        launch_rows<0>(c,pair.n(),0,ops41sycl::RowsP<P>{pair});
+        ++hits103[c].shared;
+        return;
+    }
+#endif
+    if(!o.shared_mode56 || !active36) {
+        gemv_m(c,gn,x,g.h,yg,g.mid);
+        gemv_m(c,un,x,g.h,yu,g.mid);
+        return;
+    }
+    if(!o.pipe49 || mt_n!=256 || g.h!=5120 || g.mid!=2304 || !qs[c].is_in_order() || dr_step)
+        throw std::runtime_error("shared56 shape");
+    auto project=[&](const std::string &name,float *out,bool prep){
+        const auto &dp=wgt[c].at(name);
+        if(!dp.p || !dp.packed || dp.nrows!=288 || we(name).cols!=5120 || we(name).type!=iq3::Type::Q8_0)
+            throw std::runtime_error("shared56 weight");
+        auto w=static_cast<const uint8_t*>(dp.p);
+        if (o.shared_mode56==1) {
+            using D=ops41sycl::DenseRowsWSC<ops41sycl::WsQ8<160>,8,2,2,1>;
+            D rows{{288,0},w,x,5120,out,2304,256,32,4};
+            launch_rows<0>(c,rows.n(),0,ops41sycl::RowsP<D>{rows});
+        } else shared56::enqueue(qs[c],w,x,out,input56[c],panel56[c],prep,coop108);
+    };
+    project(gn,yg,true);
+    project(un,yu,false);
+    ++stats[c].shared56_calls;
+}
+struct Carry36 {
+    act_t *stream = nullptr;
+    float *mix = nullptr;
+    int32_t *index[5] = {};
+    long length[split36::width] = {}, length14[split36::width] = {};
+};
+Carry36 carry36[TILES][15]{};
+split36::Range range36{0,0,40};
+bool active36 = false;
+void swap36(int slot) {
+    if((slot>=8 && enabled98() && !span98.limit) || slot<0 || slot>=o.q4_span46 || slot>=16) throw std::runtime_error("invalid prompt slot");
+    if (range36.pass) {
+        for (int c=0;c<o.tp;++c) bind37(c,slot);
+    } else if (o.q4_split36>=3) {
+        for (int c=0;c<o.tp;++c) {
+            const auto &u=un37[c];
+            if (u.bound || u.next || u.live) throw std::runtime_error("E2b slot zero still in use");
+        }
+    }
+    if (!slot) return;
+    for (int c=0; c<o.tp; ++c) {
+        auto &v=carry36[c][slot-1];
+        std::swap(strm[c],v.stream);
+        float *old=scm[c][0].cur_pre;
+        for (int t=0; t<split36::width; ++t) {
+            scm[c][t].cur_pre=v.mix+4*t;
+            std::swap(mlen[c][3][t],v.length[t]);
+            if (o.start70) std::swap(mlen[c][2][t],v.length14[t]);
+        }
+        v.mix=old;
+        // Slot zero keeps its native lists. Every other slot swaps list 2
+        // through L19, then reuses that slot's storage for list 3 at L20.
+        const int first = o.start70 && range36.begin<20 ? 2 : 3;
+        std::swap(cidxm[c][first],v.index[0]);
+        for (int k=1; k<5; ++k) std::swap(cidxm[c][3+k],v.index[k]);
+    }
+}
 void mt_alloc(int c) {
+    if(o.shared_mode56==2 || lab108()) {
+        input56[c]=reinterpret_cast<sycl::half*>(dalloc<uint32_t>(c,256*5120,false));
+        panel56[c]=dalloc<uint8_t>(c,288*160*34,false);
+    }
     // per-token buffers of MTA tokens (token t at t * n; tokens >= MTX only take token groups' spare reads)
     const size_t TB = (size_t)mtb_n(), TA = mtba_n(); // (MTX, MTA; OWN_PX_BIG: 2 x MTX, + 8)
     auto md = [&](size_t n) { return dalloc<act_t>(c, n * TA); };
@@ -527,6 +605,12 @@ void mt_alloc(int c) {
     // (score2m: one row of max_seq + 64 per token, as score; it was mf(... * MTX), i.e. MTX rows per token)
     if (o.idx_cand == 2) { score2m[c] = dalloc<float>(c, ((size_t)max_seq + 64) * TB); list2m[c] = dalloc<int32_t>(c, (size_t)512 * TB); }
     strm[c] = md(4 * H);
+    if (o.q4_split36) for(int i=0;i<o.q4_span46-1;++i) {
+        auto &v=carry36[c][i];
+        v.stream=md(4*H);
+        v.mix=mf(4);
+        for (auto &ix:v.index) ix=dalloc<int32_t>(c,512*TB);
+    }
     scm[c].assign(TB, Scratch{});
     for (int t = 0; t < (int)TB; ++t) {
         Scratch s = sc[c]; // kv_state, score_state, warm, eng_rows, kvbuf stay the card's own
@@ -558,8 +642,8 @@ void mt_alloc(int c) {
         tengm[c][li] = dalloc<act_t>(c, (size_t)24 * g.engram_dim * TA); // (engram_kv rows' input: MTA)
         if (!o.eng_dev) h_engm[c][li].resize((size_t)24 * g.engram_dim * TB); // hostmem-1: read only without eng_dev (144 MiB)
         if (o.eng_dev) {
-            tengrm[c][li] = dalloc<uint8_t>(c, (size_t)24 * 176 * TB);
-            h_engrm[c][li].resize((size_t)24 * 176 * TB);
+            tengrm[c][li] = dalloc<uint8_t>(c, (size_t)24 * 264 * TB);
+            h_engrm[c][li].resize((size_t)24 * 264 * TB);
         }
     }
     for (int k = 0; k < 8; ++k) // (OWN_IDX_SPLIT: in the arena, where the peers' shares land)
@@ -778,7 +862,7 @@ void gemv_m(int c, const std::string &wn, const act_t *x, size_t xs, act_t *y, s
     if (cols == COLS) return dense_m(c, ops41sycl::GemvQ8P<COLS / 32, Act>{rows, xn}, wr, x, xs, y, ys, mt, rider);
 #define X(KERN, NB)                                                                                        \
     if (cols == NB * 256) return dense_m(c, ops41sycl::KERN<NB, Act>{rows, xn}, wr, x, xs, y, ys, mt, rider);
-    if (e.type == iq3::Type::Q8_0) { XQ(1280) XQ(2304) XQ(4096) XQ(5120) XQ(8192) XQ(15360) }
+    if (e.type == iq3::Type::Q8_0) { XQ(1280) XQ(2304) XQ(4096) XQ(5120) XQ(6144) XQ(8192) XQ(15360) }
     if (e.type == iq3::Type::Q6_K) { X(GemvQ6KP, 5) X(GemvQ6KP, 16) X(GemvQ6KP, 20) X(GemvQ6KP, 24) X(GemvQ6KP, 32) }
     if (e.type == iq3::Type::Q5_K) { X(GemvQ5KP, 9) X(GemvQ5KP, 20) }
     if (e.type == iq3::Type::F32 && cols == 5120 && !xn)
@@ -798,7 +882,7 @@ template <typename F> bool dense_kernel(int c, const std::string &wn, F &&f) {
     if (cols == COLS) { f(ops41sycl::GemvQ8P<COLS / 32, Act>{rows, 0}, w); return true; }
 #define X(KERN, NB)                                                                                        \
     if (cols == NB * 256) { f(ops41sycl::KERN<NB, Act>{rows, 0}, w); return true; }
-    if (e.type == iq3::Type::Q8_0) { XQ(1280) XQ(2304) XQ(4096) XQ(5120) XQ(8192) }
+    if (e.type == iq3::Type::Q8_0) { XQ(1280) XQ(2304) XQ(4096) XQ(5120) XQ(6144) XQ(8192) }
     if (e.type == iq3::Type::Q6_K) { X(GemvQ6KP, 5) X(GemvQ6KP, 16) X(GemvQ6KP, 20) X(GemvQ6KP, 24) X(GemvQ6KP, 32) }
     if (e.type == iq3::Type::Q5_K) { X(GemvQ5KP, 9) X(GemvQ5KP, 20) }
 #undef X
@@ -861,6 +945,29 @@ bool gemv_pair_m(int c, const std::string &wa, act_t *ya, size_t ysa, const std:
     if (mt_w16 && mt >= 9) return false;
     if (mt_tgw_rows && std::max(nra, nrb) >= mt_tgw_rows) return false;
     const unsigned tg = mt_tg_of(mt);
+#ifdef OWN_LAB_PAIR101
+    // Exclusive S control vs S+pair. Keep exactly the two DenseRowsM row functions,
+    // with an optional dot rider in front. No graph state or pointer caching.
+    if constexpr (std::is_same_v<act_t,float>) {
+        if(pair101 && borrowed95.limit && !dr_step && !tg && (mt==6 || mt==8)
+            && ea.type==iq3::Type::Q8_0 && ea.cols==5120 && nra==1280 && nrb==512
+            && xs==5120 && ysa==1280 && ysb==512 && (!mt_tgr_rows || mt_tgr_rows>1280)) {
+            using D=ops41sycl::DenseRowsM<ops41sycl::GemvQ8P<160,Act>,MTF>;
+            using P=ops41sycl::RowsPair<D,D>;
+            const P pr{D{{nra,0},static_cast<const uint8_t*>(da.p),x,xs,ya,ysa,mt},
+                       D{{nrb,0},static_cast<const uint8_t*>(db.p),x,xs,yb,ysb,mt}};
+            if constexpr (std::is_same_v<RD,ops41sycl::NoRows>) {
+                launch_rows<0>(c,pr.n(),0,ops41sycl::RowsP<P>{pr});
+            } else {
+                using PR=ops41sycl::RowsPair<RD,P>;
+                const PR rp{rider,pr};
+                launch_rows<0>(c,rp.n(),0,ops41sycl::RowsP<PR>{rp});
+            }
+            ++(mt==6 ? hits101[c].six : hits101[c].eight);
+            return true;
+        }
+    }
+#endif
     if (tg < 1 || tg > 4) return false;
     const uint8_t *wpb = (const uint8_t *)db.p;
     bool ok = false;
@@ -1026,6 +1133,16 @@ void routed_m(int c, const std::string &wn, const std::string &wn2, const act_t 
     const auto &e = we(wn);
     const auto &dp = wgt[c].at(wn);
     const unsigned nsl0 = 6u * (unsigned)mt_n;
+    if (e.type==iq3::Type::MXFP4) {
+        if (mx_up[c] && (!dp.p || (dp.bank && mx_fixed_pair)) && !wn2.empty() && !per_slot && !xt[c].on)
+            return target_mx(c,wn,x,xtok,ids,y,nsl0,false,&wn2,y2);
+        target_mx(c,wn,x,xtok,ids,y,nsl0,per_slot);
+        if (!wn2.empty()) target_mx(c,wn2,x,xtok,ids,y2,nsl0,per_slot);
+        return;
+    }
+#ifdef OWN_Q4_XL
+    throw std::runtime_error("expected routed MXFP4");
+#else
     if (!dp.packed) { // the generic per-format kernel (layer 0's Q2_K down rows)
         if (!wn2.empty()) throw std::runtime_error("multi-token step: unpacked expert pair " + wn);
         const unsigned rows = dp.nrows, cols = (unsigned)e.cols;
@@ -1216,6 +1333,7 @@ void routed_m(int c, const std::string &wn, const std::string &wn2, const act_t 
 #undef X1
 #undef X
     throw std::runtime_error("multi-token step: no packed routed kernel for " + wn);
+#endif
 }
 
 // ---- step pieces ------------------------------------------------------------
@@ -1231,32 +1349,32 @@ void tpm_engram_prefetch() {
 // anchor's rows were asked for during the draft), asked for, then waited on, before it reads all the rows
 void tpm_engram_share(int c) {
     static const long page = sysconf(_SC_PAGESIZE);
-    auto l = iq3::layout(iq3::Type::Q5_K);
+    const size_t engram_stride = eng_fmt.row_bytes;
     const uint8_t *mine[2 * 24 * MTB];
     int nm = 0, r = 0;
     for (int li = 0; li < 2; ++li) {
         const int L = li == 0 ? 1 : 14;
         if (L < o.layer_begin || L >= o.layer_end || !eng_base[li]) continue;
         for (int t = eng_t0; t < mt_n; ++t) {
-            const long p_ = pos + t;
-            if ((long)comp_ids.size() <= p_) throw std::runtime_error("comp_ids behind position");
+            const long p_ = packed78 ? position78[t] : pos + t;
+            if (long((packed78 ? *history78[t] : comp_ids).size()) <= p_) throw std::runtime_error("comp_ids behind position");
             int64_t ids[24];
-            engram_hash((int)p_, li, ids);
+            engram_hash((int)p_, li, ids, -2, nullptr, packed78 ? history78[t] : nullptr);
             for (int k = 0; k < 24; ++k, ++r) {
                 if (r % o.tp != c) continue;
-                const uint8_t *row = eng_base[li] + (size_t)ids[k] * l.bytes;
+                const uint8_t *row = eng_base[li] + (size_t)ids[k] * engram_stride;
                 const uintptr_t a = (uintptr_t)row, a0 = a & ~(uintptr_t)(page - 1);
-                madvise((void *)a0, (size_t)(a + l.bytes - a0), MADV_WILLNEED);
+                madvise((void *)a0, (size_t)(a + engram_stride - a0), MADV_WILLNEED);
                 mine[nm++] = row;
             }
         }
     }
     unsigned sink = 0;
-    for (int i = 0; i < nm; ++i) sink += *(volatile const uint8_t *)mine[i] + *(volatile const uint8_t *)(mine[i] + l.bytes - 1);
+    for (int i = 0; i < nm; ++i) sink += *(volatile const uint8_t *)mine[i] + *(volatile const uint8_t *)(mine[i] + engram_stride - 1);
     eng_sink[c] += sink;
 }
 void tpm_engram_upload(int c) {
-    auto l = iq3::layout(iq3::Type::Q5_K);
+    const size_t engram_stride = eng_fmt.row_bytes;
     if (o.eng_early) {
         const auto s0 = std::chrono::steady_clock::now();
         tpm_engram_share(c);
@@ -1267,18 +1385,19 @@ void tpm_engram_upload(int c) {
         const int L = li == 0 ? 1 : 14;
         if (L < o.layer_begin || L >= o.layer_end || !eng_base[li]) continue;
         if (o.eng_dev) { // raw rows to the card, decoded there (same decode as the host's, EngRowsA)
+            if (eng_fmt.t != iq3::Type::MXFP8) throw std::runtime_error("OWN_ENG_DEV: card decode is MXFP8 only (engram1214)");
             uint8_t *raw = h_engrm[c][li].data();
             for (int t = 0; t < mt_n; ++t) {
-                const long p_ = pos + t;
-                if ((long)comp_ids.size() <= p_) throw std::runtime_error("comp_ids behind position");
+                const long p_ = packed78 ? position78[t] : pos + t;
+                if (long((packed78 ? *history78[t] : comp_ids).size()) <= p_) throw std::runtime_error("comp_ids behind position");
                 int64_t ids[24];
-                engram_hash((int)p_, li, ids);
+                engram_hash((int)p_, li, ids, -2, nullptr, packed78 ? history78[t] : nullptr);
                 for (int k = 0; k < 24; ++k)
-                    std::memcpy(raw + (size_t)(t * 24 + k) * l.bytes, eng_base[li] + (size_t)ids[k] * l.bytes, l.bytes);
+                    std::memcpy(raw + (size_t)(t * 24 + k) * engram_stride, eng_base[li] + (size_t)ids[k] * engram_stride, engram_stride);
             }
             const auto q0 = std::chrono::steady_clock::now();
             if (o.eng_cq) { // OWN_ENG_CQ: the copy on the card's copy queue, the decode launch waits for it by event
-                const sycl::event ce = cqs[c].memcpy(tengrm[c][li], raw, (size_t)mt_n * 24 * l.bytes);
+                const sycl::event ce = cqs[c].memcpy(tengrm[c][li], raw, (size_t)mt_n * 24 * engram_stride);
                 const ops41sycl::EngRowsA<Act> k{(unsigned)mt_n * 24u};
                 const uint8_t *src = tengrm[c][li];
                 act_t *dst = tengm[c][li];
@@ -1289,7 +1408,7 @@ void tpm_engram_upload(int c) {
                 });
                 kev(c, kname<ops41sycl::EngRowsA<Act>>(), e);
             } else {
-                qs[c].memcpy(tengrm[c][li], raw, (size_t)mt_n * 24 * l.bytes);
+                qs[c].memcpy(tengrm[c][li], raw, (size_t)mt_n * 24 * engram_stride);
                 launch(c, (size_t)mt_n * 24 * 256, 256, ops41sycl::EngRowsA<Act>{(unsigned)mt_n * 24u},
                        (const uint8_t *)tengrm[c][li], tengm[c][li]);
             }
@@ -1298,24 +1417,43 @@ void tpm_engram_upload(int c) {
         }
         std::vector<act_t> &rows = h_engm[c][li]; // the embed's twait below finishes the copy before any reuse
         for (int t = 0; t < mt_n; ++t) {
-            const long p_ = pos + t;
-            if ((long)comp_ids.size() <= p_) throw std::runtime_error("comp_ids behind position");
+            const long p_ = packed78 ? position78[t] : pos + t;
+            if (long((packed78 ? *history78[t] : comp_ids).size()) <= p_) throw std::runtime_error("comp_ids behind position");
             int64_t ids[24];
-            engram_hash((int)p_, li, ids);
+            engram_hash((int)p_, li, ids, -2, nullptr, packed78 ? history78[t] : nullptr);
             for (int k = 0; k < 24; ++k) {
-                const uint8_t *row = eng_base[li] + (size_t)ids[k] * l.bytes;
+                const uint8_t *row = eng_base[li] + (size_t)ids[k] * engram_stride;
+#ifndef OWN41_ACT_BF16
+                if(lut94) {
+                    if(eng_fmt.t!=iq3::Type::MXFP8) throw std::runtime_error("Engram LUT requires MXFP8 (engram1214)");
+                    lut94->unpack(row,rows.data()+t*per+k*256);
+                    ++lut_rows94[c];
+                    continue;
+                }
+#endif
+                if (eng_fmt.t == iq3::Type::Q8_0) { // engram1214: bit for bit iq3::decode(Q8_0) per value
+                    act_t *dst=rows.data()+t*per+k*256;
+                    if (fast_q8_1214) {
+                        eng1214::unpack_q8_0_row<Act>(row,dst);
+                        ++q8_rows1214[c];
+                    }
+                    else for (unsigned i=0;i<256;++i) dst[i]=Act::wr(eng1214::decode_row(eng_fmt,row,i));
+                    continue;
+                }
+                if (eng_fmt.t != iq3::Type::MXFP8) throw std::runtime_error("engram table format (engram1214)");
                 for (int i = 0; i < 256; ++i)
-                    rows[t * per + k * 256 + i] = Act::wr(iq3::decode(iq3::Type::Q5_K, row, i));
+                    rows[t * per + k * 256 + i] = Act::wr(iq3::decode(iq3::Type::MXFP8, row, i));
             }
         }
         qs[c].memcpy(tengm[c][li], rows.data(), (size_t)mt_n * per * sizeof(act_t));
     }
 }
 void tpm_embed(int c, bool wait = true) {
+    const uint8_t *staged=o.host_embed73 ? gather73(c,mt_toks,mt_n) : nullptr;
     const auto &te = we("token_embd.weight");
     for (int t = 0; t < mt_n; ++t) {
         tok_set(c, t);
-        const uint8_t *row = (const uint8_t *)wgt[c].at("token_embd.weight").p + (size_t)mt_toks[t] * wrb(te);
+        const uint8_t *row = staged ? staged+size_t(t)*5440 : (const uint8_t *)wgt[c].at("token_embd.weight").p + (size_t)mt_toks[t] * wrb(te);
         launch(c, g.h, 32, ops41sycl::EmbedRowA<Act>{te.type, g.h}, row, sc[c].x);
         if (o.pre_k) { // OWN_PRE_K: the pre-mix weights by the broadcast launch, no host copy
             launch(c, g.h, 32, ops41sycl::Broadcast4PA<Act>{g.h}, (const act_t *)sc[c].x, streams[c], sc[c].cur_pre);
@@ -1412,7 +1550,7 @@ void tpm_publish(int L, int c, int si, bool yarn) {
         gpos0 = pos + t0 - 1;
         pstep = 2;
     }
-    const size_t cap = si == 3 ? (size_t)max_seq + 2 : (size_t)max_seq / 2 + 2;
+    const size_t cap = si == 3 ? size_t(active83()) + 2 : size_t(active83()) / 2 + 2;
     if ((size_t)tl0 + np > cap) throw std::runtime_error("compressed cache full (max_seq)");
     if (gpos0 < 0 || gpos0 + (long)pstep * (np - 1) >= max_seq) throw std::runtime_error("position beyond max_seq");
     gemv_m(c, p + "indexer.attn_k.weight", b.latent, hd, b.kk, 128, 0, np);
@@ -1581,7 +1719,9 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
           }
           return;
         }
-        const unsigned rp = split ? o.idx_rp : 0u; // idxrp-1 (OWN_IDX_RP / OWN_IDX_RMAJ: prompt halves only)
+        // Unsplit TP8 prompt only. Keep the decode, candidate and split paths unchanged.
+        const unsigned r67 = !split && !mt_heads && M==256 && active36 ? o.prompt_idx67 : 0u;
+        const unsigned rp = split ? o.idx_rp : r67;
         const bool rmj = split && o.idx_rmaj;
         // dtopk-2 (OWN_IDX_DTOPK_M): a check's split layers 2-20 by candidates, every token as dtopk-1's one token; the
         // check mode (=2) goes on to the gather and the unchanged selects below and compares at the end
@@ -1601,11 +1741,13 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
         } else if (o.idx_r == 2 || o.idx_r == 4 || rp == 2 || rp == 4) {
             long ll[MTX] = {};
             for (unsigned t = 0; t < un; ++t) ll[t] = ln[t];
+            if (r67) ++stats[c].idx67_calls;
             idx_score_r(c, (o.idx_r == 2 || o.idx_r == 4) ? o.idx_r : rp, (int)un, ll, qi, wv, ik_mirror[c][si], sco, 4096, 32,
                         SS, rmj);
         } else if (ms) { // idxsplit-2: this card's rows of every token, then every card's (dtopk-2's check: the gather only)
             ixm_score(c, si, un, ln, qi, wv, lmax, sco, SS, dk ? 2u : 3u);
         } else {
+            if (o.cache63_on) ++stats[c].bm67_calls;
             using KS = ops41sycl::IndexerScoreBM<Act>;
             constexpr size_t WG = 128;
             const unsigned gpt = (unsigned)((((lmax + 31) / 32 * 32) + WG - 1) / WG); // (the block's longest)
@@ -2299,7 +2441,7 @@ act_t *ixq2[TILES] = {}, *ixw2[TILES] = {}; // ... the card's own query / proj r
 long ixc_n[TILES] = {}, ixc_lists[TILES] = {}, ixc_bad[TILES] = {}, ixc_qrows[TILES] = {}, ixc_qbad[TILES] = {};
 // card d's tokens [t0[d], t1[d]) of a block (OWN_PX: half) of M tokens (OWN_IDX_SPLIT_W weights; unset: equal)
 void ix_split(unsigned M, unsigned *t0, unsigned *t1) const {
-    long w[6] = {}, W = 0;
+    long w[TILES] = {}, W = 0;
     bool set = false;
     for (int d = 0; d < o.tp; ++d) set |= o.idx_split_w[d] > 0;
     for (int d = 0; d < o.tp; ++d) W += w[d] = set ? std::max(o.idx_split_w[d], 0) : 1;
@@ -2324,7 +2466,7 @@ bool ix_on(int c, unsigned M) const {
 // the lists' pull (plain blocks): XchgPull over every card's tokens [a[d], b[d]) x 512 words at arena offset off;
 // mode 1 publishes (a new exchange number), mode 2 waits for number seq and copies
 uint32_t ix_pull(int c, unsigned off, const unsigned *a, const unsigned *b, int mode, uint32_t seq) {
-    float *P[6] = {};
+    float *P[TILES] = {};
     for (int d = 0; d < o.tp; ++d) P[d] = (float *)xpeer[c][d];
     if (mode != 2) seq = ++xseq[c];
     ops41sycl::XchgPull x{o.tp, c, off, 0u, 1u, {}, {}, seq, XSPIN, mode};
@@ -2450,7 +2592,7 @@ bool prt_qkv_on(int c, const std::string &p, unsigned M) const {
 // the router rows' pull (plain blocks): XchgPull over every card's words [a[d], b[d]) of both slots (ids, weights) at
 // arena offset q.off; mode 1 publishes (a new exchange number), mode 2 waits for number seq and copies
 uint32_t prt_pull(int c, const PrtPend &q, int mode, uint32_t seq) {
-    float *P[6] = {};
+    float *P[TILES] = {};
     for (int d = 0; d < o.tp; ++d) P[d] = (float *)xpeer[c][d];
     if (mode != 2) seq = ++xseq[c];
     ops41sycl::XchgPull x{o.tp, c, q.off, (unsigned)prt_rs(), 2u, {}, {}, seq, XSPIN, mode};
@@ -2726,7 +2868,7 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
             });
         return keep;
     };
-    if (seg & PX_P0A) dr_capture(L, c); // the draft's input features (layers 37 .. 39; read only)
+    if ((seg & PX_P0A) && (!packed78 || stride79>1)) dr_capture(L, c); // the draft's input features (layers 37 .. 39; read only)
     // ---- phase 0: pre-norm, mix, query/key rows, publish, index
     if ((seg & PX_P0A) && (L == 1 || L == 14)) {
         const int li = L == 1 ? 0 : 1;
@@ -2886,6 +3028,8 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     } else {
         q_b(ops41sycl::NoRows{});
     }
+    if (packed78 && ixe) throw std::runtime_error("packed index split");
+    attention_rows78(c,[&](int M,long pos,const Scratch &b,size_t) {
     if (pos < 0 || pos + M > max_seq) throw std::runtime_error("position beyond max_seq");
     if (mt_small) { // key and query rope, every token (positions pos .. pos + M - 1: 32 table entries apart)
         const float *cb = rope_t(c, yarn, false, pos), *sbp = rope_t(c, yarn, true, pos);
@@ -2927,9 +3071,11 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         }
     }
     } // (ixe)
+    });
     } // (PX_P0B)
     // ---- phase 1: attention; output-a rows for all tokens
     if (seg & PX_P1) {
+    attention_rows78(c,[&](int M,long pos,const Scratch &b,size_t pt) {
     // kvshard-1 (OWN_KV_SHARD): at an index layer every token's listed rows into the staging rows (the block's token
     // px_tok + t at rows (px_tok + t) * 512 ...), after every list is final (OWN_IDX_SPLIT: ix_wait above); this and
     // the layers up to the next index layer read them through the slot lists. kvshard push (OWN_KV_PUSH): in halves
@@ -3043,7 +3189,7 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         }
         // draft checking: the rows move into the ring at commit_block, kept tokens only (a dropped token's row
         // would overwrite position - 128, which the next tokens' windows still read)
-        if (!mt_heads) launch(c, (size_t)M * g.hd, 64, ops41sycl::RingCommitM{128, g.hd, (int)pos, M}, ring[c][L]);
+        if (!mt_heads || (packed78 && stride79==1)) launch(c, (size_t)M * g.hd, 64, ops41sycl::RingCommitM{128, g.hd, (int)pos, M}, ring[c][L]);
     } else
     for (int t = 0; t < M; ++t) {
         tok_set(c, t);
@@ -3087,6 +3233,7 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
             launch_sg(c, (size_t)nh * g.hd / 64, so, kvw, kvc, ix, (const float *)s.attn_w, s.of + qo);
         }
     }
+    });
     } // (PX_P1)
     if (seg & PX_P1B) {
         if (dsp) ds_arm(c, dsA, dA0, dA1); // OWN_MT_DSPLIT: the attention mix's partials ride the output-a pull
@@ -3110,6 +3257,33 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     const int nm = tm1[c] - tm0[c], nd = td1[c] - td0[c];
     bool shared_done = false; // the shared expert's gate + up already ran with the router (route_shared_m)
     const size_t A7 = (size_t)7 * g.mid;
+#ifdef OWN_LAB_FFN103
+    const bool take103=graph103 && borrowed95.limit && mt_heads && !dr_step && (M==6 || M==8)
+        && L>=begin103 && L<begin103+layers103;
+    std::optional<Graph103> recording;
+    Entry103 *entry=nullptr;
+    bool replay103=false;
+    if(take103){
+        if(!mt_small || active36 || packed78 || px_tok || px_run[c] || mt_rfuse || rsp || dsp ||
+            !skd || mt_idstat || seg!=PX_ALL || o.q4_groups!=2 || mt_eu || xt[c].on || o.xl2 ||
+            tl_path || o.kprof || o.gprof || o.trace48 || !qs[c].is_in_order())
+            throw std::runtime_error("graph103 eligibility");
+        entry=&ffn103[c][2*(L-begin103)+(M==8)];
+        Key103 key{strm[c],b.ob,b.post_a,b.comb_a,b.pre_a,b.x,b.xn,b.d25,b.router,b.ids,b.prob,b.pre_f,
+                   b.post_f,b.comb_f,b.shg,b.shu,egrp[c]};
+        replay103=entry->exec.has_value();
+        if(replay103) {
+            if(entry->key!=key)throw std::runtime_error("graph103 scratch changed");
+            tok_set(c,0);
+        } else {
+            entry->key=key;
+            recording.emplace(qs[c]);
+            recording->begin_recording(qs[c]);
+        }
+    }
+#else
+    constexpr bool replay103=false;
+#endif
     if (seg & PX_P3A) {
     unsigned ru0 = 0, ru1 = (unsigned)M; // prt-1 bit 1 (rsp): this card's tokens of the router
     if (rsp) {
@@ -3117,7 +3291,9 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         prt_split((unsigned)M, t0, t1);
         ru0 = t0[c], ru1 = t1[c];
     }
-    if (mt_small) {
+    if (replay103) {
+        // group_run and route planning are still built on the host below.
+    } else if (mt_small) {
         hcpp_launch(c, ops41sycl::HcPostPrePM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 0, 0, 4, H}, // (OWN_MT_HCPP)
                     strm[c], (const act_t *)b.ob, (const float *)b.post_a, (const float *)b.comb_a, (const float *)nullptr,
                     (float *)nullptr, (const float *)b.pre_a, b.x);
@@ -3148,6 +3324,15 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         }
         // (OWN_MT_DSPLIT: the finish after the act pull; prt-1 bit 1: the top-k of this card's tokens)
         shared_done = mt_rfuse && route_shared_m(c, p, bias, !dsp, ru0, ru1 - ru0);
+#ifdef OWN_LAB_FFN103
+        if(route104 && borrowed95.limit && !dr_step && mt_heads && (M==6 || M==8)){
+            if(seg!=PX_ALL || px_run[c] || rsp || dsp || xt[c].on || active36 || mt_rfuse ||
+                ru0 || ru1!=unsigned(M) || mt_tg_of(M) || !route_shared_m(c,p,bias,true,0,unsigned(M)))
+                throw std::runtime_error("route104 eligibility");
+            shared_done=true;
+            ++hits103[c].route;
+        }
+#endif
         if (!shared_done) {
             if (ru1 > ru0)
                 launch_wgs<2 * 1024 + 6>(c, (size_t)(ru1 - ru0), 512,
@@ -3189,12 +3374,46 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         ids_unique += (long)(std::unique(hid.begin(), hid.end()) - hid.begin());
         if (L == 0) ++ids_blocks;
     }
+    if (active36 && range36.pass==1) {
+        if (shared_done || group_run[c].raw || mt_rfuse || rsp || px_run[c] || xt[c].on)
+            throw std::runtime_error("E2b routed producer mode");
+        produce37(c,L,range36.slot,p);
+        return;
+    }
     px_sd[c][px_hh[c]] = shared_done; // (OWN_PX: the half's phase 3b reads it)
     } else {
-        shared_done = px_sd[c][px_hh[c]];
+        shared_done = (active36 && range36.pass==2) ? false : px_sd[c][px_hh[c]];
     } // (PX_P3A)
+    DownRoute down_route;
+    const bool union_ffn=active36 && range36.pass==2;
+    if (union_ffn && (seg!=(PX_P3B|PX_P4|PX_P5) || !fixed.enabled || mt_heads ||
+                      M!=256 || L<(o.start70?15:o.resident60?20:22) || L>=(o.q4_tail47?40:37) || px_run[c] || mt_rfuse || rsp))
+        throw std::runtime_error("E2b FFN mode");
+    const bool reuse=!union_ffn && mx_down_mode && L>=q4fixed::Plan::first;
+    if (reuse && (seg!=PX_ALL || px_run[c] || xt[c].on || !fixed.enabled || L>=q4fixed::Plan::layers))
+        throw std::runtime_error("down reuse needs one full fixed layer");
     if (seg & PX_P3B) {
     if (rsp) prt_route_wait(c); // prt-1 bit 1: every card's ids / weights in place before their first reader
+    if (o.q4_groups && ((!mt_heads && M==256) || (o.q4_groups==2 && mt_heads && M>=3 && (M<=6 || (o.live66 && M<=8))))) {
+        if ((!union_ffn && seg!=PX_ALL) || mt_eu || px_run[c] || xt[c].on || !fixed.enabled ||
+            !mx_dedupe || !mx_fixed_pair || mx_down_mode!=2 || group_run[c].raw || !b.ids || !egrp[c])
+            throw std::runtime_error("MX22 incompatible layer or stale route");
+        const unsigned n=6u*unsigned(M);
+        if (union_ffn && o.pipe48 && range36.slot) {
+            auto &z=pipe48[c];
+            if (z.layer!=L || z.next.raw!=b.ids || z.next.slots!=n || z.next.calls!=2 || z.launched || z.armed)
+                throw std::runtime_error("missing X3 lookahead");
+            group_run[c]=z.next;
+            z.next={};
+            z.layer=-1;
+            ++stats[c].consumed48;
+        } else {
+            group_run[c]={b.ids,n,0};
+            if(!replay103)launch_local<ops41sycl::ExpertGroupPM::LM>(c, ops41sycl::ExpertGroupPM::items(n),
+                ops41sycl::ExpertGroupPM{n,8}, static_cast<const uint32_t *>(b.ids),egrp[c]);
+        }
+        ++stats[c].grouped_layers;
+    }
     if (mt_eu && (unsigned)M >= mt_eu_min) { // the slots' expert groups for the expert-major routed rows (gate / up and down share them)
         const bool big = mt_eu_big && (unsigned)M >= mt_eu_big_m;
         unsigned cap = big ? mt_eu_big : mt_eu;
@@ -3214,12 +3433,42 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
                                                       (const uint32_t *)b.ids, egrp[c]);
         }
     }
-    if (!shared_done) {
-        gemv_m(c, p + "ffn_gate_shexp.weight", b.xn, H, b.shg, (size_t)g.mid);
-        gemv_m(c, p + "ffn_up_shexp.weight", b.xn, H, b.shu, (size_t)g.mid);
+    if (union_ffn && o.pipe49 && range36.slot) {
+        auto &z=pipe48[c];
+        if (shared_done || !z.shared_x || z.shared_x!=b.xn || z.x4 || z.launched ||
+            b.shg!=scm[c][0].shg || b.shu!=scm[c][0].shu)
+            throw std::runtime_error("missing shared expert lookahead");
+        z.shared_x=nullptr;
+        ++stats[c].consumed49;
+    } else if (!shared_done && !replay103) {
+        shared_pair56(c,p,b.xn,b.shg,b.shu);
     }
+#ifdef OWN_LAB_FFN103
+    if(entry){
+        if(recording){
+            recording->end_recording(qs[c]);
+            entry->exec.emplace(recording->finalize());
+            ++hits103[c].built;
+        }
+        qs[c].ext_oneapi_graph(*entry->exec);
+        ++hits103[c].submitted;
+    }
+#endif
     if (px_run[c]) px_fire_pend(c); // OWN_PX_MOVE bit 1: a deferred pull beside the routed gate / up
-    routed_m(c, p + "ffn_gate_exps.weight", p + "ffn_up_exps.weight", b.xn, H, b.ids, b.expg, b.expu, false);
+    if (union_ffn) {
+        if (!o.pipe48 || !range36.slot) {
+            projection37(c,L,range36.slot,0,b.xn,b.expg);
+            projection37(c,L,range36.slot,1,b.xn,b.expu);
+        }
+    } else if (reuse) {
+        const auto gate=p+"ffn_gate_exps.weight", up=p+"ffn_up_exps.weight";
+        if (we(gate).type!=iq3::Type::MXFP4 || we(p+"ffn_down_exps.weight").type!=iq3::Type::MXFP4 ||
+            wgt[c].at(gate).bank!=&fixed.banks[L])
+            throw std::runtime_error("wrong bank for down reuse");
+        target_mx(c,gate,b.xn,H,b.ids,b.expg,6u*M,false,&up,b.expu,&down_route);
+        if (mx_down_mode==2)
+            use_down(c,down_route,p+"ffn_down_exps.weight",b.ids,6u*M,nullptr,0,nullptr,true);
+    } else routed_m(c, p + "ffn_gate_exps.weight", p + "ffn_up_exps.weight", b.xn, H, b.ids, b.expg, b.expu, false);
     if (mt_small) {
         launch(c, (size_t)M * 7 * nm, 64,
                ops41sycl::SwigluBothSM<Act>{6, nm, 10.0f, g.mid, (unsigned)M, (size_t)6 * nm, A7, 6, (size_t)g.mid, A7},
@@ -3235,11 +3484,47 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         }
     }
     if (dsp) ds_arm(c, dsF, dF0, dF1); // OWN_MT_DSPLIT: the FFN mix's partials ride the expert-act pull
+    const bool look=union_ffn && o.pipe48 && range36.slot+1<o.q4_span46;
+    if (look) {
+        auto &z=pipe48[c];
+        if (z.armed || z.launched || z.next.raw || dsp || !mt_small || !z.odd || z.odd==egrp[c] ||
+            b.expg!=scm[c][0].expg || b.expu!=scm[c][0].expu || group_run[c].calls!=2)
+            throw std::runtime_error("X3 slot not ready");
+        z.armed=true;
+    }
     xsite(c, PX_X3, actM, (unsigned)g.mid, 7u * (unsigned)M, tm0[c], tm1[c], XP_ACT);
+    if (look) {
+        auto &z=pipe48[c];
+        if (!z.launched) throw std::runtime_error("missing X3 rotation");
+        z.armed=false;
+        // SwiGLU consumed expg/expu on qs. Reuse those two outputs, never act.
+        // X4 and the down projections still use the current slot's group table.
+        auto &u=un37[c];
+        const int next=range36.slot+1;
+        z.layer=L;
+        z.next={u.ids+1536*next,1536,0};
+        launch_local<ops41sycl::ExpertGroupPM::LM>(c,ops41sycl::ExpertGroupPM::items(1536),
+            ops41sycl::ExpertGroupPM{1536,8},z.next.raw,(next&1) ? z.odd : egrp[c]);
+        z.sample=o.trace48;
+        projection37(c,L,next,0,u.slots[next].xn,b.expg,true);
+        projection37(c,L,next,1,u.slots[next].xn,b.expu,true);
+        z.sample=false;
+        (void)qs[c].ext_oneapi_submit_barrier({z.done});
+        z.launched=false;
+        ++stats[c].issued48;
+    }
     } // (PX_P3B)
     // ---- phase 4: routed and shared down, combine (OWN_MT_DSPLIT: + the FFN mix's finish, riding or before)
     if (seg & PX_P4) {
-    routed_m(c, p + "ffn_down_exps.weight", std::string(), b.act, A7, b.ids, b.expd, nullptr, true);
+    if (union_ffn)
+        projection37(c,L,range36.slot,2,b.act,b.expd);
+    else if (reuse)
+        use_down(c,down_route,p+"ffn_down_exps.weight",b.ids,6u*M,b.act,A7,b.expd,false);
+    else routed_m(c, p + "ffn_down_exps.weight", std::string(), b.act, A7, b.ids, b.expd, nullptr, true);
+    if (group_run[c].raw) {
+        if (group_run[c].calls!=3) throw std::runtime_error("MX22 incomplete projection set");
+        group_run[c]={};
+    }
     if (dsp && fride(p + "ffn_down_shexp.weight"))
         gemv_m(c, p + "ffn_down_shexp.weight", b.act + (size_t)6 * g.mid, A7, b.shd, H, 0, 0,
                fmix(p + "hc_ffn_", dsF, b.pre_f, b.post_f, b.comb_f));
@@ -3257,7 +3542,28 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
             launch(c, nd, 32, ops41sycl::MoeCombineA<Act>{6, nd}, (const act_t *)s.expd, (const act_t *)s.shd, s.ob + td0[c]);
         }
     }
+    // Current SwiGLU has retired both shared projections. Only X4 writes
+    // the peer output arena. Join it before phase 5 consumes the FFN rows.
+    const bool look49=union_ffn && o.pipe49 && range36.slot+1<o.q4_span46;
+    if (look49) {
+        auto &z=pipe48[c];
+        if (z.armed || z.x4 || z.launched || z.shared_x || z.layer!=L || !z.next.raw ||
+            b.shg!=scm[c][0].shg || b.shu!=scm[c][0].shu)
+            throw std::runtime_error("X4 slot not ready");
+        z.armed=z.x4=true;
+    }
     xsite(c, PX_X4, obM, (unsigned)g.h, (unsigned)M, td0[c], td1[c], XP_H);
+    if (look49) {
+        auto &z=pipe48[c];
+        if (!z.launched) throw std::runtime_error("missing X4 rotation");
+        z.armed=z.x4=false;
+        z.shared_x=un37[c].slots[range36.slot+1].xn;
+        shared_pair56(c,p,z.shared_x,b.shg,b.shu);
+        (void)qs[c].ext_oneapi_submit_barrier({z.done});
+        z.launched=false;
+        ++stats[c].issued49;
+    }
+    if (o.q4_hash37) check37(c,L,pos,b.ob);
     } // (PX_P4)
     // ---- phase 5: stream post (+ the next attention's collapse)
     if (!(seg & PX_P5)) return;
@@ -3911,17 +4217,19 @@ void tpm_card_step(int c) {
             ++eng_n[c];
             if (o.eng_gate & 1u) eng_gate(c); // eng-gate-1, blocks: every card's rows read before any launches past layer 0
         };
-        if (!o.eng_late) eng();
+        const bool prefix36 = !active36 || range36.prefix();
+        if (prefix36 && !o.eng_late) eng();
         if (o.layer_begin != 0) throw std::runtime_error("multi-token step needs every layer");
-        tpm_embed(c, !o.eng_late); // late: the rows' copy comes after layer 0's launches; the step's end waits
-        if (!o.eng_late) tpm_engram_kv(c);
+        if (prefix36) tpm_embed(c, !o.eng_late); // late: the rows' copy comes after layer 0's launches; the step's end waits
+        if (prefix36 && !o.eng_late) tpm_engram_kv(c);
         if (px_blk) // OWN_PX: the layers as two halves
             px_layers(c, [&] {
                 eng();
                 tpm_engram_kv(c);
             });
         else
-        for (int L = o.layer_begin; L < o.layer_end; ++L) {
+        for (int L = active36 ? range36.begin : o.layer_begin;
+             L < (active36 ? range36.end : o.layer_end); ++L) {
             if (o.eng_late && L == 1) { // the host reads the rows while the card runs the embed and layer 0
                 eng();
                 tpm_engram_kv(c);
@@ -3930,11 +4238,17 @@ void tpm_card_step(int c) {
                 s39_layer(L, c);
                 continue;
             }
-            tpm_layer(L, c);
+            if (active36 && range36.pass) {
+                if (L<(o.start70?15:o.resident60?20:22) || L>=(o.q4_tail47?40:37) || range36.end!=L+1 || o.q4_split36<3)
+                    throw std::runtime_error("E2b layer bounds");
+                tpm_layer(L,c,range36.pass==1 ?
+                    PX_P0A|PX_P0B|PX_P1|PX_P1B|PX_P2A|PX_P2B|PX_P3A :
+                    PX_P3B|PX_P4|PX_P5);
+            } else tpm_layer(L, c);
         }
         if (s39_blk && o.skip39_check) s39_compare(c); // skip39-1 check: the shadow rows against the full layer's
         tpd_lend[c] = now_s(); // tpd-1: every layer launched
-        const bool hdefer = o.head_cq && o.dspark && o.head && mt_heads;
+        const bool hdefer = !packed78 && o.head_cq && o.dspark && o.head && mt_heads;
         if (o.head && mt_heads) {
             tok_end(c);
             tpm_head_all(c, hdefer);
@@ -3946,7 +4260,13 @@ void tpm_card_step(int c) {
         } else {
             twait(c);
         }
-        if (dr_skip) { // drlast-1: no draft rows of this block survive the prompt (twait ran above: skip_head)
+        if (active36 && !range36.last()) {
+            // The no-head branch above drained this range. DSpark features are
+            // retained only in the final 256-token block with DR_LAST.
+            // For a split tail, only that slot writes the shared feature buffer.
+        } else if (packed78 && stride79>1) {
+            inject79(c);
+        } else if (dr_skip || packed78) { // drlast-1: no draft rows of this block survive the prompt (twait ran above: skip_head)
         } else if (o.dspark && !mt_heads && mt_n > MTX) { // OWN_PX_BIG: in pieces of at most MTX rows, each a plain block's
             const int MB = mt_n;                    // injection (its own feature-row region: no rewrite before peers read)
             for (int t0 = 0; t0 < MB; t0 += MTX) {
@@ -3974,7 +4294,7 @@ void tpm_card_step(int c) {
 // values read later cannot change
 void engram_ask_ahead() {
     static const long page = sysconf(_SC_PAGESIZE);
-    auto l = iq3::layout(iq3::Type::Q5_K);
+    const size_t engram_stride = eng_fmt.row_bytes;
     const long p0 = (long)comp_ids.size();
     for (int li = 0; li < 2; ++li) {
         const int L = li == 0 ? 1 : 14;
@@ -3983,8 +4303,8 @@ void engram_ask_ahead() {
             int64_t ids[24];
             engram_hash((int)q, li, ids, -2, &eng_ahead);
             for (int k = 0; k < 24; ++k) {
-                const uintptr_t a = (uintptr_t)(eng_base[li] + (size_t)ids[k] * l.bytes), a0 = a & ~(uintptr_t)(page - 1);
-                madvise((void *)a0, (size_t)(a + l.bytes - a0), MADV_WILLNEED);
+                const uintptr_t a = (uintptr_t)(eng_base[li] + (size_t)ids[k] * engram_stride), a0 = a & ~(uintptr_t)(page - 1);
+                madvise((void *)a0, (size_t)(a + engram_stride - a0), MADV_WILLNEED);
             }
         }
     }
@@ -4000,10 +4320,12 @@ int px_block_take(int m) const {
 }
 // mt tokens in one step (prompt reading); returns the next token after the last one (-1 without the head)
 int32_t decode_block_tp(const int32_t *toks, int mt) {
+    if (o.cache62_on && active36 && range36.prefix() && !range36.slot)
+        for (int c=0;c<o.tp;++c) if (decode62[c].ready) switch62(c,false);
     if (o.tp < 2 || tp_th.empty()) throw std::runtime_error("multi-token step needs OWN_TP > 1 with card threads");
     if (mt < 1 || mt > mtb_n())
         throw std::runtime_error("multi-token step: 1.." + std::to_string(mtb_n()) + " tokens (OWN41_MTX; OWN_PX_BIG: 2 x)");
-    if (pos + mt > max_seq) throw std::runtime_error("position beyond max_seq");
+    if (!packed78 && pos + mt > long(active83())) throw std::runtime_error("position beyond max_seq");
     if (!o.diet || !o.small_fast || o.hc_legacy || !o.hc_ride || !o.rope_out || o.fin_move || o.xtail)
         throw std::runtime_error("multi-token step is written for the default options");
     px_blk = px_ok(mt); // OWN_PX: as two halves
@@ -4017,15 +4339,18 @@ int32_t decode_block_tp(const int32_t *toks, int mt) {
     s39_blk = s39_ok(); // skip39-1 (OWN_SKIP39 / OWN_SKIP39_CHECK): this block's last layer (host state: every card the same)
     // drlast-1 (OWN_DR_LAST): a prompt block wholly before the draft's kept positions (host state: every card the same)
     dr_skip = o.dspark && o.dr_last && !mt_heads && dr_keep_from >= 0 && pos + mt <= dr_keep_from;
-    if (dr_skip) ++dr_skipped;
+    if (dr_skip && (!active36 || range36.last())) ++dr_skipped;
     if (s39_blk) ++(o.skip39_check ? s39_checks : s39_skips);
-    if (!o.eng_early) tpm_engram_prefetch();
-    eng_t0 = o.eng_early && eng_anchor_asked ? 1 : 0;
-    eng_anchor_asked = false;
+    const bool prefix36 = !active36 || range36.prefix();
+    if (prefix36) {
+        if (!o.eng_early && !packed78) tpm_engram_prefetch();
+        eng_t0 = o.eng_early && eng_anchor_asked ? 1 : 0;
+        eng_anchor_asked = false;
+    }
     ++tp_stepn;
     tp_abort = false;
     tp_go();
-    if (o.eng_early && !eng_ahead.empty() && (long)comp_ids.size() == pos + mt) engram_ask_ahead();
+    if (prefix36 && o.eng_early && !eng_ahead.empty() && (long)comp_ids.size() == pos + mt) engram_ask_ahead();
     tp_join();
     mt_n = 0;
     s39_blk = false;
@@ -4051,9 +4376,10 @@ int32_t decode_block_tp(const int32_t *toks, int mt) {
         if (xerr[c][1]) throw std::runtime_error("card " + pci[c] + ": attention (one launch) timed out waiting for its score tiles");
     }
     const int32_t next = o.head && !skip_head ? tp_argmax() : -1;
-    pos += mt;
+    if (!active36 && !packed78) pos += mt;
     return next;
 }
+#include "driver36.inc"
 // Draft checking: the block toks[0..mt) at pos .. pos + mt - 1 with the head for every token; next[t] = the
 // greedy token after toks[0..t] (each bit for bit the one-token step's). The block stays provisional until
 // commit_block(n) keeps its first n tokens (1..mt) and rolls back the rest: compressed rows (tlen), the
@@ -4140,7 +4466,7 @@ void reset_sequence() {
         if (o.px_bcs && bcs_cl[c]) zcheck(zeCommandListHostSynchronize(bcs_cl[c], 5000000000ull), "reset: copy list idle");
         qs[c].wait();
     }
-    const size_t hd = g.hd, rows_c2 = (size_t)max_seq / 2 + 2, rows_c1 = (size_t)max_seq + 2;
+    const size_t hd = g.hd, rows_c2 = size_t(active83()) / 2 + 2, rows_c1 = size_t(active83()) + 2;
     for (int c = 0; c < o.tp; ++c) {
         for (int L = o.layer_begin; L < o.layer_end; ++L)
             if (ring[c][L]) qs[c].memset(ring[c][L], 0, (size_t)(128 + MTX) * hd * 2);

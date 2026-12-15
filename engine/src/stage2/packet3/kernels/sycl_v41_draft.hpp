@@ -32,6 +32,11 @@ struct RoutedMXFP4 {
     unsigned nexp = 128; // ids at or past it (never from a sane router) read expert 0: no read past the bank
     const uint8_t *w2 = nullptr;
     float *out2 = nullptr;
+    // With a split bank the map addresses [hot resident slots, staged misses].
+    unsigned hot=0;
+    const uint8_t *cold=nullptr;
+    // Overflow-only third region. [hot,hot+48) addresses scratch.
+    const uint8_t *retained86=nullptr;
     void operator()(sycl::nd_item<1> it, const uint8_t *w, const float *x, const uint32_t *ids, float *out) const {
         sycl::sub_group sg = it.get_sub_group();
         const unsigned lane = sg.get_local_linear_id();
@@ -49,7 +54,9 @@ struct RoutedMXFP4 {
                 wm = w2;
                 om = out2;
             }
-            const unsigned ex = ids[slot] < nexp ? ids[slot] : 0u;
+            unsigned ex = ids[slot] < nexp ? ids[slot] : 0u;
+            if (retained86 && ex>=hot+48u) { wm=retained86; ex-=hot+48u; }
+            else if (cold && ex>=hot) { wm=cold; ex-=hot; }
             const uint8_t *row = wm + ((size_t)ex * rows + r) * rb;
             const float *xs = x + (size_t)(slot / spt) * xtok + (per_slot_x ? (size_t)(slot % spt) * cols : 0);
             const unsigned bi = 1u + (lane & 15u), sh = lane < 16 ? 0u : 4u;
@@ -184,6 +191,7 @@ struct StreamMeanM {
 struct DraftIdx {
     int pos0, m, n_idx;
     size_t ls;
+    int trained = 5;
     void operator()(sycl::nd_item<1> it, int32_t *idx) const {
         const int g = (int)it.get_global_linear_id(), t = g / n_idx, i = g % n_idx;
         if (t >= m) return;
@@ -191,7 +199,8 @@ struct DraftIdx {
         if (i < 128) {
             const int p = pos0 - 128 + i;
             v = p < 0 ? -1 : p % 128;
-        } else if (i < 128 + m)
+        } // In the passive extension rows 0..4 retain the original noncausal five-row window.
+        else if (i < 128 + (t < trained && m > trained ? trained : m))
             v = i; // block row i - 128 at ring row i
         idx[(size_t)t * ls + i] = v;
     }

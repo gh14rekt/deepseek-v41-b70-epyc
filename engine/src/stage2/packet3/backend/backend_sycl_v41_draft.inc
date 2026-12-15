@@ -20,7 +20,7 @@
 // anchor for row 0, else row i - 1's argmax; the 5 argmaxes are the guesses.
 
 public:
-static constexpr int DR_STAGES = 3, DR_BLOCK = 5, DR_MASK = 128799, DR_WIN = 128, DR_NIDX = 160;
+static constexpr int DR_STAGES = 3, DR_BLOCK = 5, DR_PROBE65 = 7, DR_MASK = 128799, DR_WIN = 128, DR_NIDX = 160;
 bool dr_mxn = true; // OWN_DR_MXN=0: the draft's experts by the run-time-loop RoutedMXFP4 (same outputs)
 private:
 uint16_t *dring[TILES][DR_STAGES] = {}; // per stage: window rows (position p at row p % 128), block rows 128 ..
@@ -31,6 +31,10 @@ int32_t h_dprev[8] = {};
 float *dconf[TILES] = {};               // the draft's probability of each guess (DraftPick)
 float h_dconf[8] = {};
 int32_t dr_toks[MTX] = {};
+// Group draft projections across owners. Keep every five-row attention
+// window, KV ring, position, and Markov predecessor private.
+int count86=1;
+long start86[4]{};
 bool dr_step = false;                   // the card threads run a draft step (tp_worker)
 int dr_rows = DR_BLOCK;                 // head rows of this draft step (draft_tp's nrows)
 unsigned xdrM = 0;                      // the Markov chain's argmax rows: 8 rows of 6 cards x DR_SLOT floats (4 used)
@@ -45,7 +49,7 @@ int dvn[TILES] = {};                    // rows on the card (0: the full head, t
 // Each card's 4-float slot sits alone in a 128-byte line (DR_SLOT floats, rows 128-byte aligned): with 4-float
 // slots side by side, a card's own slot writes shared lines with the slots its peers push, and in 2 of ~50,000
 // draft rounds (tg93 prose, tg100 code) a peer's slot read back stale (a different confidence, same guess).
-static constexpr unsigned DR_SLOT = 32, DR_ROW = 6 * DR_SLOT;
+static constexpr unsigned DR_SLOT = 32, DR_ROW = TILES * DR_SLOT;
 static constexpr size_t dr_arena_floats() { return (size_t)8 * DR_ROW + DR_SLOT; } // + alignment of xdrM
 void dr_alloc(int c) {
     for (int s = 0; s < DR_STAGES; ++s) {
@@ -65,6 +69,15 @@ void dr_alloc(int c) {
 // the target's block features at layer L's input (tpm_layer, before the layer touches the streams)
 void dr_capture(int L, int c) {
     if (!o.dspark || L < 37 || L > 39 || dr_skip) return; // (drlast-1: a block whose draft rows never survive)
+#ifdef OWN_Q4_XL
+    if(active36 && o.dr_last){
+        auto &v=stats[c];
+        if(pos+128!=dr_keep_from || mt_n!=256 || (virtual81>=0 ? range36.slot%2!=1 : range36.slot!=o.q4_span46-1) ||
+           range36.pass!=(o.q4_tail47?1:0) || v.capture47!=unsigned(L-37) || v.inject47)
+            throw std::runtime_error("draft47 capture order");
+        ++v.capture47;
+    }
+#endif
     const size_t H = g.h;
     launch(c, (size_t)mt_n * H, 64, ops41draft::StreamMeanM{(unsigned)g.h, (unsigned)mt_n, (unsigned)(L - 37), 4 * H, 3 * H},
            (const float *)strm[c], dfeat[c]);
@@ -74,6 +87,15 @@ void dr_capture(int L, int c) {
 // instead, for a checked block: commit_pending moves the kept ones to their window rows.
 // t0 (OWN_PX_BIG): rows t0 .. t0 + n - 1 of the block's features, through the feature-row region from row t0 on
 void dr_inject(int c, int n, long p0, bool staged = false, int t0 = 0) {
+#ifdef OWN_Q4_XL
+    if(active36 && o.dr_last){
+        auto &v=stats[c];
+        if(p0+128!=dr_keep_from || n!=256 || staged || t0 || !range36.last() ||
+           range36.pass!=(o.q4_tail47?2:0) || v.capture47!=3 || v.inject47)
+            throw std::runtime_error("draft47 inject order");
+        ++v.inject47;
+    }
+#endif
     if (n < 1 || n > MTX || mt_n != n) throw std::runtime_error("draft injection: rows");
     if (p0 < 0 || p0 + n > max_seq) throw std::runtime_error("draft injection: position beyond max_seq");
     const size_t H = g.h, hd = g.hd;
@@ -184,38 +206,44 @@ void dr_stage(int s, int c) {
                           tokr(N2{b.kv, wp<float>(c, p + "attn_kv_a_norm.weight"), b.kvn}, g.hd, g.hd)}});
     }
     gemv_m(c, p + "attn_q_b.weight", b.qn, g.qrank, b.q + qo, Q);
-    const float *cb = rope_t(c, false, false, pos), *sbp = rope_t(c, false, true, pos);
-    {
-        using RR = ops41sycl::TokRows<ops41sycl::RopeRows<Act>>;
-        rows_launch(c, ops41sycl::RowsPair<RR, RR>{
-                           tokr(ops41sycl::RopeRows<Act>{b.kvn, cb, sbp, 1u, (unsigned)g.hd, false}, g.hd, 32),
-                           tokr(ops41sycl::RopeRows<Act>{b.q + qo, cb, sbp, (unsigned)nh, (unsigned)g.hd, false}, Q, 32)});
-    }
-    // ---- phase 1: attention over the stage's window + the whole block; output-a rows
-    launch(c, (size_t)M * g.hd, 64, ops41draft::DraftKvRows<Act>{(unsigned)g.hd, (unsigned)M, 0, true},
-           (const act_t *)b.kvn, dring[c][s]);
-    {
-        const int n_idx = DR_NIDX, W = DR_WIN + MTX;
-        const uint16_t *kv = dring[c][s];
-        if (!al16(kv)) throw std::runtime_error("draft: kv alignment");
-        const float *sinks = wp<float>(c, p + "attn_sinks.weight") + hly.hq0[c];
-        const size_t WS = (size_t)g.qh * 640;
-        const int32_t *ix = (const int32_t *)b.idxs_cat;
-        const unsigned gpt = (unsigned)(nh * n_idx / 32);
-        launch_sg(c, (size_t)M * gpt,
-                  ops41sycl::ScoreM<ops41sycl::SparseScoreP<512>>{{n_idx, nh, W, g.hd}, gpt, (unsigned)M, Q, 640, WS},
-                  (const act_t *)(b.q + qo), kv, kv, ix, b.attn_w);
-        launch_sg(c, (size_t)M * nh,
-                  ops41sycl::SoftmaxM<ops41sycl::SparseSoftmaxP<DR_NIDX>>{{nh}, (unsigned)nh, (unsigned)M, 640, WS}, sinks,
-                  ix, b.attn_w);
-        using SO = ops41sycl::SparseOutJB<512, 1, 16>;
-        SO so{n_idx, nh, W};
-        so.ry = (float *)(b.obuf + qo);
-        so.cosb = cb;
-        so.sinb = sbp;
-        const unsigned gpo = (unsigned)(nh * g.hd / 64);
-        launch_sg(c, (size_t)M * gpo, ops41sycl::OutM<SO>{so, gpo, (unsigned)M, 640, WS, Q, Q}, kv, kv, ix,
-                  (const float *)b.attn_w, b.of + qo);
+    for(int u=0;u<count86;++u) {
+        const int M=mt_n/count86;
+        const size_t offset=size_t(u)*M;
+        const long position=count86==1?pos:start86[u];
+        auto *ring=count86==1 || owner79[u]==bound76 ? dring[c][s] : parked76[owner79[u]].dr[c][s];
+        const float *cb = rope_t(c, false, false, position), *sbp = rope_t(c, false, true, position);
+        {
+            using RR = ops41sycl::TokRows<ops41sycl::RopeRows<Act>>;
+            rows_launch(c, ops41sycl::RowsPair<RR, RR>{
+                               RR{{b.kvn+offset*g.hd, cb, sbp, 1u, (unsigned)g.hd, false}, (unsigned)M, (size_t)g.hd, 32},
+                               RR{{b.q + qo + offset*Q, cb, sbp, (unsigned)nh, (unsigned)g.hd, false}, (unsigned)M, Q, 32}});
+        }
+        // ---- phase 1: attention over the stage's window + the whole block; output-a rows
+        launch(c, (size_t)M * g.hd, 64, ops41draft::DraftKvRows<Act>{(unsigned)g.hd, (unsigned)M, 0, true},
+               (const act_t *)b.kvn + offset*g.hd, ring);
+        {
+            const int n_idx = DR_NIDX, W = DR_WIN + MTX;
+            const uint16_t *kv = ring;
+            if (!al16(kv)) throw std::runtime_error("draft: kv alignment");
+            const float *sinks = wp<float>(c, p + "attn_sinks.weight") + hly.hq0[c];
+            const size_t WS = (size_t)g.qh * 640;
+            const int32_t *ix = (const int32_t *)b.idxs_cat + offset*640;
+            const unsigned gpt = (unsigned)(nh * n_idx / 32);
+            launch_sg(c, (size_t)M * gpt,
+                      ops41sycl::ScoreM<ops41sycl::SparseScoreP<512>>{{n_idx, nh, W, g.hd}, gpt, (unsigned)M, Q, 640, WS},
+                      (const act_t *)(b.q + qo + offset*Q), kv, kv, ix, (b.attn_w+offset*WS));
+            launch_sg(c, (size_t)M * nh,
+                      ops41sycl::SoftmaxM<ops41sycl::SparseSoftmaxP<DR_NIDX>>{{nh}, (unsigned)nh, (unsigned)M, 640, WS}, sinks,
+                      ix, (b.attn_w+offset*WS));
+            using SO = ops41sycl::SparseOutJB<512, 1, 16>;
+            SO so{n_idx, nh, W};
+            so.ry = (float *)(b.obuf + qo + offset*Q);
+            so.cosb = cb;
+            so.sinb = sbp;
+            const unsigned gpo = (unsigned)(nh * g.hd / 64);
+            launch_sg(c, (size_t)M * gpo, ops41sycl::OutM<SO>{so, gpo, (unsigned)M, 640, WS, Q, Q}, kv, kv, ix,
+                      (const float *)(b.attn_w+offset*WS), b.of + qo + offset*Q);
+        }
     }
     oa_m(c, p, hly, XP_OAD, hly.oa0[c]);
     // ---- phase 2: output-b rows
@@ -267,7 +295,7 @@ void dr_stage(int s, int c) {
 // output norm, this card's logits rows (the target's output.weight), the Markov chain: row i's token from
 // every card's best (DraftBest -> exchange -> DraftPick), the next row's bias from it
 void dr_head(int c) {
-    const int M = dr_rows; // the head for the rows whose guesses are used (the stages ran all mt_n block rows)
+    const int M = dr_rows*count86; // the head for the rows whose guesses are used (the stages ran all mt_n block rows)
     const Scratch &b = scm[c][0];
     const size_t H = g.h;
     if (!mx_ready[c]) throw std::runtime_error("draft head: no collapse");
@@ -276,17 +304,26 @@ void dr_head(int c) {
     const int nl = dv ? dvn[c] : tv1[c] - tv0[c], G = (nl + AM_CH - 1) / AM_CH;
     float *lg = dv ? dvlog[c] : tlogm[c], *amv = dv ? dvamv[c] : tamvm[c];
     int32_t *ami = dv ? dvami[c] : tamim[c];
+    const act_t *features=b.xn;
+    if(count86>1) {
+        if(dv || M>7) throw std::runtime_error("grouped draft head shape");
+        // Only project rows consumed by verification. dmainn is idle
+        // between draft injection and the next target verification.
+        for(int u=0;u<count86;++u)
+            qs[c].memcpy(dmainn[c]+u*dr_rows*H,b.xn+u*DR_BLOCK*H,dr_rows*H*sizeof(act_t));
+        features=dmainn[c];
+    }
     if (dv) // gemv_m's kernel for the head (Q6_K, 5120 columns), on the copy
         dense_m(c, ops41sycl::GemvQ6KP<20, Act>{(unsigned)nl, 0u}, dvw[c], b.xn, H, lg, (size_t)nl, (unsigned)M);
     else
-        gemv_m(c, "output.weight", b.xn, H, lg, (size_t)nl, 0, (unsigned)M);
+        gemv_m(c, "output.weight", features, H, lg, (size_t)nl, 0, (unsigned)M);
     if (!dr_anchor_arg) qs[c].memcpy(dprev[c], dr_toks, 4); // (OWN_DR_ANCHOR_ARG: row 0 takes it by value)
     const uint16_t *w1 = wp<uint16_t>(c, "dsp.markov_w1.weight"),
                    *w2 = dv ? dv2[c] : wp<uint16_t>(c, "dsp.markov_w2.weight");
     for (int i = 0; i < M; ++i) {
         float *li = lg + (size_t)i * nl;
-        if (i == 0 && dr_anchor_arg)
-            launch_sg(c, (size_t)nl, ops41draft::MarkovAddA{(unsigned)nl, (unsigned)g.vocab, (int)dr_toks[0]}, w2, w1, li);
+        if ((i == 0 && dr_anchor_arg) || (count86>1 && i%dr_rows==0))
+            launch_sg(c, (size_t)nl, ops41draft::MarkovAddA{(unsigned)nl, (unsigned)g.vocab, (int)dr_toks[(i/dr_rows)*DR_BLOCK]}, w2, w1, li);
         else
             launch_sg(c, (size_t)nl, ops41draft::MarkovAdd{(unsigned)nl, (unsigned)g.vocab}, w2, w1, (const int32_t *)(dprev[c] + i), li);
         launch_sg(c, (size_t)G,
@@ -319,7 +356,10 @@ void dr_card_step(int c) {
         // [anchor, MASK x 4]: x and the 4 streams per row, the collapse weights [1, 0, 0, 0]. OWN_DR_NOWAIT: no
         // wait (no host buffer is read by these launches: the token rows are on the card, k_pm1 is static)
         tpm_embed(c, !dr_nowait);
-        launch(c, (size_t)mt_n * DR_NIDX, 64, ops41draft::DraftIdx{(int)pos, mt_n, DR_NIDX, 640}, scm[c][0].idxs_cat);
+        const int m=mt_n/count86;
+        for(int u=0;u<count86;++u)
+            launch(c, (size_t)m * DR_NIDX, 64, ops41draft::DraftIdx{int(count86==1?pos:start86[u]),m,DR_NIDX,640,DR_BLOCK},
+                   scm[c][0].idxs_cat+size_t(u)*m*640);
         for (int s = 0; s < DR_STAGES; ++s) dr_stage(s, c);
         dr_head(c);
     } catch (...) {
@@ -333,14 +373,18 @@ public:
 // pos + 4 (anchor = the target's token for pos, not yet run by the target); out[0 .. 4] = the 5 guesses.
 // Every position before pos must have been injected (prompt blocks, commit_block).
 void draft_tp(int32_t anchor, int32_t *out, int nrows = DR_BLOCK, float *conf = nullptr, long long anchor_comp = -1) {
-    if (nrows < 1 || nrows > DR_BLOCK) throw std::runtime_error("draft_tp: 1..5 guesses");
+    static_assert(DR_PROBE65+1<=8 && DR_WIN+DR_PROBE65<=DR_NIDX && DR_PROBE65<=MTX);
+    const bool wide65=o.live66 && (nrows==DR_PROBE65 || nrows==6);
+    if (nrows < 1 || (nrows > DR_BLOCK && !wide65)) throw std::runtime_error("draft_tp: invalid width");
+    if (wide65 && (!o.cache62_on || o.tp!=8 || dvn[0])) throw std::runtime_error("draft65 requires full vocab TP8");
+    const int width65=wide65 ? DR_PROBE65 : DR_BLOCK;
     dr_rows = nrows;
     if (!o.dspark || !mt_small || o.tp < 2 || tp_th.empty()) throw std::runtime_error("draft_tp: needs the draft, OWN_TP > 1, block forms");
     if (vpos0 >= 0) throw std::runtime_error("draft_tp: a checked block is not committed");
-    if (pos + DR_BLOCK > max_seq) throw std::runtime_error("draft_tp: position beyond max_seq");
+    if (pos + width65 > max_seq) throw std::runtime_error("draft_tp: position beyond max_seq");
     dr_toks[0] = anchor;
-    for (int i = 1; i < DR_BLOCK; ++i) dr_toks[i] = DR_MASK;
-    mt_n = DR_BLOCK;
+    for (int i = 1; i < width65; ++i) dr_toks[i] = DR_MASK;
+    mt_n = width65;
     mt_toks = dr_toks;
     dr_step = true;
     tp_abort = false;
@@ -349,15 +393,15 @@ void draft_tp(int32_t anchor, int32_t *out, int nrows = DR_BLOCK, float *conf = 
     // now, so their disk reads run behind the draft (anchor_comp = the anchor's id in the engram vocabulary)
     if (o.eng_early && anchor_comp >= 0 && (long)comp_ids.size() == pos) {
         static const long page = sysconf(_SC_PAGESIZE);
-        auto l = iq3::layout(iq3::Type::Q5_K);
+        const size_t engram_stride = eng_fmt.row_bytes;
         for (int li = 0; li < 2; ++li) {
             const int L = li == 0 ? 1 : 14;
             if (L < o.layer_begin || L >= o.layer_end || !eng_base[li]) continue;
             int64_t ids[24];
             engram_hash((int)pos, li, ids, anchor_comp);
             for (int k = 0; k < 24; ++k) {
-                const uintptr_t a = (uintptr_t)(eng_base[li] + (size_t)ids[k] * l.bytes), a0 = a & ~(uintptr_t)(page - 1);
-                madvise((void *)a0, (size_t)(a + l.bytes - a0), MADV_WILLNEED);
+                const uintptr_t a = (uintptr_t)(eng_base[li] + (size_t)ids[k] * engram_stride), a0 = a & ~(uintptr_t)(page - 1);
+                madvise((void *)a0, (size_t)(a + engram_stride - a0), MADV_WILLNEED);
             }
         }
         eng_anchor_asked = true;
@@ -371,10 +415,10 @@ void draft_tp(int32_t anchor, int32_t *out, int nrows = DR_BLOCK, float *conf = 
             throw std::runtime_error("card " + pci[c] + ": card-to-card exchange timed out waiting for card " +
                                      std::to_string((int)xerr[c][0] - 1) + " (draft step at position " + std::to_string(pos) +
                                      "; " + tpd_report() + ")");
-    for (int i = 0; i < DR_BLOCK; ++i) // a token outside the vocabulary (never from a sane chain) becomes 0
+    for (int i = 0; i < width65; ++i) // a token outside the vocabulary (never from a sane chain) becomes 0
         out[i] = i < nrows && h_dprev[i + 1] >= 0 && h_dprev[i + 1] < g.vocab ? h_dprev[i + 1] : 0;
     if (conf)
-        for (int i = 0; i < DR_BLOCK; ++i) conf[i] = i < nrows ? h_dconf[i] : 0.0f;
+        for (int i = 0; i < width65; ++i) conf[i] = i < nrows ? h_dconf[i] : 0.0f;
 }
 // OWN_DR_VOCAB (draft-head-1, off by default): the draft head over a candidate vocabulary instead of all
 // g.vocab ids. ids: any order; duplicates and ids outside the vocabulary are dropped; spread round-robin over

@@ -1479,7 +1479,7 @@ template <typename A> struct EngRowsA {
     void operator()(sycl::nd_item<1> it, const uint8_t *raw, typename A::T *out) const {
         const unsigned i = (unsigned)it.get_global_linear_id();
         if (i >= n * 256u) return;
-        out[i] = A::wr(iq3::decode(iq3::Type::Q5_K, raw + (size_t)(i / 256u) * 176u, i % 256u));
+        out[i] = A::wr(iq3::decode(iq3::Type::MXFP8, raw + (size_t)(i / 256u) * 264u, i % 256u));
     }
 };
 

@@ -1,0 +1,1451 @@
+#!/usr/bin/env python3
+"""api85: an OpenAI-compatible loopback adapter in front of Codex's TP8 multi-slot worker (steve85).
+
+It is based on legacy85/server/server.py (serve-1). The changes from serve-1 are:
+  * One held session per owner (0..slots-1). The owner comes from the API key (keys file). Each owner has at most one
+    active request at the worker; the rest wait in a per-owner queue (H3).
+  * Full ids go to the worker on every turn. The worker does longest-common-prefix reuse against that owner's KV and
+    reports it in @@P (H4). The adapter keeps its own copy of the held ids only for the tokenizer seam and to log
+    mismatches (M5).
+  * Interrupted answers (cancel/length/stop) keep held = prompt + emitted ids, which is what the worker holds. Only an
+    answer the client saw in full can be substituted back by merge_known. A stop-string cut forces a plain re-render,
+    and the worker's LCP takes care of the rest (M1).
+  * SSE keepalive comments while queued or reading. The client disconnect is polled, so a cancel reaches the worker
+    even before the first token (M3, M2 on the adapter side).
+  * Tool results are put in tool_calls order before rendering, on every path (M4).
+  * finish_reason is "length" when a tool-call block is cut off. The stop-string scan is incremental (L1, L2).
+  * Loopback only, Host header checked, keys only in the Authorization / x-api-key headers (never in URLs). Greedy only.
+  * Two front-ends over one driver: OpenAI /v1/chat/completions (OpenCode, the chat page) and Anthropic Messages
+    /v1/messages + /v1/messages/count_tokens (DSH). Listing at /v1/models and /models (DSH reads <origin>/models).
+    Dynamic worker uses a shared 512K pool. Legacy model IDs retain 128K.
+Default listen port 47386 (the live-test port).
+
+Wire (ASCII, '\n'-terminated, decimal ids), agreed with Codex in steve85-wire / steve85-wire-yes:
+  adapter -> worker:  G <rid> <owner> <max_new> <nstop> [stop ids...] <length> [ids...]
+                      C <rid>
+  Dynamic worker: D <rid> <context> <owner> <max_new> <nstop> [stop ids...] <length> [ids...]
+  worker -> adapter:  @@READY proto=1 slots=<n> maxctx=<n> eos=<id>
+                      @@P <rid> reused=<n> prefill=<m>          (once, before the first @@T)
+                      @@T <rid> <id> [<id>...]                  (committed tokens; a stop id that ends the answer is
+                                                                 included. The worker's held KV after @@END is the prompt
+                                                                 + every emitted id EXCEPT the final sampled one, which an
+                                                                 exact extension recomputes. @@P is authoritative: the
+                                                                 adapter never reports or assumes reuse of its own.)
+                      @@END <rid> stop|length|cancelled|error [code]   (exactly once per rid)
+"""
+import argparse
+import asyncio
+import hmac
+import itertools
+import json
+import os
+import re
+import shlex
+import stat
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import jinja2
+from aiohttp import web
+
+HERE = Path(__file__).resolve().parent
+THINK_END = 128822  # </think>
+TOOL_ERROR_PREFIX = "[tool error] "
+EOS_DEFAULT = 1  # <｜end▁of▁sentence｜>; checked against the tokenizer and @@READY
+PROTO = "1"
+
+
+def log(msg):
+    line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
+    print(line, flush=True)
+    if LOG_FILE:
+        with open(LOG_FILE, "a") as f:
+            f.write(line + "\n")
+
+
+LOG_FILE = None
+CFG = {}
+
+
+def jerr(cls, msg, typ="invalid_request_error", code=None):
+    """An error body both OpenAI and Anthropic clients read: {"type": "error", "error": {type, message, code}}."""
+    e = {"type": typ, "message": msg}
+    if code:
+        e["code"] = code
+    return cls(text=json.dumps({"type": "error", "error": e}), content_type="application/json")
+
+
+def too_long(n, maxctx):
+    # worded so DSH's isContextWindowExceededError ("prompt is too long for this model", "maximum context length")
+    # and OpenAI clients (code context_length_exceeded) both classify it as a context overflow
+    return jerr(web.HTTPBadRequest, f"prompt is too long for this model: {n} tokens; the maximum context length is "
+                f"{maxctx} tokens (input + output, per user)", code="context_length_exceeded")
+
+
+# ---------------------------------------------------------------------------------------------- tokenizer
+class Tokenizer:
+    """llama.cpp's tokenizer for this model (bin/tokhelper, vocabulary only). A CPU helper, not the worker."""
+
+    def __init__(self, tokhelper, gguf, libdir):
+        import subprocess
+        env = dict(os.environ, LD_LIBRARY_PATH=str(libdir))
+        self.p = subprocess.Popen([str(tokhelper), str(gguf)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+        self.lock = threading.Lock()
+        self.p.stdin.write(b"V\n")
+        self.p.stdin.flush()
+        n = int(self.p.stdout.readline().split()[1])
+        self.pieces = [bytes.fromhex(self.p.stdout.readline().strip().decode()) for _ in range(n)]
+
+    def encode(self, text_bytes: bytes):
+        if not text_bytes:
+            return []
+        with self.lock:
+            self.p.stdin.write(b"T " + text_bytes.hex().encode() + b"\n")
+            self.p.stdin.flush()
+            r = self.p.stdout.readline().split()
+        if not r or r[0] != b"I":
+            raise RuntimeError("tokenizer failed")
+        return [int(x) for x in r[1:]]
+
+    def eos_id(self):
+        try:
+            return self.pieces.index("<｜end▁of▁sentence｜>".encode())
+        except ValueError:
+            return None
+
+    def bytes_of(self, ids):
+        return b"".join(self.pieces[i] for i in ids)
+
+
+class StreamText:
+    """Token bytes in, whole UTF-8 text out (a character split over tokens waits for its last byte)."""
+
+    def __init__(self):
+        self.buf = b""
+
+    def add(self, b: bytes) -> str:
+        self.buf += b
+        for cut in range(len(self.buf), max(-1, len(self.buf) - 4), -1):
+            try:
+                s = self.buf[:cut].decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            self.buf = self.buf[cut:]
+            return s
+        return ""
+
+    def flush(self) -> str:
+        s = self.buf.decode("utf-8", "replace")
+        self.buf = b""
+        return s
+
+
+# ---------------------------------------------------------------------------------------------- template
+def _tojson(x, ensure_ascii=False, indent=None, separators=None, sort_keys=False):
+    return json.dumps(x, ensure_ascii=ensure_ascii, indent=indent, separators=separators, sort_keys=sort_keys)
+
+
+def _raise(msg):
+    raise jinja2.exceptions.TemplateError(msg)
+
+
+_jenv = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, extensions=["jinja2.ext.loopcontrols"])
+_jenv.filters["tojson"] = _tojson
+_jenv.globals["raise_exception"] = _raise
+TEMPLATE = _jenv.from_string((HERE / "chat_template.jinja").read_text())
+
+
+def render(messages, thinking: bool, effort, tools=None, response_format=None) -> str:
+    kw = dict(messages=messages, add_generation_prompt=True, thinking_mode="thinking" if thinking else "chat",
+              drop_thinking=False, reasoning_effort=effort)
+    if tools:
+        kw["tools"] = tools
+    if response_format:
+        kw["response_format"] = response_format
+    return TEMPLATE.render(**kw)
+
+
+# ---------------------------------------------------------------------------------------------- tool calls
+DSML = "｜DSML｜"
+CALLS_TAG = "<" + DSML + " calls>"
+CALLS_CLOSE = "</" + DSML + " calls>"
+CALLS_OPEN = "\n\n" + CALLS_TAG
+RE_CALLS = re.compile(r"<" + DSML + r" calls>\n?(.*?)\n?</" + DSML + r" calls>", re.S)
+RE_INVOKE = re.compile(r"<" + DSML + r' invoke name="([^"]*)">\n?(.*?)\n?</' + DSML + r" invoke>", re.S)
+RE_PARAM = re.compile(r"<" + DSML + r' parameter name="([^"]*)" string="(true|false)">(.*?)</' + DSML + r" parameter>", re.S)
+
+
+def split_tool_calls(text):
+    """(content before the calls block, [tool calls], closed) for an answer that may end with a DSML calls block.
+    closed=False means a calls block was opened but never closed (cut off): no calls are returned then (L1)."""
+    i = text.find(CALLS_TAG)
+    if i < 0:
+        return text, [], True
+    content = text[:i]
+    if content.endswith("\n\n"):
+        content = content[:-2]
+    m = RE_CALLS.search(text, i)
+    if not m:
+        return content, [], False
+    calls = []
+    for inv in RE_INVOKE.finditer(m.group(1)):
+        args = {}
+        for p in RE_PARAM.finditer(inv.group(2)):
+            k, is_str, v = p.group(1), p.group(2) == "true", p.group(3)
+            if is_str:
+                args[k] = v
+            else:
+                try:
+                    args[k] = json.loads(v)
+                except ValueError:
+                    args[k] = v
+        if list(args) == ["arguments"] and isinstance(args["arguments"], str):
+            arg_s = args["arguments"]
+        else:
+            arg_s = json.dumps(args, ensure_ascii=False)
+        calls.append({"id": "call_" + uuid.uuid4().hex[:24], "type": "function",
+                      "function": {"name": inv.group(1), "arguments": arg_s}})
+    return content, calls, True
+
+
+# ---------------------------------------------------------------------------------------------- worker link
+class WorkerError(Exception):
+    pass
+
+
+def _check_private_dir(d: Path):
+    st = d.stat()
+    if st.st_uid != os.getuid() or (st.st_mode & 0o077):
+        raise SystemExit(f"api85: {d} must be owned by uid {os.getuid()} with mode 0700 (is {oct(st.st_mode & 0o777)})")
+
+
+class Worker:
+    """The worker connection: spawn a command (stdin/stdout), connect to a Unix socket, or open a FIFO pair.
+    Lines starting with @@ are routed by rid; anything else is logged. A lost connection fails every active rid."""
+
+    def __init__(self, mode, target):
+        self.mode, self.target = mode, target
+        self.reader = self.writer = self.proc = None
+        self.state, self.detail = "connecting", ""
+        self.info = {}
+        self.queues = {}
+        self.wlock = asyncio.Lock()
+        self.ready = asyncio.Event()
+        self.task = None
+        self.eos_warning = ""
+        self.epoch = 0  # bumps on every (re)connect: held sessions are void after that
+
+    async def run(self):
+        while True:
+            try:
+                await self._connect()
+                await self._serve()
+            except SystemExit as e:  # a configuration fault: stay down, say why
+                self._lost()
+                self.state, self.detail = "fault", str(e)
+                log(f"worker fault: {e}")
+                return
+            except (OSError, WorkerError, asyncio.IncompleteReadError, ValueError, KeyError) as e:
+                self.detail = str(e)
+            self._lost()
+            if self.mode == "cmd":
+                self.state = "stopped"
+                log(f"worker exited ({self.detail}); not restarting it (cmd mode)")
+                return
+            await asyncio.sleep(float(CFG.get("reconnect_s", 2)))
+
+    def _lost(self):
+        self.ready.clear()
+        if self.state == "ready":
+            log(f"worker connection lost: {self.detail}")
+        self.state = "connecting"
+        for q in list(self.queues.values()):
+            q.put_nowait(("LOST", []))
+        try:
+            if self.writer:
+                self.writer.close()
+        except Exception:
+            pass
+        self.reader = self.writer = None
+
+    async def _connect(self):
+        limit = 1 << 24
+        if self.mode == "cmd":
+            self.proc = await asyncio.create_subprocess_exec(*shlex.split(self.target), stdin=asyncio.subprocess.PIPE,
+                                                             stdout=asyncio.subprocess.PIPE, limit=limit)
+            self.reader, self.writer = self.proc.stdout, self.proc.stdin
+        elif self.mode == "unix":
+            p = Path(self.target)
+            _check_private_dir(p.parent)
+            self.reader, self.writer = await asyncio.open_unix_connection(str(p), limit=limit)
+        elif self.mode == "fifo":
+            d = Path(self.target)
+            _check_private_dir(d)
+            tw, fw = d / "to_worker", d / "from_worker"
+            while not (tw.exists() and fw.exists()):
+                await asyncio.sleep(0.5)
+            for f in (tw, fw):
+                if not stat.S_ISFIFO(f.stat().st_mode):
+                    raise SystemExit(f"api85: {f} is not a FIFO")
+            loop = asyncio.get_running_loop()
+            # Open order (the worker must use the same one): to_worker first, then from_worker.
+            wfd = await loop.run_in_executor(None, os.open, str(tw), os.O_WRONLY)
+            rfd = await loop.run_in_executor(None, os.open, str(fw), os.O_RDONLY)
+            self.reader = asyncio.StreamReader(limit=limit)
+            await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(self.reader), os.fdopen(rfd, "rb", 0))
+            wt, wp = await loop.connect_write_pipe(asyncio.streams.FlowControlMixin, os.fdopen(wfd, "wb", 0))
+            self.writer = asyncio.StreamWriter(wt, wp, None, loop)
+        else:
+            raise SystemExit(f"api85: unknown worker mode {self.mode}")
+        self.state, self.detail = "handshake", ""
+
+    async def _serve(self):
+        while True:
+            line = await self.reader.readline()
+            if not line:
+                raise WorkerError("worker closed the connection")
+            s = line.decode("ascii", "replace").strip()
+            if not s.startswith("@@"):
+                continue
+            parts = s.split()
+            kind = parts[0][2:]
+            if kind == "READY":
+                info = dict(p.split("=", 1) for p in parts[1:] if "=" in p)
+                if info.get("proto") != PROTO:
+                    raise SystemExit(f"api85: worker speaks proto {info.get('proto')}, need {PROTO}")
+                self.info = {"slots": int(info["slots"]), "maxctx": int(info["maxctx"]), "eos": int(info["eos"])}
+                bad = [o for o in OWNERS if o >= self.info["slots"]]
+                if bad:
+                    raise SystemExit(f"api85: owners {bad} need more slots than the worker has ({self.info['slots']})")
+                tok_eos = TOK.eos_id() if TOK else None
+                if tok_eos is not None and tok_eos != self.info["eos"]:
+                    log(f"WARNING: worker eos={self.info['eos']} but the tokenizer's end-of-sentence id is {tok_eos}")
+                    self.eos_warning = f"worker eos {self.info['eos']} != tokenizer {tok_eos}"
+                self.epoch += 1
+                self.state = "ready"
+                self.ready.set()
+                log(f"worker ready: {self.info} (epoch {self.epoch})")
+                continue
+            if len(parts) < 2:
+                log("worker: malformed frame")
+                continue
+            q = self.queues.get(parts[1])
+            if q is not None:
+                q.put_nowait((kind, parts[2:]))
+            elif kind != "T":
+                log("worker: stale response")
+
+    async def send(self, line: str):
+        if self.state != "ready" or not self.writer:
+            raise WorkerError("the worker is not connected")
+        async with self.wlock:
+            self.writer.write(line.encode("ascii") + b"\n")
+            await self.writer.drain()
+
+
+WORKER = None
+TOK = None
+RID = itertools.count(1)
+
+
+# ---------------------------------------------------------------------------------------------- owners
+class Session:
+    """This owner's conversation as token ids (prompt + every emitted id; the worker's KV lacks the last one) and the
+    messages behind it (for merge_known). Used only to tokenize at the seam and to log misses; reuse is @@P's."""
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self):
+        self.ids = []
+        self.raw = b""
+        self.msgs = []
+        self.mode = None
+        self.epoch = None
+
+
+class Owner:
+    def __init__(self, idx, name):
+        self.idx, self.name = idx, name
+        self.lock = asyncio.Lock()
+        self.waiting = 0
+        self.session = Session()
+        self.stats = {"requests": 0, "reused_tokens": 0, "prefill_tokens": 0, "answer_tokens": 0, "misses": 0}
+
+
+OWNERS = {}  # idx -> Owner
+KEYS = []  # [(key bytes, owner idx)]
+
+
+def load_keys(path):
+    p = Path(path)
+    st = p.stat()
+    if st.st_mode & 0o077:
+        raise SystemExit(f"api85: keys file {p} must not be readable by group/others (chmod 600)")
+    data = json.loads(p.read_text())
+    out, names = [], {}
+    for k in data["keys"]:
+        o = int(k["owner"])
+        key = str(k["key"])
+        if not 0 <= o < 4 or o in names or any(kb == key.encode() for kb, _ in out):
+            raise SystemExit("keys must identify distinct owners 0..3")
+        if len(key) < 16:
+            raise SystemExit("api85: keys must be at least 16 characters")
+        out.append((key.encode(), o))
+        names.setdefault(o, k.get("name", f"owner{o}"))
+    return out, names
+
+
+def owner_of(request):
+    if any(k in request.query for k in ("key", "api_key", "token", "access_token")):
+        raise jerr(web.HTTPBadRequest, "keys are not accepted in URLs; use the Authorization header")
+    h = request.headers.get("Authorization", "")
+    key = h[7:].strip() if h.lower().startswith("bearer ") else request.headers.get("x-api-key", "").strip()
+    if not key:
+        raise jerr(web.HTTPUnauthorized, "missing API key", "authentication_error")
+    kb = key.encode()
+    found = None
+    for k, o in KEYS:  # compare against every key (constant work per request)
+        if hmac.compare_digest(k, kb):
+            found = o
+    if found is None:
+        raise jerr(web.HTTPUnauthorized, "invalid API key", "authentication_error")
+    return OWNERS[found]
+
+
+# ---------------------------------------------------------------------------------------------- messages
+def _text_of(c):
+    if isinstance(c, list):
+        return "".join(b.get("text", "") for b in c if isinstance(b, dict))
+    return c or ""
+
+
+def _calls_key(tcs):
+    out = []
+    for tc in tcs or []:
+        fn = tc.get("function", tc)
+        a = fn.get("arguments")
+        if isinstance(a, str):
+            try:
+                a = json.loads(a)
+            except ValueError:
+                pass
+        out.append((fn.get("name"), json.dumps(a, sort_keys=True, ensure_ascii=False)))
+    return out
+
+
+def order_tool_results(msgs):
+    """Put each run of role=tool messages in the tool_calls order of the assistant message before it (M4), so
+    the held path (where the assistant message is our exact text, without tool_calls ids) and a fresh render agree."""
+    out, ids, i = [], [], 0
+    while i < len(msgs):
+        m = msgs[i]
+        if m.get("role") == "tool":
+            j = i
+            while j < len(msgs) and msgs[j].get("role") == "tool":
+                j += 1
+            run = msgs[i:j]
+            if ids and len(run) > 1:
+                pos = {cid: n for n, cid in enumerate(ids) if cid}
+                run = sorted(run, key=lambda t: pos.get(t.get("tool_call_id", ""), len(ids)))  # stable
+            out.extend(run)
+            i = j
+            continue
+        if m.get("role") == "assistant":
+            ids = [tc.get("id") or (tc.get("function") or {}).get("id", "") for tc in (m.get("tool_calls") or [])]
+        out.append(m)
+        i += 1
+    return out
+
+
+def merge_known(sess, msgs, mode):
+    """The request's messages with our exact earlier answers put back (clients often drop the thinking, trim the
+    text, or re-encode tool calls), so the rendered conversation extends what the slot holds."""
+    if sess.mode != mode or not sess.msgs:
+        return msgs
+    out = list(msgs)
+    for i, ours in enumerate(sess.msgs[:len(msgs)]):
+        if ours.get("role") != "assistant" or "visible" not in ours:
+            continue
+        m = msgs[i]
+        if m.get("role") != "assistant":
+            return msgs
+        if _text_of(m.get("content")).strip() != (ours["visible"] or "").strip():
+            continue
+        if _calls_key(m.get("tool_calls")) != _calls_key(ours.get("exact_calls")):
+            continue
+        out[i] = {k: v for k, v in ours.items() if k not in ("visible", "exact_calls")}
+    return out
+
+
+def norm_messages(msgs):
+    out = []
+    for m in msgs:
+        if not isinstance(m, dict) or "role" not in m:
+            raise jerr(web.HTTPBadRequest, "each message needs a role")
+        m = dict(m)
+        c = m.get("content")
+        if isinstance(c, list):
+            parts = []
+            for b in c:
+                if isinstance(b, dict) and b.get("type") in ("image_url", "image", "input_image"):
+                    raise jerr(web.HTTPBadRequest, "images are not supported")
+                if isinstance(b, dict) and b.get("type") in ("text", "input_text", "output_text"):
+                    parts.append(b.get("text", ""))
+                elif isinstance(b, str):
+                    parts.append(b)
+            m["content"] = "\n\n".join(parts)
+        if m.get("role") == "developer":
+            m["role"] = "system"
+        if m.get("role") == "tool" and m.pop("is_error", False):
+            # the DSV4.1 template has no error flag for tool results: keep an explicit, fixed text marker (both APIs)
+            m["content"] = TOOL_ERROR_PREFIX + (m.get("content") or "")
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            tcs = []
+            for tc in m["tool_calls"]:
+                fn = dict(tc.get("function", tc))
+                a = fn.get("arguments")
+                if isinstance(a, str):
+                    try:
+                        fn["arguments"] = json.loads(a) if a.strip() else {}
+                    except ValueError:
+                        fn["arguments"] = {"arguments": a}
+                tcs.append(dict(tc, function=fn))
+            m["tool_calls"] = tcs
+        out.append(m)
+    return order_tool_results(out)
+
+
+def parse_mode(body):
+    thinking = True
+    kw = body.get("chat_template_kwargs") or {}
+    t = body.get("thinking")
+    if isinstance(t, dict):
+        thinking = t.get("type", "enabled") != "disabled"
+    elif isinstance(t, bool):
+        thinking = t
+    if "enable_thinking" in body:
+        thinking = bool(body["enable_thinking"])
+    if "enable_thinking" in kw:
+        thinking = bool(kw["enable_thinking"])
+    if isinstance(kw.get("thinking"), bool):
+        thinking = kw["thinking"]
+    if kw.get("thinking_mode") in ("chat", "thinking"):
+        thinking = kw["thinking_mode"] == "thinking"
+    effort = kw.get("reasoning_effort", body.get("reasoning_effort"))
+    if isinstance(body.get("reasoning"), dict) and body["reasoning"].get("effort"):
+        effort = body["reasoning"]["effort"]
+    if effort == "none":
+        thinking, effort = False, "high"
+    elif effort == "minimal":
+        effort = "low"
+    elif effort == "xhigh":
+        effort = "max"
+    if not (effort in ("low", "medium", "high", "max") or (isinstance(effort, int) and 1 <= effort <= 100)):
+        effort = "high"
+    if str(body.get("model", "")).endswith("-chat"):
+        thinking = False
+    return thinking, effort
+
+
+def first_diff(a: bytes, b: bytes):
+    n = min(len(a), len(b))
+    lo, hi = 0, n  # binary search on prefix equality (memcmp-speed slices)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if a[:mid] == b[:mid]:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def lcp_ids(a, b):
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+# ---------------------------------------------------------------------------------------------- one request
+class Gone(Exception):
+    pass
+
+
+async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids, on_event, ctl):
+    """Queue on the owner, tokenize, run one rid at the worker, keep the session in step with the worker's slot.
+    Returns (end, code, prompt_ids, gen, timings)."""
+    sess = owner.session
+    if owner.waiting >= int(CFG.get("max_queue_per_owner", 4)):
+        raise jerr(web.HTTPTooManyRequests, "too many queued requests for this key", "rate_limit_error")
+    owner.waiting += 1
+    t_q = time.time()
+    try:
+        acq = asyncio.ensure_future(owner.lock.acquire())
+        while not acq.done():
+            await asyncio.wait([acq, ctl["gone"]], return_when=asyncio.FIRST_COMPLETED)
+            if ctl["gone"].done() and not acq.done():
+                acq.cancel()
+                try:
+                    await acq
+                except asyncio.CancelledError:
+                    pass
+                else:
+                    owner.lock.release()
+                raise Gone()
+    finally:
+        owner.waiting -= 1
+    try:
+        if ctl["gone"].done():
+            raise Gone()
+        if WORKER.state != "ready":
+            try:
+                await asyncio.wait_for(WORKER.ready.wait(), timeout=float(CFG.get("worker_wait_s", 30)))
+            except asyncio.TimeoutError:
+                raise WorkerError("the worker is not connected")
+        maxctx, eos = WORKER.info["maxctx"], WORKER.info["eos"]
+        dynamic = maxctx == 524288
+        maxctx = context_limit(ctl.get("model", ""), maxctx)
+        if dynamic:
+            if sum(ACTIVE_CTX.values()) + maxctx > 524288:
+                raise pool_busy()
+            ACTIVE_CTX[owner.idx] = maxctx
+        if sess.epoch != WORKER.epoch:
+            sess.clear()
+        loop = asyncio.get_running_loop()
+        extend = bool(sess.mode == mode and sess.ids and prompt_bytes.startswith(sess.raw) and len(prompt_bytes) > len(sess.raw))
+        if extend:
+            ids = sess.ids + await loop.run_in_executor(None, TOK.encode, prompt_bytes[len(sess.raw):])
+        else:
+            ids = await loop.run_in_executor(None, TOK.encode, prompt_bytes)
+            if sess.ids:
+                owner.stats["misses"] += 1
+                log(f"[{owner.name}] miss: first differing byte {first_diff(prompt_bytes, sess.raw)} of held "
+                    f"{len(sess.raw)} / prompt {len(prompt_bytes)} bytes; token lcp {lcp_ids(ids, sess.ids)} of held "
+                    f"{len(sess.ids)}; mode {'same' if sess.mode == mode else 'changed'}")
+        room = maxctx - len(ids)
+        if room < 1:
+            raise too_long(len(ids), maxctx)
+        max_new = room if max_new_req is None else max(1, min(int(max_new_req), room))
+        stops = sorted(set([eos] + list(stop_ids)))
+        rid = str(next(RID))
+        q = asyncio.Queue()
+        WORKER.queues[rid] = q
+        gen, tm = [], {"queue_s": round(time.time() - t_q, 3), "prompt_tokens": len(ids)}
+        t0 = time.time()
+        cancelled_by_us = False
+        end = code = None
+        prev_epoch = WORKER.epoch
+        sess.ids, sess.raw, sess.msgs, sess.mode, sess.epoch = [], b"", [], None, None  # unknown until @@END
+        try:
+            frame = f"D {rid} {maxctx}" if dynamic else f"G {rid}"
+            tm["context_limit"] = maxctx
+            await WORKER.send(f"{frame} {owner.idx} {max_new} {len(stops)} " + " ".join(map(str, stops)) +
+                              f" {len(ids)} " + " ".join(map(str, ids)))
+            while end is None:
+                get = asyncio.ensure_future(q.get())
+                waits = [get] + ([] if cancelled_by_us else [ctl["gone"]])
+                done, _ = await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+                if get not in done:
+                    get.cancel()
+                    cancelled_by_us = True
+                    await WORKER.send(f"C {rid}")
+                    continue
+                kind, data = get.result()
+                if kind == "P":
+                    kv = dict(x.split("=", 1) for x in data if "=" in x)
+                    tm["reused"] = int(kv.get("reused", 0))
+                    tm["prefill"] = int(kv.get("prefill", len(ids)))
+                    await on_event("P", tm)
+                elif kind == "T":
+                    toks = [int(x) for x in data]
+                    if "ttft_s" not in tm:
+                        tm["ttft_s"] = round(time.time() - t0, 3)
+                    gen.extend(toks)
+                    if not cancelled_by_us:
+                        want_stop = await on_event("T", toks)
+                        if want_stop:
+                            cancelled_by_us = True
+                            await WORKER.send(f"C {rid}")
+                elif kind == "END":
+                    end = data[0] if data else "error"
+                    code = data[1] if len(data) > 1 else None
+                elif kind == "LOST":
+                    raise WorkerError("the worker connection was lost during the request")
+        finally:
+            WORKER.queues.pop(rid, None)
+        tm["total_s"] = round(time.time() - t0, 3)
+        tm["answer_tokens"] = len(gen)
+        if end == "error":
+            log(f"[{owner.name}] rid {rid} error {code}")
+            return end, code, ids, gen, tm
+        if WORKER.epoch == prev_epoch:
+            sess.ids = ids + gen
+            sess.raw = TOK.bytes_of(sess.ids)
+            sess.mode = mode
+            sess.epoch = WORKER.epoch
+        st = owner.stats
+        st["requests"] += 1
+        st["reused_tokens"] += tm.get("reused", 0)
+        st["prefill_tokens"] += tm.get("prefill", 0)
+        st["answer_tokens"] += len(gen)
+        dec_s = tm["total_s"] - tm.get("ttft_s", tm["total_s"])
+        tm["answer_tok_per_s"] = round(max(0, len(gen) - 1) / dec_s, 2) if dec_s > 0 else None
+        log(f"[{owner.name}] rid {rid}: prompt {len(ids)} (reused {tm.get('reused')}, prefill {tm.get('prefill')}), "
+            f"queued {tm['queue_s']} s, ttft {tm.get('ttft_s')} s, answer {len(gen)} tok, {tm['answer_tok_per_s']} tok/s, "
+            f"end {end}{' (client/stop cancel)' if cancelled_by_us else ''}")
+        return end, code, ids, gen, tm
+    finally:
+        ACTIVE_CTX.pop(owner.idx, None)
+        owner.lock.release()
+
+
+def start_watch(request, ctl):
+    """Polls the client connection; resolves ctl['gone'] when it closes."""
+    async def watch():
+        while True:
+            tr = request.transport
+            if tr is None or tr.is_closing():
+                return
+            await asyncio.sleep(0.25)
+    ctl["gone"] = asyncio.ensure_future(watch())
+
+
+def sse(obj):
+    return b"data: " + json.dumps(obj, ensure_ascii=False).encode() + b"\n\n"
+
+
+def sse_ev(obj):
+    """Anthropic framing: the event name equals data.type (DSH's parseSse refuses a mismatch)."""
+    return b"event: " + obj["type"].encode() + b"\ndata: " + json.dumps(obj, ensure_ascii=False).encode() + b"\n\n"
+
+
+ERR_MAP = {"context_busy": (web.HTTPTooManyRequests, "context_busy"), "toolong": (web.HTTPBadRequest, "context_length_exceeded"), "busy": (web.HTTPServiceUnavailable, "busy"),
+           "badreq": (web.HTTPInternalServerError, "badreq"), "internal": (web.HTTPServiceUnavailable, "internal")}
+
+
+class Answer:
+    """Token ids in; reasoning, visible content, stop-string and tool-call state out (shared by both APIs)."""
+
+    def __init__(self, thinking, tools, stops, eos):
+        self.tools, self.stops, self.eos = tools, stops, eos
+        self.maxstop = max([len(s) for s in stops], default=0)
+        self.hold = max(len(CALLS_OPEN) if tools else 0, self.maxstop)
+        self.rtext, self.ctext = StreamText(), StreamText()
+        self.in_think = thinking
+        self.reasoning = self.content = ""
+        self.sent = self.scanned = 0
+        self.stop_hit = None  # the stop string that matched
+
+    def take(self, toks):
+        """-> new reasoning text"""
+        r = ""
+        for t in toks:
+            if t == self.eos:
+                continue
+            if self.in_think:
+                if t == THINK_END:
+                    self.in_think = False
+                    r += self.rtext.flush()
+                    continue
+                r += self.rtext.add(TOK.pieces[t])
+            elif self.stop_hit is None:
+                self.content += self.ctext.add(TOK.pieces[t])
+        self.reasoning += r
+        if self.stops and self.stop_hit is None:
+            c = self.content
+            frm = max(0, self.scanned - self.maxstop + 1)  # L2: only the new tail (+ overlap)
+            best, which = -1, None
+            for s in self.stops:
+                j = c.find(s, frm)
+                if j >= 0 and (best < 0 or j < best):
+                    best, which = j, s
+            if best >= 0:
+                self.content = c[:best]
+                self.stop_hit = which
+            self.scanned = len(self.content)
+        return r
+
+    def new_content(self):
+        """-> content that can be shown now (a possible tool-call block or stop-string start is held back)"""
+        c = self.content
+        n = None
+        if self.tools:
+            j = c.find(CALLS_TAG)
+            if j >= 0:
+                n = max(self.sent, j - 2 if c[max(0, j - 2):j] == "\n\n" else j)
+        if n is None:
+            n = len(c) if (self.stop_hit is not None or not self.hold) else max(self.sent, len(c) - self.hold)
+        out = c[self.sent:n]
+        self.sent = max(self.sent, n)
+        return out
+
+    def finish(self, gen, end, thinking):
+        tail_r = self.rtext.flush()
+        self.reasoning += tail_r
+        if self.stop_hit is None:
+            self.content += self.ctext.flush()
+        content, calls, closed = split_tool_calls(self.content) if self.tools else (self.content, [], True)
+        raw = TOK.bytes_of([t for t in gen if t != self.eos]).decode("utf-8", "replace")
+        if thinking:
+            j = raw.find("</think>")
+            exact_r, exact_c = (raw[:j], raw[j + len("</think>"):]) if j >= 0 else (raw, "")
+        else:
+            exact_r, exact_c = None, raw
+        if self.stop_hit is not None:
+            kind = "stop_sequence"
+        elif end == "length" or (self.tools and not closed):
+            kind = "length"
+        elif calls:
+            kind = "tool_calls"
+        else:
+            kind = "stop"
+        return {"tail_r": tail_r, "content": content, "rest": content[self.sent:] if len(content) > self.sent else "",
+                "calls": calls, "kind": kind, "exact_r": exact_r, "exact_c": exact_c}
+
+
+class Req:
+    """One parsed generation request, independent of the API it came in on."""
+
+    def __init__(self, owner, msgs, thinking, effort, tools, response_format, max_new, stops, stream):
+        self.owner, self.thinking, self.effort, self.tools = owner, thinking, effort, tools
+        self.mode = ("thinking" if thinking else "chat", str(effort), json.dumps(tools, sort_keys=True))
+        self.msgs = merge_known(owner.session, msgs, self.mode)
+        try:
+            self.prompt = render(self.msgs, thinking, effort, tools, response_format).encode()
+        except jinja2.exceptions.TemplateError as e:
+            raise jerr(web.HTTPBadRequest, f"template: {e}")
+        self.max_new, self.stops, self.stream = max_new, stops, stream
+
+
+ACTIVE_CTX = {}
+SIZES = (128, 64, 256, 512)
+
+
+def variant(k, chat):
+    return model_name() + ("" if k == 128 else f"-{k}k") + ("-chat" if chat else "")
+
+
+def context_limit(model, maximum):
+    for k in SIZES:
+        if model in (variant(k, True), variant(k, False)):
+            if k != 128 and maximum != 524288:
+                raise jerr(web.HTTPBadRequest, "dynamic context unavailable", code="context_unavailable")
+            return min(k * 1024, maximum)
+    if maximum == 524288 and str(model).startswith(model_name() + "-"):
+        raise jerr(web.HTTPBadRequest, "unknown context size", code="model_not_found")
+    return min(131072, maximum)
+
+
+def pool_busy():
+    return jerr(web.HTTPTooManyRequests, "The 512K context pool is busy. Retry or select a smaller context.",
+                "rate_limit_error", "context_busy")
+
+
+async def precheck(req: Req, model):
+    """Refuse an oversize prompt with a plain HTTP error before any stream starts (DSH reads the status + text)."""
+    if WORKER.state != "ready":
+        return
+    n = len(await asyncio.get_running_loop().run_in_executor(None, TOK.encode, req.prompt))
+    maximum = WORKER.info["maxctx"]
+    cap = context_limit(model, maximum)
+    if n >= cap:
+        raise too_long(n, cap)
+    if maximum == 524288 and sum(v for u,v in ACTIVE_CTX.items() if u != req.owner.idx) + cap > maximum:
+        raise pool_busy()
+
+
+async def drive(request, req: Req, emit):
+    """Run req at the worker. emit is an API front-end with prepare/reasoning/content/finish/error coroutines.
+    Returns the emitter's response."""
+    model = str(emit.body.get("model", ""))
+    await precheck(req, model)
+    ctl = {"model": model}
+    start_watch(request, ctl)
+    ans = Answer(req.thinking, req.tools, req.stops, WORKER.info.get("eos", EOS_DEFAULT))
+    ka = None
+    if req.stream:
+        await emit.prepare()
+        ka_s = float(CFG.get("keepalive_s", 10))
+
+        async def keepalive():
+            while True:
+                await asyncio.sleep(min(1.0, ka_s))
+                if time.time() - emit.last_write >= ka_s:
+                    try:
+                        await emit.write(b": ping\n\n")
+                    except Exception:
+                        return
+        ka = asyncio.ensure_future(keepalive())
+
+    async def on_event(kind, data):
+        if kind != "T":
+            return False
+        r = ans.take(data)
+        if req.stream:
+            try:
+                if r:
+                    await emit.reasoning(r)
+                c = ans.new_content()
+                if c:
+                    await emit.content(c)
+            except (ConnectionResetError, RuntimeError):
+                return True
+        return ans.stop_hit is not None
+
+    job = asyncio.ensure_future(run_job(req.owner, req.prompt, req.mode, req.max_new, [], on_event, ctl))
+    try:
+        try:
+            end, code, ids, gen, tm = await asyncio.shield(job)
+        except asyncio.CancelledError:
+            ctl["gone"].cancel()  # handler cancelled: a disconnect; the shielded job cancels the rid itself
+            raise
+        except Gone:
+            return emit.resp if req.stream else web.Response(status=499)
+        except WorkerError as e:
+            log(f"[{req.owner.name}] error: {e}")
+            return await emit.error(web.HTTPServiceUnavailable, str(e), "api_error", "worker_unavailable")
+        except web.HTTPException as e:
+            if not req.stream:
+                raise
+            j = json.loads(e.text)["error"]
+            return await emit.error(type(e), j["message"], j.get("type", "api_error"), j.get("code"))
+    finally:
+        if ka:
+            ka.cancel()
+        if job.done():
+            ctl["gone"].cancel()
+    if end == "error":
+        cls, ecode = ERR_MAP.get(code, (web.HTTPServiceUnavailable, code or "internal"))
+        if ecode == "context_length_exceeded":
+            e = too_long(len(ids), context_limit(model, WORKER.info["maxctx"]))
+            if not req.stream:
+                raise e
+            return await emit.error(cls, json.loads(e.text)["error"]["message"], "invalid_request_error", ecode)
+        return await emit.error(cls, f"the worker refused the request ({code})",
+                                "invalid_request_error" if cls is web.HTTPBadRequest else "api_error", ecode)
+    fin = ans.finish(gen, end, req.thinking)
+    # M1: the slot holds prompt + every emitted id (run_job). Our exact text may stand in for the client's echo only
+    # when the client was shown all of it; after a stop-string cut the client re-renders and the worker's LCP reuses.
+    sess = req.owner.session
+    if ans.stop_hit is None and sess.epoch is not None:
+        sess.msgs = list(req.msgs) + [{"role": "assistant", "content": fin["exact_c"], "reasoning_content": fin["exact_r"],
+                                       "visible": fin["content"], "exact_calls": fin["calls"]}]
+    tm["context_used"] = len(ids) + len(gen)
+    usage = {"prompt": len(ids), "reused": tm.get("reused", 0), "output": len(gen)}
+    return await emit.finish(fin, ans, usage, tm)
+
+
+class Writer:
+    def __init__(self, request):
+        self.request = request
+        self.resp = None
+        self.wlock = asyncio.Lock()
+        self.last_write = time.time()
+
+    async def write(self, b):
+        async with self.wlock:
+            await self.resp.write(b)
+            self.last_write = time.time()
+
+    async def open_stream(self):
+        self.resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache",
+                                                "X-Accel-Buffering": "no", "request-id": self.rid})
+        await self.resp.prepare(self.request)
+
+
+# ---------------------------------------------------------------------------------------------- OpenAI front-end
+class OpenAIEmit(Writer):
+    def __init__(self, request, body, model, thinking):
+        super().__init__(request)
+        self.body, self.model, self.thinking = body, model, thinking
+        self.rid = "chatcmpl-" + uuid.uuid4().hex[:24]
+        self.created = int(time.time())
+        self.stream = bool(body.get("stream"))
+
+    def chunk(self, delta, fin=None):
+        return {"id": self.rid, "object": "chat.completion.chunk", "created": self.created, "model": self.model,
+                "choices": [{"index": 0, "delta": delta, "finish_reason": fin}]}
+
+    async def prepare(self):
+        await self.open_stream()
+        await self.write(sse(self.chunk({"role": "assistant", "content": ""})))
+
+    async def reasoning(self, r):
+        await self.write(sse(self.chunk({"reasoning_content": r})))
+
+    async def content(self, c):
+        await self.write(sse(self.chunk({"content": c})))
+
+    async def error(self, cls, msg, typ, code=None):
+        if self.stream:
+            try:
+                e = {"message": msg, "type": typ}
+                if code:
+                    e["code"] = code
+                await self.write(sse({"error": e}))
+                await self.write(b"data: [DONE]\n\n")
+            except Exception:
+                pass
+            return self.resp
+        raise jerr(cls, msg, typ, code)
+
+    async def finish(self, fin, ans, u, tm):
+        reason = {"stop_sequence": "stop", "length": "length", "tool_calls": "tool_calls", "stop": "stop"}[fin["kind"]]
+        usage = {"prompt_tokens": u["prompt"], "completion_tokens": u["output"], "total_tokens": u["prompt"] + u["output"],
+                 "prompt_tokens_details": {"cached_tokens": u["reused"]}}
+        calls = fin["calls"]
+        if self.stream:
+            try:
+                if fin["tail_r"]:
+                    await self.reasoning(fin["tail_r"])
+                if fin["rest"]:
+                    await self.content(fin["rest"])
+                for i, c in enumerate(calls):
+                    await self.write(sse(self.chunk({"tool_calls": [{"index": i, "id": c["id"], "type": "function",
+                                                                     "function": {"name": c["function"]["name"],
+                                                                                  "arguments": c["function"]["arguments"]}}]})))
+                await self.write(sse(self.chunk({}, reason)))
+                if (self.body.get("stream_options") or {}).get("include_usage"):
+                    await self.write(sse({"id": self.rid, "object": "chat.completion.chunk", "created": self.created,
+                                          "model": self.model, "choices": [], "usage": usage, "timings": tm}))
+                await self.write(b"data: [DONE]\n\n")
+            except (ConnectionResetError, RuntimeError):
+                pass
+            return self.resp
+        content = fin["content"]
+        msg = {"role": "assistant", "content": content if (content or not calls) else None}
+        if self.thinking:
+            msg["reasoning_content"] = ans.reasoning
+        if calls:
+            msg["tool_calls"] = calls
+        return web.json_response({"id": self.rid, "object": "chat.completion", "created": self.created, "model": self.model,
+                                  "choices": [{"index": 0, "message": msg, "finish_reason": reason}], "usage": usage,
+                                  "timings": tm}, dumps=lambda o: json.dumps(o, ensure_ascii=False))
+
+
+async def chat_completions(request: web.Request):
+    owner = owner_of(request)
+    try:
+        body = await request.json()
+    except Exception:
+        raise jerr(web.HTTPBadRequest, "invalid JSON")
+    msgs = body.get("messages")
+    if not isinstance(msgs, list) or not msgs:
+        raise jerr(web.HTTPBadRequest, "messages required")
+    if body.get("n", 1) not in (1, None):
+        raise jerr(web.HTTPBadRequest, "n must be 1")
+    thinking, effort = parse_mode(body)
+    tools = body.get("tools") or None
+    if body.get("tool_choice") == "none":
+        tools = None
+    mx = body.get("max_completion_tokens") or body.get("max_tokens") or CFG.get("default_max_tokens")
+    stops = body.get("stop") or []
+    if isinstance(stops, str):
+        stops = [stops]
+    stops = [s for s in stops if isinstance(s, str) and s][:4]
+    req = Req(owner, norm_messages(msgs), thinking, effort, tools, body.get("response_format"), mx, stops,
+              bool(body.get("stream")))
+    return await drive(request, req, OpenAIEmit(request, body, str(body.get("model") or model_name()), thinking))
+
+
+# ---------------------------------------------------------------------------------------------- Anthropic front-end
+ANTH_STOP = {"stop": "end_turn", "stop_sequence": "stop_sequence", "length": "max_tokens", "tool_calls": "tool_use"}
+
+
+def anth_text(blocks, where):
+    if isinstance(blocks, str):
+        return blocks
+    parts = []
+    for b in blocks or []:
+        t = b.get("type") if isinstance(b, dict) else None
+        if t == "text":
+            parts.append(b.get("text", ""))
+        elif t in ("image", "document"):
+            raise jerr(web.HTTPBadRequest, f"{t} blocks are not supported by this server ({where})")
+        else:
+            raise jerr(web.HTTPBadRequest, f"unsupported block type {t!r} in {where}")
+    return "\n\n".join(parts)
+
+
+def anth_messages(body):
+    """Anthropic Messages request -> the OpenAI-style message list the chat template reads."""
+    out = []
+    sysv = body.get("system")
+    if sysv:
+        out.append({"role": "system", "content": anth_text(sysv, "system")})
+    for m in body.get("messages") or []:
+        if not isinstance(m, dict):
+            raise jerr(web.HTTPBadRequest, "each message must be an object")
+        role, c = m.get("role"), m.get("content")
+        if isinstance(c, str):
+            c = [{"type": "text", "text": c}]
+        if not isinstance(c, list):
+            raise jerr(web.HTTPBadRequest, "message content must be a string or a list of blocks")
+        if role == "system":
+            if any(isinstance(b, dict) and b.get("type") in ("tool_addition", "tool_removal") for b in c):
+                raise jerr(web.HTTPBadRequest, "tool_addition/tool_removal are not supported (tool_update is leading-only)")
+            out.append({"role": "system", "content": anth_text(c, "system message")})
+        elif role == "user":
+            texts = []
+            for b in c:
+                t = b.get("type")
+                if t == "tool_result":
+                    out.append({"role": "tool", "tool_call_id": b.get("tool_use_id", ""), "is_error": bool(b.get("is_error")),
+                                "content": anth_text(b.get("content") or [], "tool_result")})
+                elif t == "text":
+                    texts.append(b.get("text", ""))
+                else:
+                    anth_text([b], "user message")
+            if texts:
+                out.append({"role": "user", "content": "\n\n".join(texts)})
+        elif role == "assistant":
+            reasoning, texts, calls, saw_thinking = [], [], [], False
+            for b in c:
+                t = b.get("type")
+                if t == "thinking":
+                    saw_thinking = True
+                    reasoning.append(b.get("thinking", ""))
+                elif t == "redacted_thinking":
+                    saw_thinking = True
+                elif t == "text":
+                    texts.append(b.get("text", ""))
+                elif t == "tool_use":
+                    inp = b.get("input")
+                    calls.append({"id": b.get("id", ""), "type": "function",
+                                  "function": {"name": b.get("name", ""), "arguments": inp if isinstance(inp, dict) else {}}})
+                else:
+                    raise jerr(web.HTTPBadRequest, f"unsupported block type {t!r} in an assistant message")
+            msg = {"role": "assistant", "content": "".join(texts)}
+            if saw_thinking:
+                msg["reasoning_content"] = "".join(reasoning)
+            if calls:
+                msg["tool_calls"] = calls
+            out.append(msg)
+        else:
+            raise jerr(web.HTTPBadRequest, f"unsupported role {role!r}")
+    if not any(m["role"] in ("user", "tool") for m in out):
+        raise jerr(web.HTTPBadRequest, "messages need at least one user turn")
+    return out
+
+
+def anth_tools(body):
+    tools = []
+    for t in body.get("tools") or []:
+        if t.get("defer_loading"):
+            raise jerr(web.HTTPBadRequest, "defer_loading tools are not supported (tool_update is leading-only)")
+        if "input_schema" not in t:
+            raise jerr(web.HTTPBadRequest, f"tool {t.get('name')!r} has no input_schema (server tools are not supported)")
+        tools.append({"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
+                                                       "parameters": t["input_schema"]}})
+    tc = body.get("tool_choice") or {}
+    if isinstance(tc, dict) and tc.get("type") == "none":
+        return None
+    return tools or None
+
+
+def anth_mode(body):
+    thinking = (body.get("thinking") or {}).get("type", "enabled") != "disabled"
+    effort = (body.get("output_config") or {}).get("effort", "high")
+    if effort not in ("low", "medium", "high", "max"):
+        effort = "high"
+    if str(body.get("model", "")).endswith("-chat"):
+        thinking = False
+    return thinking, effort
+
+
+class AnthropicEmit(Writer):
+    def __init__(self, request, body, model):
+        super().__init__(request)
+        self.body, self.model = body, model
+        self.rid = "msg_" + uuid.uuid4().hex[:24]
+        self.stream = bool(body.get("stream"))
+        self.index = -1
+        self.open = None  # "thinking" | "text"
+
+    async def ev(self, obj):
+        await self.write(sse_ev(obj))
+
+    async def prepare(self):
+        await self.open_stream()
+        await self.ev({"type": "message_start", "message": {
+            "id": self.rid, "type": "message", "role": "assistant", "model": self.model, "content": [],
+            "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 0, "output_tokens": 0}}})
+
+    async def _block(self, kind):
+        if self.open == kind:
+            return
+        await self._close()
+        self.index += 1
+        self.open = kind
+        cb = {"type": "thinking", "thinking": ""} if kind == "thinking" else {"type": "text", "text": ""}
+        await self.ev({"type": "content_block_start", "index": self.index, "content_block": cb})
+
+    async def _close(self):
+        if self.open is not None:
+            await self.ev({"type": "content_block_stop", "index": self.index})
+            self.open = None
+
+    async def reasoning(self, r):
+        await self._block("thinking")
+        await self.ev({"type": "content_block_delta", "index": self.index, "delta": {"type": "thinking_delta", "thinking": r}})
+
+    async def content(self, c):
+        await self._block("text")
+        await self.ev({"type": "content_block_delta", "index": self.index, "delta": {"type": "text_delta", "text": c}})
+
+    async def error(self, cls, msg, typ, code=None):
+        typ = {"server_error": "api_error"}.get(typ, typ)
+        if self.stream:
+            try:
+                await self.ev({"type": "error", "error": {"type": typ, "message": msg}})
+            except Exception:
+                pass
+            return self.resp
+        raise jerr(cls, msg, typ, code)
+
+    async def finish(self, fin, ans, u, tm):
+        stop_reason = ANTH_STOP[fin["kind"]]
+        usage = {"input_tokens": u["prompt"] - u["reused"], "output_tokens": u["output"],
+                 "cache_read_input_tokens": u["reused"], "cache_creation_input_tokens": 0}
+        calls = [{"type": "tool_use", "id": "toolu_" + c["id"][5:], "name": c["function"]["name"],
+                  "args": c["function"]["arguments"]} for c in fin["calls"]]
+        if self.stream:
+            try:
+                if fin["tail_r"]:
+                    await self.reasoning(fin["tail_r"])
+                elif self.index < 0 and ans.reasoning == "" and self.body_thinking():
+                    await self._block("thinking")  # an empty thinking block keeps the turn shape
+                if fin["rest"]:
+                    await self.content(fin["rest"])
+                await self._close()
+                for c in calls:
+                    self.index += 1
+                    await self.ev({"type": "content_block_start", "index": self.index,
+                                   "content_block": {"type": "tool_use", "id": c["id"], "name": c["name"], "input": {}}})
+                    await self.ev({"type": "content_block_delta", "index": self.index,
+                                   "delta": {"type": "input_json_delta", "partial_json": c["args"]}})
+                    await self.ev({"type": "content_block_stop", "index": self.index})
+                await self.ev({"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": ans.stop_hit},
+                               "usage": usage})
+                await self.ev({"type": "message_stop"})
+            except (ConnectionResetError, RuntimeError):
+                pass
+            return self.resp
+        content = []
+        if self.body_thinking():
+            content.append({"type": "thinking", "thinking": ans.reasoning, "signature": ""})
+        if fin["content"]:
+            content.append({"type": "text", "text": fin["content"]})
+        for c in calls:
+            try:
+                inp = json.loads(c["args"])
+            except ValueError:
+                inp = {}
+            content.append({"type": "tool_use", "id": c["id"], "name": c["name"], "input": inp if isinstance(inp, dict) else {}})
+        return web.json_response({"id": self.rid, "type": "message", "role": "assistant", "model": self.model,
+                                  "content": content, "stop_reason": stop_reason, "stop_sequence": ans.stop_hit,
+                                  "usage": usage, "timings": tm}, dumps=lambda o: json.dumps(o, ensure_ascii=False),
+                                 headers={"request-id": self.rid})
+
+    def body_thinking(self):
+        return anth_mode(self.body)[0]
+
+
+async def anth_request(request):
+    owner = owner_of(request)
+    try:
+        body = await request.json()
+    except Exception:
+        raise jerr(web.HTTPBadRequest, "invalid JSON")
+    if not isinstance(body, dict):
+        raise jerr(web.HTTPBadRequest, "the body must be an object")
+    thinking, effort = anth_mode(body)
+    tools = anth_tools(body)
+    msgs = norm_messages(anth_messages(body))
+    return owner, body, thinking, effort, tools, msgs
+
+
+async def messages(request: web.Request):
+    owner, body, thinking, effort, tools, msgs = await anth_request(request)
+    mx = body.get("max_tokens")
+    if not isinstance(mx, int) or mx < 1:
+        raise jerr(web.HTTPBadRequest, "max_tokens (a positive integer) is required")
+    stops = [s for s in (body.get("stop_sequences") or []) if isinstance(s, str) and s][:4]
+    req = Req(owner, msgs, thinking, effort, tools, None, mx, stops, bool(body.get("stream")))
+    return await drive(request, req, AnthropicEmit(request, body, str(body.get("model") or model_name())))
+
+
+async def count_tokens(request: web.Request):
+    owner, body, thinking, effort, tools, msgs = await anth_request(request)
+    req = Req(owner, msgs, thinking, effort, tools, None, None, [], False)
+    n = len(await asyncio.get_running_loop().run_in_executor(None, TOK.encode, req.prompt))
+    return web.json_response({"input_tokens": n})
+
+
+# ---------------------------------------------------------------------------------------------- listing
+def model_name():
+    return CFG.get("model_name", "deepseek-v4.1-flash")
+
+
+def model_entries():
+    ctx = WORKER.info.get("maxctx") if WORKER.state == "ready" else None
+    base = {"object": "model", "owned_by": "local", "input_modalities": ["text"], "output_modalities": ["text"],
+            "api_capabilities": {"anthropic_messages": {"system_prompt_update": "in-history", "tool_update": "leading-only"},
+                                 "openai_chat_completions": {}},
+            "sampling": "greedy only; temperature/top_p/top_k/seed are ignored"}
+    if ctx == 524288:
+        return [dict(base, id=variant(k, chat), name=f"DeepSeek V4.1 Flash · {k}K " +
+                     ("Chat" if chat else "Thinking"), context_window=k*1024, context_length=k*1024,
+                     max_output_tokens=min(k*1024, int(CFG.get("max_output_tokens") or 32768)))
+                for k in SIZES for chat in (False, True)]
+    if ctx:  # announced from the worker's @@READY, never hard-coded
+        out_max = int(CFG.get("max_output_tokens") or max(1, ctx // 4))
+        base.update(context_window=ctx, context_length=ctx, max_output_tokens=min(out_max, ctx))
+    m = model_name()
+    return [dict(base, id=m, name="DeepSeek V4.1 Flash (local)"),
+            dict(base, id=m + "-chat", name="DeepSeek V4.1 Flash, no thinking (local)")]
+
+
+async def models(request):
+    owner_of(request)
+    return web.json_response({"object": "list", "data": model_entries()})
+
+
+async def session_info(request):
+    o = owner_of(request)
+    return web.json_response({"owner": o.idx, "name": o.name, "held_tokens": len(o.session.ids),
+                              "busy": o.lock.locked(), "waiting": o.waiting, "stats": o.stats,
+                              "worker": WORKER.state, "maxctx": WORKER.info.get("maxctx")})
+
+
+async def tokenize(request):
+    owner_of(request)
+    body = await request.json()
+    ids = await asyncio.get_running_loop().run_in_executor(None, TOK.encode, str(body.get("content", "")).encode())
+    return web.json_response({"tokens": ids})
+
+
+async def health(request):
+    return web.json_response({"status": WORKER.state, "detail": WORKER.detail if WORKER.state != "ready" else WORKER.eos_warning,
+                              "slots": WORKER.info.get("slots"), "maxctx": WORKER.info.get("maxctx"),
+                              "active_context_tokens": sum(ACTIVE_CTX.values()),
+                              "busy_owners": sum(o.lock.locked() for o in OWNERS.values())})
+
+
+async def index(request):
+    return web.FileResponse(HERE / "chat.html", headers={"Cache-Control": "no-store"})
+
+
+LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
+
+
+@web.middleware
+async def guard(request, handler):
+    host = request.host.rsplit(":", 1)[0].strip("[]") if request.host else ""
+    if host not in LOOPBACK_HOSTS:  # DNS-rebinding guard
+        return web.Response(status=421, text="loopback only")
+    if request.headers.get("Origin") and request.method != "GET":
+        o = request.headers["Origin"]
+        oh = o.split("://", 1)[-1].rsplit(":", 1)[0].strip("[]")
+        if oh not in LOOPBACK_HOSTS:
+            return web.Response(status=403, text="cross-origin requests are refused")
+    resp = await handler(request)
+    try:
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Cache-Control", "no-store")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    except Exception:
+        pass
+    return resp
+
+
+async def on_startup(app):
+    global TOK
+    TOK = Tokenizer(CFG["tokhelper"], CFG["gguf"], CFG["libdir"])
+    WORKER.task = asyncio.ensure_future(WORKER.run())
+    log(f"api85 on {CFG['host']}:{CFG['port']}, worker {WORKER.mode} {WORKER.target}, owners "
+        f"{sorted((o.idx, o.name) for o in OWNERS.values())}")
+
+
+async def on_shutdown(app):
+    log("api85 stopping")
+    if WORKER.task:
+        WORKER.task.cancel()
+    if WORKER.proc and WORKER.proc.returncode is None:
+        try:
+            WORKER.proc.stdin.close()
+        except Exception:
+            pass
+
+
+def main():
+    global CFG, WORKER, KEYS, LOG_FILE
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--config", default=str(HERE / "config.json"))
+    ap.add_argument("--port", type=int)
+    ap.add_argument("--keys")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--worker-cmd", help="spawn this command and talk over its stdin/stdout")
+    g.add_argument("--worker-unix", help="connect to the worker's Unix stream socket (parent dir must be 0700)")
+    g.add_argument("--worker-fifo", help="dir (0700) with FIFOs to_worker / from_worker made by the worker")
+    a = ap.parse_args()
+    CFG = json.loads(Path(a.config).read_text()) if Path(a.config).exists() else {}
+    CFG.setdefault("host", "127.0.0.1")
+    CFG.setdefault("port", 47386)  # the live-test port (Codex steve86-ports)
+    CFG.setdefault("tokhelper", str(HERE / "bin" / "tokhelper"))
+    CFG.setdefault("libdir", str(HERE / "lib"))
+    if not CFG.get("gguf"):
+        raise SystemExit("Set gguf to the first model shard in the local config")
+    CFG.setdefault("keys", str(HERE / "keys.json"))
+    if a.port:
+        CFG["port"] = a.port
+    if a.keys:
+        CFG["keys"] = a.keys
+    cdir = Path(a.config).resolve().parent
+    for k in ("keys", "log_dir", "tokhelper", "gguf", "libdir"):  # relative paths are relative to the config file
+        if CFG.get(k) and not Path(CFG[k]).is_absolute():
+            CFG[k] = str(cdir / CFG[k])
+    if CFG["host"] not in ("127.0.0.1", "::1"):
+        raise SystemExit("api85: host must be 127.0.0.1 or ::1 (loopback only)")
+    if a.worker_cmd:
+        wm = ("cmd", a.worker_cmd)
+    elif a.worker_unix:
+        wm = ("unix", a.worker_unix)
+    elif a.worker_fifo:
+        wm = ("fifo", a.worker_fifo)
+    elif CFG.get("worker"):
+        wm = (CFG["worker"]["mode"], CFG["worker"]["target"])
+    else:
+        raise SystemExit("api85: give --worker-cmd, --worker-unix or --worker-fifo")
+    if CFG.get("log_dir"):
+        Path(CFG["log_dir"]).mkdir(parents=True, exist_ok=True)
+        LOG_FILE = Path(CFG["log_dir"]) / "api85.log"
+    KEYS, names = load_keys(CFG["keys"])
+    for o, n in names.items():
+        OWNERS[o] = Owner(o, n)
+    WORKER = Worker(*wm)
+    app = web.Application(client_max_size=64 << 20, middlewares=[guard])
+    app.router.add_get("/", index)
+    app.router.add_get("/health", health)
+    app.router.add_get("/v1/models", models)
+    app.router.add_get("/models", models)  # DSH lists at <origin>/models
+    app.router.add_post("/v1/messages", messages)
+    app.router.add_post("/v1/messages/count_tokens", count_tokens)
+    app.router.add_get("/v1/session", session_info)
+    app.router.add_post("/v1/chat/completions", chat_completions)
+    app.router.add_post("/tokenize", tokenize)
+    app.on_startup.append(on_startup)
+    app.on_shutdown.append(on_shutdown)
+    web.run_app(app, host=CFG["host"], port=int(CFG["port"]), access_log=None, handle_signals=True,
+                shutdown_timeout=5, print=None)
+
+
+if __name__ == "__main__":
+    main()

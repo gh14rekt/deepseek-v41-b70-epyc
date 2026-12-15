@@ -9,3 +9,16 @@ server/bin/
 server/lib/
 __pycache__/
 *.pyc
+
+# EPYC port, local model tables and live session files
+/port/profile/
+/port/profile1214/
+/port/live86/config.json
+/port/live86/keys.json
+/port/live86/logs/
+/port/live86/bin/
+/port/live86/lib/
+*.gguf
+*.f32
+.env
+/port/tp8.env
