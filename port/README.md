@@ -26,3 +26,25 @@ S <request> 131072 0 <output-budget> 0 <input-count> <tokens...>
 The [lab selector](../engine/src/stage2/packet3/backend/modes108.inc) accepts request numbers 19, 29, 39 and 49 for FP32 exchange, or 14, 24, 34 and 44 for FP16. These are control values in the experimental binary. Wait for the matching `@@END` before submitting another request. Discard warmups, time through the first `@@T` separately and check output quality against a reference.
 
 The [loopback adapter](live86/server.py) illustrates the separate multi-session protocol. It needs a compatible worker, a tokenizer helper, its libraries and local configuration including the model path and keys. The adapter is outside the single-request measurement path.
+
+## STEVE-120 transport comparison
+
+Build with `bash port/compile120.sh`. With icpx 2026.1, the optional `SYCL_JOBS=16 bash port/compile120.sh` uses the experimental parallel device link option. The reference build used the default serial device link. The parallel option acts on independent kernel images during the build. It does not set the number of GPU workers.
+
+Use the same environment and input format as above. Start the new binary with the following command.
+
+```bash
+/src/build/bin/own_run_v41_120 - 4096 /out/ids.txt 526336
+```
+
+Submit these five requests in order, waiting for each to finish. Use the same input for all four measured requests.
+
+| Request | Input / output tokens | FP32 exchange path |
+|---|---|---|
+| 10 | 4096 / 96 | Warmup with both copy paths and paired shared Q8 |
+| 20 | 16384 / 4096 | Rotation control |
+| 30 | 16384 / 4096 | Copy engine at X3 |
+| 40 | 16384 / 4096 | Copy engine at X3 and X4 |
+| 50 | 16384 / 4096 | Both copy paths plus paired shared Q8 gate and up |
+
+Copy paths operate on the first 15 slots of each 16-slot span at layers 15 through 39. The final slot retains the original exchange. Setup time for peer checks, command lists and events belongs in time to first token. Reject runs with missing coverage or mismatched output. This diagnostic binary expects the fixed sequence above.

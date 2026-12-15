@@ -519,6 +519,20 @@ void shared_pair56(int c,const std::string &p,const float *x,float *yg,float *yu
         if(!dp.p || !dp.packed || dp.nrows!=288 || we(name).cols!=5120 || we(name).type!=iq3::Type::Q8_0)
             throw std::runtime_error("shared56 weight");
         auto w=static_cast<const uint8_t*>(dp.p);
+#ifdef OWN_LAB_BCS116
+        if(fused120()){
+            require115(o.shared_mode56==2 && !coop108 && x && yg && yu && yg!=yu,"paired shared");
+            constexpr unsigned size=288*160*34;
+            auto panel=panel56[c];
+            shared56::prepare_panel120(qs[c],w,x,out,input56[c],panel+(prep?0:size),prep);
+            if(!prep){
+                qs[c].parallel_for(sycl::nd_range<1>(256/8*18,8),
+                    shared56::Pair118{panel,panel+size,input56[c],yg,yu});
+                ++copy115[c].fused;
+            }
+            return;
+        }
+#endif
         if (o.shared_mode56==1) {
             using D=ops41sycl::DenseRowsWSC<ops41sycl::WsQ8<160>,8,2,2,1>;
             D rows{{288,0},w,x,5120,out,2304,256,32,4};
@@ -569,7 +583,12 @@ void swap36(int slot) {
 void mt_alloc(int c) {
     if(o.shared_mode56==2 || lab108()) {
         input56[c]=reinterpret_cast<sycl::half*>(dalloc<uint32_t>(c,256*5120,false));
+        // Each in-order compute queue keeps two non-overlapping packed panels.
+#ifdef OWN_LAB_BCS116
+        panel56[c]=dalloc<uint8_t>(c,2*288*160*34,false);
+#else
         panel56[c]=dalloc<uint8_t>(c,288*160*34,false);
+#endif
     }
     // per-token buffers of MTA tokens (token t at t * n; tokens >= MTX only take token groups' spare reads)
     const size_t TB = (size_t)mtb_n(), TA = mtba_n(); // (MTX, MTA; OWN_PX_BIG: 2 x MTX, + 8)
@@ -3509,7 +3528,12 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         projection37(c,L,next,0,u.slots[next].xn,b.expg,true);
         projection37(c,L,next,1,u.slots[next].xn,b.expu,true);
         z.sample=false;
-        (void)qs[c].ext_oneapi_submit_barrier({z.done});
+#ifdef OWN_LAB_BCS115
+        if(selected119(false))
+            join115(c,false);
+        else
+#endif
+            (void)qs[c].ext_oneapi_submit_barrier({z.done});
         z.launched=false;
         ++stats[c].issued48;
     }
@@ -3559,7 +3583,12 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         z.armed=z.x4=false;
         z.shared_x=un37[c].slots[range36.slot+1].xn;
         shared_pair56(c,p,z.shared_x,b.shg,b.shu);
-        (void)qs[c].ext_oneapi_submit_barrier({z.done});
+#ifdef OWN_LAB_BCS115
+        if(selected119(true))
+            join115(c,true);
+        else
+#endif
+            (void)qs[c].ext_oneapi_submit_barrier({z.done});
         z.launched=false;
         ++stats[c].issued49;
     }

@@ -5,6 +5,9 @@ static bool lab108() {
     const char *m=std::getenv("OWN_MODES108");
     return m && std::string(m)=="1214";
 }
+#ifdef OWN_LAB_BCS115
+#include "bcs115.inc"
+#endif
 int depth108=0;
 bool balanced108=false,coop108=false;
 struct alignas(64) Counts108 {
@@ -27,7 +30,16 @@ void arm108(long rid) {
     tile106=*path=='2';
     int mode=rid%10;
     depth108=(mode==7?5:mode==8?7:0);
-#ifdef OWN_LAB_COMBO114
+#ifdef OWN_LAB_BCS115
+    if(mode || *path!='2') throw std::runtime_error("invalid L15 transport control");
+#ifdef OWN_LAB_BCS116
+    // Wider transport study. All five requests use the
+    // residual FP32 prompt profile of 114. Decode stays unmodified.
+    constexpr bool fp32wire111=true;
+#else
+    constexpr bool fp32wire111=false;
+#endif
+#elif defined(OWN_LAB_COMBO114)
     // Identical prompt-only residual DPAS. Vary only the XP_ACT wire format.
     if(rid<10 || rid>=50 || (mode!=9 && mode!=4) || *path!='2')
         throw std::runtime_error("unknown 114 request or control");
@@ -46,6 +58,9 @@ void arm108(long rid) {
     o.q4_dpas42=o.down85=(fp32wire111 || mode==1 || mode==4 || mode==5);
     o.wire85=(mode==2 || mode==4 || mode==5);
     o.shared_mode56=(fp32wire111 || mode==3 || mode==4 || mode==5 || mode==6)?2:0;
+#ifdef OWN_LAB_BCS115
+    arm115(rid);
+#endif
     for(int c=0;c<8;++c){
         if(!keys83[c][3] || scratch42[c] || error42[c] || !qs[c].is_in_order() ||
            !packed_off85 || !input56[c] || !panel56[c])throw std::runtime_error("108 stale buffer");
@@ -64,6 +79,9 @@ void snapshot108(long rid,const char *phase) {
     if(!std::strcmp(phase,"start"))return;
     bool end=!std::strcmp(phase,"end");
     if(!end){
+#ifdef OWN_LAB_BCS115
+        finish115(rid);
+#endif
         auto v=logits76();
         auto name=std::string("/out/final-")+std::to_string(rid)+".f32";
         std::ofstream out(name,std::ios::binary);

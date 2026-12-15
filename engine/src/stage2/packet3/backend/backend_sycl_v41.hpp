@@ -5856,11 +5856,19 @@ private:
                                       : (part==XP_ACT && nslot==1792 && stride==2304);
                 if (!o.pipe48 || z.launched || mode || !valid)
                     throw std::runtime_error("FFN exchange queue shape");
-                auto written=qs[c].ext_oneapi_submit_barrier();
-                (void)xqs[c].ext_oneapi_submit_barrier({written});
-                z.done=half ? half85(xqs[c],c,off,id) : tp8::rotate(xqs[c],op,direct.p[c],xerr[c]);
-                z.launched=true;
-                if (o.trace48) z.samples.push_back(z.done);
+#ifdef OWN_LAB_BCS115
+                if(selected119(z.x4)){
+                    push115(c,op,z.x4);
+                    z.launched=true;
+                } else
+#endif
+                {
+                    auto written=qs[c].ext_oneapi_submit_barrier();
+                    (void)xqs[c].ext_oneapi_submit_barrier({written});
+                    z.done=half ? half85(xqs[c],c,off,id) : tp8::rotate(xqs[c],op,direct.p[c],xerr[c]);
+                    z.launched=true;
+                    if (o.trace48) z.samples.push_back(z.done);
+                }
             } else if(half) half85(qs[c],c,off,id); else tp8::rotate(qs[c],op,direct.p[c],xerr[c]);
             ++a.rotations;
         } else tp8::submit(qs[c],op,direct.p[c],xerr[c]);

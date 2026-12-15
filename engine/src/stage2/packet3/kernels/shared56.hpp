@@ -91,8 +91,8 @@ struct Cooperative108 {
 namespace shared56 {
 // Convert tp135 packed SIMD rows to 16-column VNNI panels one projection
 // at a time. Scratch is local to this rank's in-order compute queue.
-inline void enqueue(sycl::queue &q,const uint8_t *w,const float *x,float *out,
-                    H *a,uint8_t *z,bool prepare,bool cooperative=false) {
+inline void prepare_panel120(sycl::queue &q,const uint8_t *w,const float *x,float *out,
+                    H *a,uint8_t *z,bool prepare) {
     if (prepare) q.parallel_for(sycl::range<1>(M*D),[=](sycl::id<1> id){
         unsigned i=id[0],t=i/(8*D)*8+(i/16)%8,k=i%(8*D)/128*16+i%16;
         float v=x[t*D+k];
@@ -110,6 +110,10 @@ inline void enqueue(sycl::queue &q,const uint8_t *w,const float *x,float *out,
         unsigned ix=b/4*128+pair*8+b%4, iy=32+pair*32+r%16*2;
         v[iy]=s[ix]; v[iy+1]=s[ix+4];
     });
+}
+inline void enqueue(sycl::queue &q,const uint8_t *w,const float *x,float *out,
+                    H *a,uint8_t *z,bool prepare,bool cooperative=false) {
+    prepare_panel120(q,w,x,out,a,z,prepare);
 #ifdef OWN_LAB_MODES108
     if(cooperative){
         q.parallel_for(sycl::nd_range<1>(M/8*STRIPS,4),Cooperative108{z,a,out});
@@ -119,3 +123,49 @@ inline void enqueue(sycl::queue &q,const uint8_t *w,const float *x,float *out,
     q.parallel_for(sycl::nd_range<1>(M/8*STRIPS,8),Tile{z,a,out});
 }
 }
+
+#ifdef OWN_LAB_BCS116
+// Both projections consume one activation panel. Keep separate FP32 outputs.
+namespace shared56 {
+struct Pair118 {
+    const uint8_t *gate,*up;
+    const H *x;
+    float *yg,*yu;
+    void operator()(sycl::nd_item<1> it) const SYCL_ESIMD_KERNEL {
+        unsigned id=it.get_global_linear_id(),t=id/STRIPS,r=id%STRIPS;
+        simd<float,128> result[2]={0.f,0.f};
+        #pragma unroll 1
+        for(unsigned b=0;b<C;++b){
+            simd<float,128> hi[2]={0.f,0.f},lo[2]={0.f,0.f};
+            const unsigned pos=(r*C+b)*BS;
+            #pragma unroll
+            for(unsigned h=0;h<2;++h){
+                auto a=x+t*8*D+(2*b+h)*128;
+                auto am=block_load<H,128>(a),al=block_load<H,128>(a+M*D);
+                #pragma unroll
+                for(int n=0;n<2;++n){
+                    auto p=(n?up:gate)+pos+32+h*256;
+                    simd<H,256> bv=block_load<int8_t,256>(reinterpret_cast<const int8_t*>(p));
+                    hi[n]=xmx::dpas<8,8,float,float,H,H>(hi[n],bv,am);
+                    lo[n]=xmx::dpas<8,8,float,float,H,H>(lo[n],bv,al);
+                }
+            }
+            #pragma unroll
+            for(int n=0;n<2;++n){
+                simd<float,16> scale=block_load<H,16>(reinterpret_cast<const H*>((n?up:gate)+pos));
+                hi[n]+=lo[n]*(1.f/2048);
+                #pragma unroll
+                for(int j=0;j<8;++j)
+                    result[n].select<16,1>(16*j)+=hi[n].select<16,1>(16*j)*scale;
+            }
+        }
+        #pragma unroll
+        for(int n=0;n<2;++n){
+            #pragma unroll
+            for(int j=0;j<8;++j)
+                block_store<float,16>((n?yu:yg)+(8*t+j)*2304+16*r,simd<float,16>(result[n].select<16,1>(j*16)));
+        }
+    }
+};
+}
+#endif

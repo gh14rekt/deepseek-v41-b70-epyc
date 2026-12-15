@@ -23,6 +23,10 @@ int32_t chunk36(const std::vector<int> &tokens, const std::vector<int32_t> &map,
     const bool grouped=o.q4_split36==4 || (o.q4_split36==3 && !base);
     if (grouped && (!o.q4_uq || o.prt || mt_rfuse || mt_eu || !o.q4_tile2 || o.q4_groups!=2))
         throw std::runtime_error("E2 requires direct routes, tile2 and independent queue");
+#ifdef OWN_LAB_BCS115
+    require115(live_tail && span==16 && span120<spans120() &&
+               base==long(span120)*4096 && n==long(spans120())*4096,"120 span");
+#endif
     active36=true;
     try {
         schedule(base,[&](Range r) {
@@ -56,6 +60,9 @@ int32_t chunk36(const std::vector<int> &tokens, const std::vector<int32_t> &map,
                      base,count,range36.slot,range36.begin,range36.end);
         std::abort();
     }
+#ifdef OWN_LAB_BCS115
+    ++span120;
+#endif
     active36=false;
     range36={0,0,40};
     mt_toks=nullptr;

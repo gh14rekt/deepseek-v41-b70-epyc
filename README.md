@@ -16,6 +16,19 @@ We use FP32 exchange for further coding experiments. It had the shortest total t
 
 [Measurements and limitations](port/evidence/combo114/README.md) · [Aggregate CSV](port/evidence/combo114/results.csv)
 
+## TP8 copy engine comparison
+
+The follow-up used residual DPAS with FP32 exchange on the same coding task. It includes exchange setup in time to first token. The four measured requests ran in the order shown, after a separate 4,096-token warmup.
+
+| Transport | Input, tok/s | First token, s | Decode, tok/s | Total, s |
+|---|---:|---:|---:|---:|
+| Rotation | 408.06 | 40.15 | 95.09 | 83.22 |
+| X3 copy | 414.00 | 39.57 | 95.38 | 82.51 |
+| X3 and X4 copy | 414.97 | 39.48 | 95.38 | 82.41 |
+| X3 and X4 copy with paired shared Q8 | 415.52 | 39.43 | 95.38 | 82.36 |
+
+All four matched the earlier FP32 run on all final prompt logits, all 4,096 generated tokens and every adaptive draft decision. Small timing differences may reflect run order. [Protocol](port/README.md#steve-120-transport-comparison) · [Aggregate CSV](port/evidence/confirm120/results.csv)
+
 ## Implementation
 
 - [TP8 prompt and decode paths](engine/src/stage2/packet3/backend/backend_sycl_v41_mt.inc) and [peer exchange](engine/src/stage2/packet3/backend/xchgp8.hpp)
