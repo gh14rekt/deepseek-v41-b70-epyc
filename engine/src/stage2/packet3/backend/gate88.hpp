@@ -3,6 +3,15 @@
 #include "order165.hpp"
 #ifdef OWN_LAB_X1173
 #include "x1_plan173.hpp"
+#ifdef OWN_LAB_X2178
+#include "plan178.hpp"
+#ifdef OWN_LAB_FF179
+#include "plan179.hpp"
+#ifdef OWN_LAB_POST181
+#include "plan181.hpp"
+#endif
+#endif
+#endif
 #endif
 #ifdef OWN_LAB_TAIL170
 #include "tail170_plan.hpp"

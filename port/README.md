@@ -1,6 +1,6 @@
 # TP8 offline worker
 
-For the latest single-request benchmark, start with [the 165–177 guide](SOLO.md) and [measured results](evidence/solo177/README.md). These profiles use their own build command, bank and runtime options.
+For the latest single-request benchmark, start with [the 165–182 guide](SOLO.md) and [measured results](evidence/solo182/README.md). These profiles use their own build command, bank and runtime options.
 
 ## Earlier comparisons
 

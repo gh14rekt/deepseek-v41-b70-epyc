@@ -3273,9 +3273,22 @@ void oa_m(int c, const std::string &p, const HeadLay &h, int part, unsigned wb) 
 }
 // seg (OWN_PX): which pieces of the layer run (PX_ALL: the whole layer, as always without OWN_PX); px_layers runs a
 // half's pieces in its own order. Every piece's launches are the whole layer's, in the same order.
+#ifdef OWN_LAB_TRACE180
+#include "trace180.inc"
+#endif
 void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     const int M = mt_n;
+#ifdef OWN_LAB_X2178
+    // A, B and C run successively on each rank. Only B and C can
+    // have a local slot. Neither consumes any attention lengths.
+    auto range36=this->range36;
+    range36.slot=slot178(c);
+    const long pos=ex178[c].slot>=0?pos178(c):bpos();
+    if(ex178[c].slot>=0 && seg!=PX_P3A && seg!=(PX_P2A|PX_P2B) &&
+       seg!=(PX_P2A|PX_P2B|PX_P3A))throw std::runtime_error("178 local segment");
+#else
     const long pos = bpos(); // (OWN_PX: the half's first position; else the member pos)
+#endif
     const std::string p = "blk." + std::to_string(L) + ".";
     const int cr = cr_of(L);
     const bool yarn = cr > 0;
@@ -3334,8 +3347,13 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     };
 #ifdef OWN_LAB_OWNER146
     const bool ownA=owned146(false),ownF=owned146(true);
+#ifdef OWN_LAB_X2178
+    float *mixA=ownA?xarena[c]+offset178(c,false):nullptr;
+    float *mixF=ownF?xarena[c]+offset178(c,true):nullptr;
+#else
     float *mixA=ownA?xarena[c]+off146(false):nullptr;
     float *mixF=ownF?xarena[c]+off146(true):nullptr;
+#endif
 #ifdef OWN_LAB_MHC162
     const bool carry162=on162();
     if(carry162) {
@@ -3514,22 +3532,34 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
 #endif
     }
     if (seg & PX_P0A) {
+#ifdef OWN_LAB_TRACE180
+    if(on180()){
+        observe180(c,L,trace180::stream_in,strm[c]);
+        observe180(c,L,trace180::pre_in,b.cur_pre);
+    }
+#endif
 #ifdef OWN_LAB_FLOW172
         flow172::part(1);
 #endif
     if (mt_small) { // collapse (unless the last phase 5 did) + norm, with the mix's dot rows in the norm's launch
+#ifdef OWN_LAB_POST181
+        auto *from181=receive181(c,L,b);
+        if (!mx_ready[c] && from181==b.x)
+#else
+        auto *from181=b.x;
         if (!mx_ready[c])
+#endif
             launch(c, (size_t)M * H, 32, ops41sycl::HcPreAM<Act>{g.h, (unsigned)M, H4, 4, H}, (const act_t *)strm[c],
                    (const float *)b.cur_pre, b.x);
-        if (sknd(skdA, b.x, p + "attn_norm.weight", b.xn, p + "hc_attn_", dsA, dA0, dA1)) {
+        if (sknd(skdA, from181, p + "attn_norm.weight", b.xn, p + "hc_attn_", dsA, dA0, dA1)) {
             // OWN_MT_SKNORM bit 2: the norm and the SKDOTS rows in one launch
         } else {
             if (ride || skdA) { // the dot rows ride in q_a's launch below (OWN_MT_SKDOTS: their own launch)
-                if (!skn_norm5(c, b.x, wp<float>(c, p + "attn_norm.weight"), b.xn, H, H))
-                    rows_launch(c, tokr(NR5{b.x, wp<float>(c, p + "attn_norm.weight"), b.xn}, H, H));
+                if (!skn_norm5(c, from181, wp<float>(c, p + "attn_norm.weight"), b.xn, H, H))
+                    rows_launch(c, tokr(NR5{from181, wp<float>(c, p + "attn_norm.weight"), b.xn}, H, H));
             } else
                 rows_launch(c, ops41sycl::RowsPair<ops41sycl::TokRows<NR5>, HD>{
-                                   tokr(NR5{b.x, wp<float>(c, p + "attn_norm.weight"), b.xn}, H, H),
+                                   tokr(NR5{from181, wp<float>(c, p + "attn_norm.weight"), b.xn}, H, H),
                                    dmix(p + "hc_attn_", dsA, dA0, dA1)});
             if (skdA) skmix(p + "hc_attn_", dsA, dA0, dA1);
         }
@@ -3551,6 +3581,11 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     // layer input x as collapsed above (nothing before phase 3a's post rewrites x); compared after the layer
     if (s39_blk && o.skip39_check && L == o.layer_end - 1) s39_rows(c, L, true);
     if (qpx) prt_qkv_send(c, p, (unsigned)M, b.xn); // prt-1 bit 2: the card's tokens' q_a + kv rows, pushed
+#ifdef OWN_LAB_TRACE180
+    if(on180()){
+        observe180(c,L,trace180::norm_att,b.xn);
+    }
+#endif
     } // (PX_P0A)
     if (seg & PX_P0B) {
 #ifdef OWN_LAB_FLOW172
@@ -3919,6 +3954,11 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
 #endif
 #endif
         oa_m(c, p, hla, xp_oa_m((unsigned)M), ost0[c]);
+#ifdef OWN_LAB_TRACE180
+    if(on180()){
+        observe180(c,L,trace180::projection_a,xarena[c]+oaM);
+    }
+#endif
 #ifdef OWN_LAB_X1173
         if(phase173.half==x1_173::phaseA)return;
 #endif
@@ -3939,6 +3979,15 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
                        fmix(p + "hc_attn_", dsA, b.pre_a, b.post_a, b.comb_a));
             else
                 gemv_m(c, p + "attn_output_b.weight", xarena[c] + oaM, (size_t)g.ototal, xarena[c] + obM + td0[c], H);
+#ifdef OWN_LAB_X2178
+            if(carry178(c)){
+                if(ex178[c].t.pending!=range36.slot || seg!=(PX_P2A|PX_P2B) ||
+                   !x1_173::selected(L) || !active146() || !phase173.half ||
+                   obM!=xobM || b.ob!=xarena[c]+obM)
+                    throw std::runtime_error("178 OB hold");
+                return;
+            }
+#endif
             xsite(c, PX_X2, obM, (unsigned)g.h, (unsigned)M, td0[c], td1[c], XP_H);
         }
     }
@@ -3975,6 +4024,17 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     constexpr bool replay103=false;
 #endif
     if (seg & PX_P3A) {
+#ifdef OWN_LAB_TRACE180
+    if(on180()){
+        observe180(c,L,trace180::projection_b,b.ob);
+        observe180(c,L,trace180::mix_a_pre,mixA);
+        observe180(c,L,trace180::mix_a_post,mixA+1024);
+        observe180(c,L,trace180::mix_a_comb,mixA+2048);
+    }
+#endif
+#ifdef OWN_LAB_X2178
+        proof178(c,L,b.ob);
+#endif
 #ifdef OWN_LAB_FLOW172
         flow172::part(7);
 #endif
@@ -4108,6 +4168,13 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         ids_unique += (long)(std::unique(hid.begin(), hid.end()) - hid.begin());
         if (L == 0) ++ids_blocks;
     }
+#ifdef OWN_LAB_TRACE180
+    if(on180()){
+        observe180(c,L,trace180::norm_ffn,b.xn);
+        observe180(c,L,trace180::experts,b.ids);
+        observe180(c,L,trace180::prob,b.prob);
+    }
+#endif
     if (active36 && range36.pass==1) {
         if (shared_done || group_run[c].raw || mt_rfuse || rsp || px_run[c] || xt[c].on)
             throw std::runtime_error("E2b routed producer mode");
@@ -4120,6 +4187,9 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     } // (PX_P3A)
     DownRoute down_route;
     const bool union_ffn=active36 && range36.pass==2;
+#ifdef OWN_LAB_FF179
+    if(live179())enter179(c,L,b,mixF);
+#endif
 #ifdef OWN_LAB_BAND166
     const int first_ffn=union_ffn?int(first166(L)):0;
     if(union_ffn && range36.slot==first_ffn) {
@@ -4254,6 +4324,14 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
 #endif
 #endif
     xsite(c, PX_X3, actM, (unsigned)g.mid, 7u * (unsigned)M, tm0[c], tm1[c], XP_ACT);
+#ifdef OWN_LAB_TRACE180
+    if(on180()){
+        observe180(c,L,trace180::swiglu,b.act);
+        observe180(c,L,trace180::mix_f_pre,mixF);
+        observe180(c,L,trace180::mix_f_post,mixF+1024);
+        observe180(c,L,trace180::mix_f_comb,mixF+2048);
+    }
+#endif
     if (look) {
         auto &z=pipe48[c];
         if (!z.launched) throw std::runtime_error("missing X3 rotation");
@@ -4270,12 +4348,18 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         projection37(c,L,next,0,u.slots[next].xn,b.expg,true);
         projection37(c,L,next,1,u.slots[next].xn,b.expu,true);
         z.sample=false;
+#ifdef OWN_LAB_FF179
+        if(live179() && early179() && ff179::leave(range36.slot))advance179(c,b,p);
+#endif
 #ifdef OWN_LAB_BCS115
         if(selected119(false))
             join115(c,false);
         else
 #endif
             (void)qs[c].ext_oneapi_submit_barrier({z.done});
+#ifdef OWN_LAB_FF179
+        if(live179() && ff179::bring(range36.slot))drain179(c,L,b);
+#endif
         z.launched=false;
         ++stats[c].issued48;
     }
@@ -4284,6 +4368,16 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     if (seg & PX_P4) {
 #ifdef OWN_LAB_FLOW172
         flow172::part(9);
+#endif
+#ifdef OWN_LAB_FF179
+    if(live179()){
+        // No post may still be reading OB when this slot starts its down phase.
+        const auto &v=out179[c];
+        const auto &t=v.t;
+        if(!t.inside || t.next!=range36.slot || t.pending!=-1 || t.joined || t.copies!=t.posts ||
+           t.holds!=t.posts || v.stream || v.pre || v.mix)
+            throw std::runtime_error("179 previous post missing before down");
+    }
 #endif
     if (union_ffn)
         projection37(c,L,range36.slot,2,b.act,b.expd);
@@ -4325,7 +4419,19 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
             throw std::runtime_error("X4 slot not ready");
         z.armed=z.x4=true;
     }
+#ifdef OWN_LAB_FF179
+    if(live179() && ff179::leave(range36.slot)){
+        if(!look49 || obM!=xobM || !skip_head)throw std::runtime_error("179 delayed direct");
+        delay179(c,L,b,mixF,p);
+        return;
+    }
+#endif
     xsite(c, PX_X4, obM, (unsigned)g.h, (unsigned)M, td0[c], td1[c], XP_H);
+#ifdef OWN_LAB_TRACE180
+    if(on180()){
+        observe180(c,L,trace180::combined,b.ob);
+    }
+#endif
     if (look49) {
         auto &z=pipe48[c];
         if (!z.launched) throw std::runtime_error("missing X4 rotation");
@@ -4341,6 +4447,10 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         z.launched=false;
         ++stats[c].issued49;
     }
+#ifdef OWN_LAB_FF179
+    proof179(c,L,range36.slot,b.ob);
+    if(live179())out179[c].t.finish(range36.slot);
+#endif
     if (o.q4_hash37) check37(c,L,pos,b.ob);
     } // (PX_P4)
     // ---- phase 5: stream post (+ the next attention's collapse)
@@ -4349,7 +4459,12 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         flow172::part(10);
 #endif
     const int Ln = L + 1;
-    const bool pp = post_pre_ok() && Ln != 1 && Ln != 14 && (Ln < o.layer_end || o.head);
+    bool pp = post_pre_ok() && Ln != 1 && Ln != 14 && (Ln < o.layer_end || o.head);
+#ifdef OWN_LAB_POST181
+    auto *next181=send181(c,L,range36.slot,pp,b.x);
+#else
+    auto *next181=b.x;
+#endif
     if (mt_small) {
 #ifdef OWN_LAB_OWNER146
         if(mixF){
@@ -4364,7 +4479,7 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
             if (pp)
                 hcpp_launch(c, ops41sycl::HcPostPrePM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 4, 4, 4, H}, // (OWN_MT_HCPP)
                             strm[c], (const act_t *)b.ob, (const float *)(mixF+1024), (const float *)(mixF+2048),
-                            (const float *)(mixF+0), b.cur_pre, (const float *)(mixF+0), b.x);
+                            (const float *)(mixF+0), b.cur_pre, (const float *)(mixF+0), next181);
             else
                 launch(c, (size_t)M * H, 64, ops41sycl::HcPostPM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 4, 4}, strm[c],
                        (const act_t *)b.ob, (const float *)(mixF+1024), (const float *)(mixF+2048), (const float *)(mixF+0),
@@ -4375,7 +4490,7 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
             if (pp)
                 hcpp_launch(c, ops41sycl::HcPostPrePM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 4, 4, 4, H}, // (OWN_MT_HCPP)
                             strm[c], (const act_t *)b.ob, (const float *)b.post_f, (const float *)b.comb_f,
-                            (const float *)b.pre_f, b.cur_pre, (const float *)b.pre_f, b.x);
+                            (const float *)b.pre_f, b.cur_pre, (const float *)b.pre_f, next181);
             else
                 launch(c, (size_t)M * H, 64, ops41sycl::HcPostPM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 4, 4}, strm[c],
                        (const act_t *)b.ob, (const float *)b.post_f, (const float *)b.comb_f, (const float *)b.pre_f,
@@ -4394,6 +4509,12 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         }
     }
     mx_ready[c] = pp;
+#ifdef OWN_LAB_TRACE180
+    if(on180()){
+        observe180(c,L,trace180::stream_out,strm[c]);
+        observe180(c,L,trace180::pre_out,b.cur_pre);
+    }
+#endif
 }
 // tp_head for every token of the block: collapse (unless phase 5 did) + norm, this card's logits rows, the
 // argmax candidates of each token to the host
@@ -5090,6 +5211,11 @@ void tpm_card_step(int c) {
                        !skip_head || pos!=long(span120)*4096+phase173.slot*256 || o.idx_split ||
                        o.mt_dsplit || o.prt || px_tok || packed78 || virtual81>=0 || !qs[c].is_in_order())
                         throw std::runtime_error("173 layer state");
+#ifdef OWN_LAB_X2178
+                    if(joined178())visit178(c,L);
+                    else
+#endif
+                    {
                     z.count.enter(phase173,span120,L,u.next);
                     if(phase173.half==x1_173::phaseA){
                         if(phase173.copy()>=0)start173(c,L);
@@ -5103,6 +5229,7 @@ void tpm_card_step(int c) {
                             xsite(c,PX_X1,which173(15),g.ototal,256,h.oa0[c],h.oa1[c],xp_oa_m(256));
                         }
                         tpm_layer(L,c,PX_P2A|PX_P2B|PX_P3A);
+                    }
                     }
                     if(z.send!=-1 || ow146[c].armed ||
                        (phase173.direct()?(!u.live || u.next!=16):u.live))

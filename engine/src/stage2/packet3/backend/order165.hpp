@@ -10,8 +10,19 @@ struct Case {
 #ifdef OWN_LAB_UNION177
 // Alternate the order across lengths. The 1080 poisoned-history proof
 // exercises all prompt changes, never the alternative cache policy.
-constexpr bool candidate177(long rid) {
+#ifdef OWN_LAB_JOINT182
+constexpr bool joint182(long rid){
     return rid==1080 || rid==1040 || rid==1050 || rid==1100 || rid==1110;
+}
+#endif
+constexpr bool candidate177(long rid) {
+#ifdef OWN_LAB_JOINT182
+    return joint182(rid) || rid==1030 || rid==1060 || rid==1090 || rid==1120;
+#elif defined(OWN_LAB_X2178)
+    return rid==1080 || rid==1030 || rid==1040 || rid==1050;
+#else
+    return rid==1080 || rid==1040 || rid==1050 || rid==1100 || rid==1110;
+#endif
 }
 #endif
 inline constexpr Case table[]={
@@ -22,6 +33,8 @@ inline constexpr Case table[]={
     {1050,4,true,true},{1060,4,false,true},
     {1090,4,false,true},{1100,4,true,true},
     {1110,4,true,true},{1120,4,false,true}
+#elif defined(OWN_LAB_X2178) && !defined(OWN_LAB_JOINT182)
+    {1030,4,true,false},{1040,4,true,false},{1050,4,true,false}
 #elif defined(OWN_LAB_UNION177)
     {1030,4,true,false},{1040,4,true,false},
     {1050,8,true,false},{1060,8,true,false},

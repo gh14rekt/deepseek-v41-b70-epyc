@@ -7,7 +7,8 @@ tmp=$(mktemp -d build/solo.XXXXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT
 base=engine/src/stage2/packet3/backend
 tests=(token159 skip161 cone164 mhc162 cache163 matrix165 band166 publish167 retained168 confirm169
-       tail170 span171 x1173 x1_copy173 history174 owner176 packets176 union177)
+       tail170 span171 x1173 x1_copy173 history174 owner176 packets176 union177
+       plan178 copy178 visits178 plan179 ff179 plan181)
 for name in "${tests[@]}"; do
     opts=(-I. "-I$base" -std=c++20 -O1 -Wall -Wextra -Werror -ffp-contract=off -fno-fast-math
           -fsanitize=undefined -fno-sanitize-recover=all)

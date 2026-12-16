@@ -25,15 +25,28 @@ unsigned which173(int slot)const{
         throw std::runtime_error("173 peer planes");
     return (slot&1)?xactM:xoaM;
 }
+#ifdef OWN_LAB_X2178
+unsigned mix173(int slot)const{return base146+x2_178::mix(slot,dual178())*plane146;}
+#else
 unsigned mix173(int slot)const{return base146+x1_173::ao(slot)*plane146;}
+#endif
 void compare173(int c,int l,const float *oa,const float *mix) {
     if((request115!=1070 && request115!=1080) || !active146() || !x1_173::selected(l) ||
        span120!=2 || (request115==1070 && c))return;
+#ifdef OWN_LAB_X2178
+    const int slot=slot178(c);
+    if(mt_n!=256 || !oa || !mix || pos178(c)!=8192+256*slot ||
+       (request115==1080 && (slot!=(phase173.direct()?15:phase173.slot-1) ||
+          oa!=xarena[c]+which173(slot) || mix!=xarena[c]+mix173(slot))))
+        throw std::runtime_error("178 OA comparison");
+    auto &ref=reference173[x1_173::layer_index(l)*16+slot];
+#else
     if(mt_n!=256 || !oa || !mix || pos!=8192+256*range36.slot ||
        (request115==1080 && (phase173.half!=x1_173::phaseB || phase173.slot!=range36.slot ||
         oa!=xarena[c]+which173(range36.slot) || mix!=xarena[c]+mix173(range36.slot))))
         throw std::runtime_error("173 comparison phase");
     auto &ref=reference173[x1_173::layer_index(l)*16+range36.slot];
+#endif
     const size_t words=size_t(256)*g.ototal;
     std::vector<uint32_t> data(words+plane146);
     qs[c].memcpy(data.data(),oa,words*4);
@@ -107,10 +120,31 @@ void push173(int c,tp8::XchgP8 op,unsigned mix){
         check115(zeCommandListAppendMemoryCopyRegion(v.copy,dst+pp,&pair,4096,8192,
                  src+pp,&pair,4096,8192,nullptr,0,nullptr),"173 pre/post");
         check115(zeCommandListAppendMemoryCopy(v.copy,dst+co,src+co,2048,nullptr,0,nullptr),"173 combine");
+#ifdef OWN_LAB_X2178
+        if(carry178(c)){
+            const auto &p=ex178[c].t;
+            if(p.pending!=z.send-1 || p.submitted!=p.joined+1 || td0[c]!=c*640 ||
+               td1[c]!=td0[c]+640 || g.h!=5120 || xobM+256u*5120>xactM ||
+               xoaM+256u*8192>xobM || size_t(xobM)+256u*5120>direct.words)
+                throw std::runtime_error("178 carried output");
+            const unsigned offset=xobM+x2_178::ob(0,0,c);
+            const ze_copy_region_t regionB={0,0,0,640*4,256,1};
+            check115(zeCommandListAppendMemoryCopyRegion(v.copy,dst+offset,&regionB,5120*4,5120*4*256,
+                     src+offset,&regionB,5120*4,5120*4*256,nullptr,0,nullptr),"178 OB");
+        }
+#endif
     }
     for(unsigned k=1;k<8;++k)
         check115(zeCommandListAppendMemoryCopy(v.copy,direct.p[c][(c+k)%8]+tags115+16*c,tag,
                  64,nullptr,0,nullptr),"173 arrival tag");
+#ifdef OWN_LAB_X2178
+    if(carry178(c)){
+        constexpr size_t bytes=7*256*640*4;
+        ++ex178[c].copies;
+        ex178[c].payload+=bytes;
+        xp8[c].bytes+=bytes;
+    }
+#endif
     z.payload+=7*(256*(op.hi-op.lo)+32*24)*4;
     z.op=op;
     z.submit+=stamp()-begun;
@@ -130,8 +164,8 @@ void join173(int c){
     auto *words=reinterpret_cast<unsigned*>(direct.p[c][c]);
     auto err=xerr[c];
     unsigned seq=fence.seq, me=unsigned(c);
-    // Between uses of this line the full X2 has completed and the
-    // preceding half-visit has retired on every card.
+    // The preceding visited slot has retired on every card before
+    // this line can be written again, including when X2 shares it.
     qs[c].single_task([=]{
         for(unsigned d=0;d<8;++d)if(d!=me)
             for(unsigned k=0;k<16;++k)if(words[tags115+16*d+k]!=seq){

@@ -26,7 +26,7 @@ def require(condition, reason):
 
 def plan(profile):
     """Fixed offline selectors, row counts, generation budgets, reporting roles."""
-    require(profile in (165, 169, 170, 171, 177), 'unsupported binary')
+    require(profile in (165, 169, 170, 171, 177, 182), 'unsupported binary')
     tail = profile in (170, 171)
     proof = (32*K+127, 96) if tail else (32*K, 4096)
     yield 1010, 4*K, 96, 'warm'
@@ -191,7 +191,7 @@ def widths(log, profile):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('profile', type=int, choices=(165, 169, 170, 171, 177))
+    parser.add_argument('profile', type=int, choices=(165, 169, 170, 171, 177, 182))
     parser.add_argument('mode', choices=('prepare', 'demo', 'check', 'run'))
     parser.add_argument('--weights', type=Path, help='also validate model layout with check')
     args = parser.parse_args()

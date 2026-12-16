@@ -155,7 +155,7 @@ struct Live86 {
         // The private grouped work area is discarded before verification.
         // Leave the actual request and its token count untouched.
         for(unsigned j=0;j<tile.inactive();++j)
-            q.aligned.push_back(q.input.at(tile.fill(j,edge175::candidate(rid))));
+            q.aligned.push_back(q.input.at(tile.fill(j,edge175::alternate(rid))));
         check(q.aligned.size()==size_t(tile.physical),"175 tile width");
 #else
         const size_t full=q.input.size()/256*256;

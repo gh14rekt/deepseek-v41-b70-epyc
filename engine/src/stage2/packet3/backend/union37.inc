@@ -79,7 +79,11 @@ void bind37(int c,int slot) {
 long virtual81=-1;
 void produce37(int c,int L,int slot,const std::string &prefix) {
     auto &u=un37[c];
+#ifdef OWN_LAB_X2178
+    const long base=virtual81>=0 ? virtual81 : pos178(c)-256*slot;
+#else
     const long base=virtual81>=0 ? virtual81 : pos-256*slot;
+#endif
 #ifdef OWN_LAB_RETAINED168
 #ifdef OWN_LAB_SPAN171
     if(split168() && L>=22)hold168[c].t.check171(pre171(span120+1));

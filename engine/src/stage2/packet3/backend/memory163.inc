@@ -9,6 +9,11 @@ bool cache163_active() const {
 }
 #ifdef OWN_LAB_RETENTION174
 bool replace174() const {
+#ifdef OWN_LAB_JOINT182
+    return request115!=1080 && matrix165::candidate177(request115);
+#elif defined(OWN_LAB_X2178)
+    if(request115==1030)return true;
+#endif
     return request115==1040 || request115==1050 || request115==1100 || request115==1110;
 }
 #endif

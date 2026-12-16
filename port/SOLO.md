@@ -13,8 +13,11 @@ All profiles use UD-Q4_K_XL, a Q8_0 DSpark, prompt residual DPAS with FP32 excha
 | 170 | 16,385, 16,511, 16,512, 16,639 | Full core | Reduced core |
 | 171 | 16,385, 20,351, 16,768, 18,431 | Full core | Reduced core with a variable first group |
 | 177 | 16K, 32K, 64K, 128K | STEVE-169 | Pipelined X1, distributed Engram and frequency-aware expert retention |
+| 182 | 16K, 32K, 64K, 128K | STEVE-177 | Overlap X2, combine the previous X4 exchange with the next X3, start the shared projection earlier and skip an unused collapse |
 
 Profile 177 keeps the same arithmetic and number of fixed experts in both arms. In B, 15 resident layers overlap the X1 exchange with work for the next block. Each rank computes the Engram gate for 32 of 256 rows. Decode scores cached experts by recent use with a 32-round half-life. The [measurement notes](evidence/solo177/README.md) explain the cap on retained history and the controls.
+
+Profile 182 builds on 177. It keeps both the resident expert set and verifier policy fixed. Within the first 15 eligible layers it overlaps X2 with the next projection. A separate change groups X4 of one block with X3 of the next. The first and last blocks still have to fill and drain the pipeline. The [paired results](evidence/solo182/README.md) include all that work. The runtime environment file stays the same as for 177.
 
 A and B in 170 and 171 finish with the same native path on the real remaining rows. All measured partial-block cases use 96 generated tokens at most. The experimental padded path from 175 stays disabled. Its one-row case failed bitwise logit parity even though the generated tokens matched. The baseline for a parity check is the corresponding FP32-exchange profile with residual DPAS. Comparing this to an all-SIMT build is a separate quality experiment.
 
@@ -25,12 +28,12 @@ The lab ran icpx 2026.1.0, Intel Level Zero with peer access across all eight B7
 ```bash
 bash port/check-cpu.sh
 bash port/check-solo.sh
-python3 port/solo.py 177 demo
-python3 port/solo.py 177 check
-SYCL_JOBS=16 bash port/compile-solo.sh 177
+python3 port/solo.py 182 demo
+python3 port/solo.py 182 check
+SYCL_JOBS=16 bash port/compile-solo.sh 182
 ```
 
-The build produces `build/bin/own_run_v41_177`. Replace 177 consistently to select one of the other profiles. SYCL_JOBS sets the parallel device link jobs. Lower it if build memory is limited. The measured flags include precise FP mode and disabled FP contraction. Each worker has its own compile-time guards. Never mix a client profile with another binary.
+The build produces `build/bin/own_run_v41_182`. Replace 182 consistently to select one of the other profiles. SYCL_JOBS sets the parallel device link jobs. Lower it if build memory is limited. The measured flags include precise FP mode and disabled FP contraction. Each worker has its own compile-time guards. Never mix a client profile with another binary.
 
 Check all files against the hashes in [the manifest](manifest1214.json), including the matching DSpark file. Use the root containing the UD-Q4_K_XL directory and the draft GGUF. The following step generates local metadata tables. It checks geometry but does not replace verifying all hashes.
 
@@ -51,7 +54,7 @@ The worker reads these files in the runtime. All nine shards must be present. Th
 
 ## Input preparation
 
-`python3 port/solo.py 177 prepare` prints the required filenames and creates a neutral fixed bank in `build/bank153.tsv` if missing. Each bank row specifies a layer number from 22 through 39 followed by 150 distinct zero-based expert indices in the range 0–383. The lab used a calibrated selection. The example uses the first 150 experts, which can change cache hits and timing.
+`python3 port/solo.py 182 prepare` prints the required filenames and creates a neutral fixed bank in `build/bank153.tsv` if missing. Each bank row specifies a layer number from 22 through 39 followed by 150 distinct zero-based expert indices in the range 0–383. The lab used a calibrated selection. The example uses the first 150 experts, which can change cache hits and timing.
 
 The client creates inputs and the bank with a private umask. Prepare them as the same user who runs the benchmark or give that user read access before mounting the checkout. The client never overwrites existing inputs. If you already ran `demo`, replace its synthetic files before reporting workload results.
 
@@ -63,8 +66,8 @@ Use an isolated runtime with Python, oneAPI runtime libraries, and the eight GPU
 
 1. Copy `port/solo177.env.example` to the ignored file `port/tp8.env`. Set `OWN_TP_PIN` to eight physical worker CPUs and one coordinator on distinct cores. Pass this file as a container environment file. Do not source it as shell code.
 2. Mount the prepared checkout at `/src` and the model root at `/weights`, both read-only. Use an empty, private, writable `/out` for each process, a writable driver cache at `/neo`, and temporary storage at `/tmp`. Do not mount credentials.
-3. Check access as the unprivileged runtime user with `python3 -B /src/port/solo.py 177 check --weights /weights`. The client validates exact token counts, bank geometry, manifest sizes, readable metadata and the Engram preparation hash. This check is automatic in run mode.
-4. In that runtime, run `python3 -B /src/port/solo.py 177 run`. The client starts a fresh worker, waits for readiness, sends one request at a time and closes stdin after the last response. It checks reply framing, output tokens, emission boundaries, termination reason, finite final logits, byte equality of the final logits and draft widths. It writes aggregate CSV to stdout only after the process exits successfully. Keep the worker log, all files under `/out` and the prepared inputs private.
+3. Check access as the unprivileged runtime user with `python3 -B /src/port/solo.py 182 check --weights /weights`. The client validates exact token counts, bank geometry, manifest sizes, readable metadata and the Engram preparation hash. This check is automatic in run mode.
+4. In that runtime, run `python3 -B /src/port/solo.py 182 run`. The client starts a fresh worker, waits for readiness, sends one request at a time and closes stdin after the last response. It checks reply framing, output tokens, emission boundaries, termination reason, finite final logits, byte equality of the final logits and draft widths. It writes aggregate CSV to stdout only after the process exits successfully. Keep the worker log, all files under `/out` and the prepared inputs private.
 
 The measured configuration uses `OWN_PREBUILD=0`. Keep the driver cache on persistent local storage. A cold cache can charge compilation or page faults to the first arm using a new shape. For a local study, warm the cache with the same executable and a separate output directory before collecting timings. Record cache state and exclude that run from the comparison.
 

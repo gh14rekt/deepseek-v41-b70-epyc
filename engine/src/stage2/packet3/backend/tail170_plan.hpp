@@ -8,6 +8,9 @@
 namespace tail170 {using std::size_t;}
 namespace tail170 {
 inline unsigned rows(long request) {
+#ifdef OWN_LAB_TRACE180
+    if(trace180::trial(request).enabled)return trace180::trial(request).valid;
+#endif
     switch(request) {
       case 1010:return 0;
       case 1070:case 1080:case 1050:case 1060:return 127;

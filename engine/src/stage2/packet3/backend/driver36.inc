@@ -83,6 +83,10 @@ int32_t chunk36(const std::vector<int> &tokens, const std::vector<int32_t> &map,
                    !grouped || width!=256 || first36()!=2)
                     throw std::runtime_error("173 half plan");
                 x1_173::visit(r.slot,[&](x1_173::Step step){
+#ifdef OWN_LAB_X2178
+                    // The preceding A has already performed this B on each rank.
+                    if(joined178() && step.half==x1_173::phaseB && !step.direct())return;
+#endif
                     phase173=step;
                     range36={step.slot,r.begin,r.end,1};
                     pos=range36.position(base);
@@ -107,6 +111,9 @@ int32_t chunk36(const std::vector<int> &tokens, const std::vector<int32_t> &map,
             const auto t141=profile141() ? stamp() : 0;
 #endif
             const auto next=decode_block_tp(tokens.data()+pos,width);
+#ifdef OWN_LAB_FF179
+            retire179();
+#endif
 #ifdef OWN_LAB_PROFILE141
             if(t141){
                 const int ph=r.pass==2 && r.slot==15 ? 3 : r.pass;

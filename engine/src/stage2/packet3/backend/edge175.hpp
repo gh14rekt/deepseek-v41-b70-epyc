@@ -1,4 +1,7 @@
 #pragma once
+#ifdef OWN_LAB_TRACE180
+#include "plan180.hpp"
+#endif
 #include <stdexcept>
 #include <cstddef>
 
@@ -55,7 +58,17 @@ static_assert(prior(40)==172 && start(37)==12 && start(39)==14);
 constexpr bool candidate(long k){
     return k==1040 || k==1050 || k==1100 || k==1110;
 }
+constexpr bool alternate(long k) {
+#ifdef OWN_LAB_TRACE180
+    return trace180::trial(k).alternate();
+#else
+    return candidate(k);
+#endif
+}
 constexpr Plan fixture(long k) {
+#ifdef OWN_LAB_TRACE180
+    if(trace180::trial(k).enabled)return Plan(16640,trace180::trial(k).valid);
+#endif
     switch(k) {
         case 1010:return Plan(4096,256);
         case 1070:case 1080:return Plan(32768,127);

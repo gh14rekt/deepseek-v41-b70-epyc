@@ -32,7 +32,7 @@ class Lab(unittest.TestCase):
         return SimpleNamespace(stdin=io.BytesIO(), stdout=source)
 
     def test_orders(self):
-        for profile in (165, 169, 170, 171, 177):
+        for profile in (165, 169, 170, 171, 177, 182):
             solo.demo(profile, self.root)
             worker = self.simulate(profile)
             rows = solo.run(worker, profile, solo.inputs(profile, self.root), self.root)
@@ -47,7 +47,7 @@ class Lab(unittest.TestCase):
                 self.assertEqual(len(fields), n+7)
                 self.assertEqual(fields[:7], f'S {key} 132096 0 {budget} 0 {n}'.encode().split())
                 self.assertLessEqual(n+budget, 132096)
-            if profile in (165, 169, 177):
+            if profile in (165, 169, 177, 182):
                 self.assertEqual(rows[-1][0], 131072)
                 self.assertEqual(commands[-1].split()[4], b'1024')
             if profile == 170:

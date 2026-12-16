@@ -9,6 +9,9 @@ int32_t retire175(long rid,const std::vector<int> &input,
        prior<0 || !eng_ahead.empty() || !o.dr_last || !o.dspark || o.px || !o.q4_host_bank ||
        o.q4_block!=256 || o.tp!=8 || g.h!=5120 || g.hd!=512 || o.kv_shard || o.idx_split)
         throw std::runtime_error("175 live contract");
+#ifdef OWN_LAB_TRACE180
+    end180(rid);
+#endif
     finishCore170(rid);
     for(int t=0;t<n;++t)if(comp_ids[t]!=map.at(input[t]))
         throw std::runtime_error("175 input accounting");
@@ -45,6 +48,6 @@ int32_t retire175(long rid,const std::vector<int> &input,
     complete170=rid;
     std::fprintf(stderr,"edge175 rid=%ld real=%d physical=%d active=%u inactive=%u draft=%u+%u windows=320 sources=32 pending=%u heads=8 alternate=%u\n",
                  rid,n,tile.physical,tile.valid,tile.inactive(),tile.inactive(),tile.valid,
-                 24u*(tile.valid%2),unsigned(edge175::candidate(rid)));
+                 24u*(tile.valid%2),unsigned(edge175::alternate(rid)));
     return prior;
 }

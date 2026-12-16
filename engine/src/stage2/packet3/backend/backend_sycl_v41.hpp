@@ -5898,6 +5898,9 @@ private:
         auto &a=xp8[c];
         const bool firstDirect=!a.end;
         bool guard=firstDirect || (off<a.end && a.begin<off+words);
+#ifdef OWN_LAB_FF179
+        if(part==XP_ACT)prior179(c,off,stride,nslot,guard);
+#endif
         a.begin=off; a.end=off+words;
         // The small-only diagnostic uses the same decision on every card.
         if(o.xchgp8==2 && words>8*2048)

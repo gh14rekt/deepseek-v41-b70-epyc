@@ -57,6 +57,15 @@ unsigned old171() const {return deep167()?blocks171()-16:0u;}
 unsigned span120=0;
 #ifdef OWN_LAB_X1173
 #include "x1173.inc"
+#ifdef OWN_LAB_X2178
+#include "visit178.inc"
+#ifdef OWN_LAB_FF179
+#include "ff179.inc"
+#ifdef OWN_LAB_POST181
+#include "post181.inc"
+#endif
+#endif
+#endif
 #endif
 #ifdef OWN_LAB_FLOW172
 #include "flow172.inc"
@@ -329,7 +338,11 @@ void push115(int c,tp8::XchgP8 op,bool x4) {
     auto &v=copy115[c];
     unsigned width=x4?640u:288u;
     require115(v.copy && v.issued==v.joined && v.issued<count119() && selected119(x4) &&
+#ifdef OWN_LAB_FF179
+               v.issued+out179[c].skipped==index119(x4) && op.me==unsigned(c) && op.rows==(x4?256u:1792u) &&
+#else
                v.issued==index119(x4) && op.me==unsigned(c) && op.rows==(x4?256u:1792u) &&
+#endif
                op.stride==8*width && op.lo==width*c && op.hi==op.lo+width &&
                !(op.off%16) && !op.protect && op.seq && !o.wire85,"shape or reuse");
     v.x4=x4;
@@ -370,6 +383,9 @@ void push115(int c,tp8::XchgP8 op,bool x4) {
                      2048,nullptr,0,nullptr),"owner combine");
         }
 #endif
+#ifdef OWN_LAB_FF179
+        if(!x4 && live179() && ff179::bring(range36.slot))region179(c,dst,op);
+#endif
     }
 #ifdef OWN_LAB_PROFILE141
     if(submitStart141)v.submit141[x4]+=stamp()-submitStart141;
@@ -384,7 +400,11 @@ void push115(int c,tp8::XchgP8 op,bool x4) {
 }
 void join115(int c,bool x4) {
     auto &v=copy115[c];
+#ifdef OWN_LAB_FF179
+    require115(v.issued==v.joined+1 && v.op.seq==xseq[c] && v.x4==x4 && v.joined+out179[c].skipped==index119(x4),"join order");
+#else
     require115(v.issued==v.joined+1 && v.op.seq==xseq[c] && v.x4==x4 && v.joined==index119(x4),"join order");
+#endif
     // All next-slot gate/up work has already been submitted. Bound the host
     // wait before publishing the local sequence in the original TP8 protocol.
 #ifdef OWN_LAB_PROFILE141
@@ -433,6 +453,9 @@ void finish115(long rid) {
     require115(rid==request115,"wrong phase");
     require115(span120==spans120(),"span coverage");
 #ifdef OWN_LAB_X1173
+#ifdef OWN_LAB_X2178
+    finish178();
+#endif
     finish173();
 #endif
     for(int c=0;c<8;++c){
@@ -451,14 +474,22 @@ void finish115(long rid) {
                      c,rid,int(rid!=20),k.calls[0],k.calls[1]);
 #endif
 #endif
+#ifdef OWN_LAB_FF179
+        require115(v.issued==v.joined && v.joined+out179[c].skipped==count119() &&
+#else
         require115(v.issued==v.joined && v.joined==count119() &&
+#endif
 #ifdef OWN_LAB_SKIP161
                    v.fused==full161(),"coverage");
 #else
                    v.fused==(fused120()?640*spans120():0),"coverage");
 #endif
         std::fprintf(stderr,"bcs120 arm=%ld card=%d copies=%u joined=%u fused=%u spans=%u\n",
+#ifdef OWN_LAB_FF179
+            rid,c,7*(v.issued+out179[c].t.copies),v.joined,v.fused,span120);
+#else
             rid,c,7*v.issued,v.joined,v.fused,span120);
+#endif
         std::fprintf(stderr,"stage119 arm=%ld card=%d ns=%llu bytes=%llu maj=%llu\n",rid,c,
             (unsigned long long)(stats[c].stage-v.stage),(unsigned long long)(stats[c].expert_bytes-v.bytes),
             (unsigned long long)(stats[c].stage_majflt-v.maj));
@@ -485,4 +516,10 @@ void finish115(long rid) {
         v=Copy115{};
     }
     use115=false;
+#ifdef OWN_LAB_FF179
+    finish179();
+#ifdef OWN_LAB_POST181
+    finish181();
+#endif
+#endif
 }

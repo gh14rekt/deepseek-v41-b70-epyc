@@ -6,20 +6,20 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 
 The largest prefill gain came from identifying which earlier layer outputs can affect the first answer and subsequent decode. Every input token contributes to long-range memory. For older groups of 4,096 tokens, computation can stop once layer 20 publishes the last compressed source. Upper layers need only a suffix of the final group. This avoids most of the trips to host RAM for late expert weights.
 
-The table shows the combined schedule in **STEVE-177**. It also overlaps GPU transfers with projection work, splits Engram rows across the eight GPUs and keeps recently frequent experts in VRAM. Every timed request started with zero reused prefix tokens.
+The **STEVE-182** schedule overlaps attention and expert transfers between neighboring blocks. It also distributes Engram rows across eight GPUs and keeps recently frequent experts in VRAM. All timed measurements below use fresh requests with zero prefix reuse.
 
 | Input | Output tokens | Input through first, tok/s | First token, s | Decode, tok/s | Total, s |
 |---:|---:|---:|---:|---:|---:|
-| 16K | 4,096 | **900.81** | 18.188 | 107.06 | 56.439 |
-| 32K | 903 | **965.48** | 33.940 | 103.90 | 42.621 |
-| 64K | 910 | **993.40** | 65.971 | 101.21 | 74.953 |
-| 128K | 910 | **1000.30** | 131.033 | 105.90 | 139.617 |
+| 16K | 4,096 | **948.04** | 17.282 | 107.22 | 55.475 |
+| 32K | 903 | **1011.97** | 32.380 | 103.79 | 41.072 |
+| 64K | 910 | **1041.80** | 62.907 | 101.51 | 71.862 |
+| 128K | 910 | **1047.73** | 125.101 | 105.85 | 133.689 |
 
-The 128K result is one observation only 0.03% above 1,000 tok/s. That margin is smaller than the differences between repeated builds of earlier controls. Each length has one matched pair. The faster schedule matched the control on all final prompt logits, generated tokens and adaptive verification decisions. Both use residual DPAS during prefill and FP32 exchange. The comparison covers one fresh offline request at a time. It does not evaluate arbitrary prompt logits, multiuser serving or quality against full-precision weights.
+Each length has one matched pair. The new schedule matched its STEVE-177 control on every final prompt logit, generated token and adaptive verification decision. Both use residual DPAS during prefill and FP32 exchange. This comparison covers one fresh offline request at a time. It does not evaluate arbitrary prompt logits, concurrent serving or quality against full-precision weights.
 
 Input rate is the input count divided by time from submission through the first generated token. Decode measures the remaining output. Load, warmup and diagnostic requests are excluded. At 128K the input has 131,072 tokens and the output budget is 1,024. The example uses a neutral bank of 150 experts per late layer. The measured bank was calibrated, so results on other inputs and placements can differ.
 
-[How it works and matched controls](port/evidence/solo177/README.md) · [Aggregate timings in CSV](port/evidence/solo177/results.csv) · [Reproduce the comparison](port/SOLO.md)
+[Paired results and implementation](port/evidence/solo182/README.md) · [Aggregate timings in CSV](port/evidence/solo182/results.csv) · [Reproduce the comparison](port/SOLO.md) · [Earlier controls](port/evidence/solo177/README.md)
 
 ## Combined Engram and adaptive verification
 
