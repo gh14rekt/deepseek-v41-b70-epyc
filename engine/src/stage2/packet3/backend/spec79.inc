@@ -109,7 +109,11 @@ Round79 spec79(int n,int width,const int *anchors,const std::vector<int32_t>& ma
         }
 #endif
 #ifdef OWN_LAB_DRAFT128
+#ifdef OWN_LAB_SHORT138
+        if(solo57 && lab108())width=narrow138(width,score,request115);
+#else
         if(solo57 && lab108())width=narrow128(width,score,request115);
+#endif
 #endif
         r.tokens[i]=anchors[u];
         for(int j=1;j<width;++j) {

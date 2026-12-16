@@ -18,7 +18,11 @@ static constexpr size_t bytes108=size_t(dpas42::NG)*8*dpas42::K*sizeof(uint32_t)
 void arm108(long rid) {
     auto l=arena83.get(0);
     if(!lab108() || !enabled98() || !pooled83 || !safe76 || !arena83.holds(l) ||
+#ifdef OWN_LAB_PROFILE141
+       max_seq!=526336 || g.hd!=512 || l.begin || l.limit!=132096+kv83::Pool::page ||
+#else
        max_seq!=526336 || g.hd!=512 || l.begin || l.limit!=131072+kv83::Pool::page ||
+#endif
        l.limit+kv83::Pool::page>prefix95 || parked98() || span98.limit || borrowed95.limit ||
        size98+2*page95>=offset108 || rows95(3)*cold_bytes+2*page95>=offset108 ||
        offset108+bytes108+3*page95>(max_seq-prefix95)*1024ull)
@@ -28,6 +32,32 @@ void arm108(long rid) {
         throw std::runtime_error("108 missing control");
     pair101=route104=*path!='0';
     tile106=*path=='2';
+#ifdef OWN_LAB_EARLY143
+    // Two mandatory diagnostic requests, then ABBA on the same input.
+    if(!o.start70 || !o.resident60 || !o.eng_split || rid<510 || rid>560 || rid%10)
+        throw std::runtime_error("143 requires exclusive 1214 control and split Engram");
+    if(rid>520 && !ready110)throw std::runtime_error("143 diagnostic parity required");
+    o.start110=rid==520 || rid==540 || rid==550;
+    check110=rid<=520;
+    if(check110) {
+        ready110=false;
+        // Only the two fresh 4K diagnostics. Source 3 is first published at L20.
+        // reset_sequence clears native mlen, end98 drops slots 8..15. Check
+        // every dormant retained row against the previous prime BEFORE reset.
+        unsigned prior=0;
+        for(int c=0;c<8;++c) for(int slot=1;slot<8;++slot) {
+            auto &v=carry36[c][slot-1];
+            for(int t=0;t<split36::width;++t) {
+                const long expected=rid==510 ? 0L : long(slot)*split36::width+t+1;
+                if(v.length[t]!=expected) throw std::runtime_error("110 unexpected incoming L20 length");
+                prior+=v.length[t]!=0;
+                v.length[t]=0;
+            }
+        }
+        std::fprintf(stderr,"scratch110 rid=%ld prior_l20=%u\n",rid,prior);
+    }
+    for(int c=0;c<8;++c)checked110[c]=post143[c]=eng110[c]=0;
+#endif
     int mode=rid%10;
     depth108=(mode==7?5:mode==8?7:0);
 #ifdef OWN_LAB_BCS115
@@ -60,6 +90,33 @@ void arm108(long rid) {
     o.shared_mode56=(fp32wire111 || mode==3 || mode==4 || mode==5 || mode==6)?2:0;
 #ifdef OWN_LAB_BCS115
     arm115(rid);
+#ifdef OWN_LAB_OWNER146
+    setup146(rid);
+#ifdef OWN_LAB_SKIP161
+    setup161(rid);
+#ifdef OWN_LAB_RETAINED168
+    start168(rid);
+#ifdef OWN_LAB_OWNERS176
+    start176(rid);
+#endif
+#endif
+#endif
+#ifdef OWN_LAB_INDEX147
+    setup147();
+#ifdef OWN_LAB_CARRY148
+    setup148();
+#ifdef OWN_LAB_AHEAD152
+    setup152();
+#endif
+#ifdef OWN_LAB_RESIDENT153
+    arm153(rid);
+#ifdef OWN_LAB_GUARD156
+    reset156();
+#endif
+#endif
+#endif
+#endif
+#endif
 #endif
     for(int c=0;c<8;++c){
         if(!keys83[c][3] || scratch42[c] || error42[c] || !qs[c].is_in_order() ||
@@ -75,14 +132,70 @@ void arm108(long rid) {
         count108[c]={v.dp42,v.shared56_calls,v.wire85,0};
     }
 }
+void finishCore170(long rid) {
+#ifdef OWN_LAB_BCS115
+        finish115(rid);
+#ifdef OWN_LAB_OWNER146
+        end146(rid);
+#ifdef OWN_LAB_SKIP161
+        end161(rid);
+#ifdef OWN_LAB_RETAINED168
+#ifdef OWN_LAB_OWNERS176
+        end176(rid);
+#endif
+        end168(rid);
+#endif
+#endif
+#ifdef OWN_LAB_INDEX147
+        end147(rid);
+#ifdef OWN_LAB_CARRY148
+        end148(rid);
+#ifdef OWN_LAB_AHEAD152
+        end152(rid);
+#endif
+#endif
+#endif
+#endif
+#endif
+}
+#ifdef OWN_LAB_TAIL170
+#include "native170.inc"
+#endif
 void snapshot108(long rid,const char *phase) {
     if(!std::strcmp(phase,"start"))return;
     bool end=!std::strcmp(phase,"end");
     if(!end){
-#ifdef OWN_LAB_BCS115
-        finish115(rid);
+#ifdef OWN_LAB_TAIL170
+        if(complete170!=rid || !safe76 || pos!=long(tail170::core(rid)+tail170::rows(rid)) ||
+           !borrowed95.limit || span98.limit)
+            throw std::runtime_error("170 snapshot before native tail");
+#else
+        finishCore170(rid);
 #endif
         auto v=logits76();
+#ifdef OWN_LAB_EARLY143
+        for(int c=0;c<8;++c){
+            if(eng110[c]!=(o.start110?16u*spans120():0u) || checked110[c]!=(check110?16u:0u) ||
+               post143[c]!=checked110[c] || un37[c].resident_groups!=(22-first36())*spans120())
+                throw std::runtime_error("110 visit count");
+            if(rid==520)for(unsigned j=0;j<16;++j)
+                if(!(reference110[c][j]==observed110[c][j])){
+                    const auto &a=reference110[c][j], &b=observed110[c][j];
+                    std::fprintf(stderr,"110 mismatch card=%d slot=%u len=%d len2=%d len3=%d index=%d eng=%d post=%d\n",
+                        c,j,a.len!=b.len,a.len2!=b.len2,a.len3!=b.len3,a.idx!=b.idx,a.eng!=b.eng,a.post!=b.post);
+                    throw std::runtime_error("110 diagnostic mismatch");
+                }
+            std::fprintf(stderr,"start110 rid=%ld card=%d first=%d visits=%u checks=%u post=%u resident=%zu\n",
+                rid,c,first36(),eng110[c],checked110[c],post143[c],un37[c].resident_groups);
+        }
+        if(rid==510)logits110=v;
+        if(rid==520){
+            if(v.size()!=129280 || logits110.size()!=v.size() ||
+               std::memcmp(logits110.data(),v.data(),v.size()*sizeof(float)))
+                throw std::runtime_error("110 diagnostic logits");
+            ready110=true;
+        }
+#endif
         auto name=std::string("/out/final-")+std::to_string(rid)+".f32";
         std::ofstream out(name,std::ios::binary);
         out.write(reinterpret_cast<const char*>(v.data()),v.size()*sizeof(float));

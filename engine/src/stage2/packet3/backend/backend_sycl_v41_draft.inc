@@ -68,6 +68,32 @@ void dr_alloc(int c) {
 }
 // the target's block features at layer L's input (tpm_layer, before the layer touches the streams)
 void dr_capture(int L, int c) {
+#ifdef OWN_LAB_EDGE175
+    if(active36 && o.dr_last && o.dspark && L>=37 && L<=39){
+        const auto tile=edge175::fixture(request115);
+        const bool current=tile.at(pos);
+        if(!current && (pos!=tile.last()-256 || !tile.inactive()))return;
+        if(!o.q4_tail47 || range36.pass!=1 || !strm[c] || mt_heads ||
+           range36.slot!=(current?15:14) || mt_n!=256 || dr_skip==current ||
+           dr_keep_from!=tile.physical-128 || px_tok)
+            throw std::runtime_error("175 feature geometry");
+        auto &v=count175[c];
+        if(current){
+            auto &state=stats[c];
+            if(state.capture47!=unsigned(L-37) || state.inject47 ||
+               v.previous[L-37]!=unsigned(tile.inactive()!=0) || v.captured[L-37]++)
+                throw std::runtime_error("175 late draft order");
+            ++state.capture47;
+        }else if(v.previous[L-37]++ || v.captured[L-37])
+            throw std::runtime_error("175 early draft order");
+        const auto slice=current?tile.current():tile.previous();
+        const size_t H=g.h;
+        launch(c,size_t(slice.count)*H,64,
+               ops41draft::StreamMeanM{unsigned(g.h),slice.count,unsigned(L-37),4*H,3*H},
+               (const float*)strm[c]+size_t(slice.from)*4*H,dfeat[c]+size_t(slice.to)*3*H);
+        return;
+    }
+#endif
     if (!o.dspark || L < 37 || L > 39 || dr_skip) return; // (drlast-1: a block whose draft rows never survive)
 #ifdef OWN_Q4_XL
     if(active36 && o.dr_last){
@@ -94,6 +120,11 @@ void dr_inject(int c, int n, long p0, bool staged = false, int t0 = 0) {
            range36.pass!=(o.q4_tail47?2:0) || v.capture47!=3 || v.inject47)
             throw std::runtime_error("draft47 inject order");
         ++v.inject47;
+#ifdef OWN_LAB_EDGE175
+        const auto tile=edge175::fixture(request115);
+        if(!tile.at(p0) || count175[c].inject++)throw std::runtime_error("175 injection");
+        p0=tile.size()-256;
+#endif
     }
 #endif
     if (n < 1 || n > MTX || mt_n != n) throw std::runtime_error("draft injection: rows");

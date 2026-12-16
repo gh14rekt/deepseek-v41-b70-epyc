@@ -2,6 +2,25 @@
 
 This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://github.com/steveseguin/deepseek-v4.1-flash-b70/tree/3c50ad6e724853d9bca567157d480b8fe6054ac7). It targets two AMD EPYC processors, eight 32 GB B70 cards and the [Unsloth 1214 UD-Q4_K_XL GGUF](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF) with Q8_0 DSpark. The model exceeds aggregate VRAM. A fixed subset of experts stays on the GPUs while the rest stream from host memory.
 
+## Fresh prompts on a loaded eight-card worker
+
+The largest prefill gain came from identifying which earlier layer outputs can affect the first answer and subsequent decode. Every input token contributes to long-range memory. For older groups of 4,096 tokens, computation can stop once layer 20 publishes the last compressed source. Upper layers need only a suffix of the final group. This avoids most of the trips to host RAM for late expert weights.
+
+The table shows the combined schedule in **STEVE-177**. It also overlaps GPU transfers with projection work, splits Engram rows across the eight GPUs and keeps recently frequent experts in VRAM. Every timed request started with zero reused prefix tokens.
+
+| Input | Output tokens | Input through first, tok/s | First token, s | Decode, tok/s | Total, s |
+|---:|---:|---:|---:|---:|---:|
+| 16K | 4,096 | **900.81** | 18.188 | 107.06 | 56.439 |
+| 32K | 903 | **965.48** | 33.940 | 103.90 | 42.621 |
+| 64K | 910 | **993.40** | 65.971 | 101.21 | 74.953 |
+| 128K | 910 | **1000.30** | 131.033 | 105.90 | 139.617 |
+
+The 128K result is one observation only 0.03% above 1,000 tok/s. That margin is smaller than the differences between repeated builds of earlier controls. Each length has one matched pair. The faster schedule matched the control on all final prompt logits, generated tokens and adaptive verification decisions. Both use residual DPAS during prefill and FP32 exchange. The comparison covers one fresh offline request at a time. It does not evaluate arbitrary prompt logits, multiuser serving or quality against full-precision weights.
+
+Input rate is the input count divided by time from submission through the first generated token. Decode measures the remaining output. Load, warmup and diagnostic requests are excluded. At 128K the input has 131,072 tokens and the output budget is 1,024. The example uses a neutral bank of 150 experts per late layer. The measured bank was calibrated, so results on other inputs and placements can differ.
+
+[How it works and matched controls](port/evidence/solo177/README.md) · [Aggregate timings in CSV](port/evidence/solo177/results.csv) · [Reproduce the comparison](port/SOLO.md)
+
 ## Combined Engram and adaptive verification
 
 Both arms used the copy engines, paired shared Q8 and residual DPAS with FP32 exchange. One worker ran a warmup, then the same 16,384-token coding input twice in the order shown. Each response contained 4,096 tokens. Input rate includes time through the first token. Decode rate covers the remaining 4,095 tokens.
@@ -49,17 +68,18 @@ All four matched the earlier FP32 run on all final prompt logits, all 4,096 gene
 
 ## Build and validation
 
-Run on Linux from the repository root. CPU checks use Python 3 and a C++20 compiler. The GPU build requires Intel oneAPI DPC++ with the BMG G31 target, device compiler and Level Zero development files. The benchmark used icpx 2026.1.0.
+Run on Linux from the repository root. CPU checks use Python 3.10 or later and a C++20 compiler. The GPU build requires Intel oneAPI DPC++ with the BMG G31 target, device compiler and Level Zero development files. The benchmark used icpx 2026.1.0.
 
 ```bash
 bash port/check-cpu.sh
+bash port/check-solo.sh
 python3 port/profile.py --version 1214 /absolute/path/to/model-root
-bash port/compile114.sh
+SYCL_JOBS=16 bash port/compile-solo.sh 177
 ```
 
-The model root contains the UD-Q4_K_XL directory and the draft GGUF listed in the manifest. Verify the SHA-256 values before use. The generator checks file sizes, tensor geometry, offsets and tokenizer assumptions, then writes four local tables. The GPU build produces `build/bin/own_run_v41`.
+The model root contains the UD-Q4_K_XL directory and the draft GGUF listed in the manifest. Verify the SHA-256 values before use. The generator checks file sizes, tensor geometry, offsets and tokenizer assumptions, then writes four local tables. The 177 build produces `build/bin/own_run_v41_177`. The [solo guide](port/SOLO.md) covers local inputs, host memory, runtime settings and the fixed comparison order.
 
-See the [TP8 worker notes](port/README.md) for runtime settings and protocol. This is a research snapshot. Private prompts, generated text, site-specific launchers, access settings and model weights are excluded.
+For the earlier builds, see the [TP8 worker notes](port/README.md). This is a research snapshot. Private prompts, generated text, site-specific launchers, access settings and model weights are excluded.
 
 ## Upstream
 

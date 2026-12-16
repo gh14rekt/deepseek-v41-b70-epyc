@@ -81,6 +81,12 @@
 #include "stage2/packet3/kernels/sycl_v41_qboff.hpp" // query-b rows of the 16-head cards from their neighbours (qb-off-1)
 #include "stage2/packet3/kernels/sycl_v41_draft.hpp"
 #include "stage2/packet3/kernels/routed_mxfp4g_v2.hpp"
+#ifdef OWN_LAB_PROFILE141
+#include "stage2/packet3/kernels/routed_mxfp4g_140.hpp"
+#endif
+#ifdef OWN_LAB_FLOW172
+#include "events172.hpp"
+#endif
 #include "stage2/packet3/kernels/dpas42.hpp"
 #include "stage2/packet3/kernels/shared56.hpp"
 #include "stage2/packet3/kernels/sycl_v41_k7.hpp" // K7: the stream mix's dot partials carried by the h exchange (OWN_K7)
@@ -99,10 +105,16 @@
 #include <level_zero/ze_api.h>
 #define TP8_Q_LOCK
 #include "xchgq8.hpp"
+#ifdef OWN_LAB_OWNER146
+#include "stage2/packet3/kernels/mix145.hpp"
+#endif
 #include "prompt_q4.hpp"
 #include "split36.hpp"
 #include "union36.hpp"
 #include "cache62.hpp"
+#if defined(OWN_LAB_FLOW172) || defined(OWN_LAB_RETENTION174)
+#include "retention174.hpp"
+#endif
 #include "kv83.hpp"
 #include "gate88.hpp"
 #undef TP8_Q_LOCK
@@ -116,6 +128,10 @@
 
 #include "eng94.hpp"
 #include "engram1214.hpp"
+#ifdef OWN_LAB_GUARD156
+#include "stage2/packet3/kernels/wa156.hpp"
+#include "stage2/packet3/kernels/band156.hpp"
+#endif
 namespace own41 {
 
 // the pull exchange pinned to 128 registers (OWN_XPULL_GRF=128). The build's auto mode gives the lambda form 256,
@@ -340,7 +356,7 @@ public:
         bool q4_tail47=false;
         int shared_mode56=0;
         bool mixed72=false,host_embed73=false;
-        bool pipe48=false,trace48=false,pipe49=false,resident60=false,start70=false,cache71=false,cache62_on=false,cache63_on=false;
+        bool pipe48=false,trace48=false,pipe49=false,resident60=false,start70=false,start110=false,cache71=false,cache62_on=false,cache63_on=false;
         bool live66=false;
         unsigned prompt_idx67=0;
         int q4_split36=0; // 1 identity, 2 layer-major, 3 first union chunk, 4 all union chunks
@@ -910,7 +926,11 @@ public:
         for (int t = 0; t < TILES; ++t) {
             int a = active[t] ? t : first;
             ctxs.push_back(cm.at(a));
+#ifdef OWN_LAB_FLOW172
+            if (true)
+#else
             if (opt.gprof || tl_path || opt.trace48)
+#endif
                 qs.emplace_back(cm.at(a), devs[a],
                                 sycl::property_list{sycl::property::queue::in_order{}, sycl::property::queue::enable_profiling{}});
             else
@@ -1136,7 +1156,14 @@ public:
             std::ifstream in(file);
             if (!in) throw std::runtime_error(std::string("cannot open fixed placement plan: ") + file);
             fixed.read(in);
+#ifdef OWN_LAB_RESIDENT153
+            std::fprintf(stderr,"resident153 upload=%d lanes=18 per_part=783360\n",q4fixed::Plan::uploaded);
+#endif
+#ifdef OWN_LAB_KEEP150
+            std::fprintf(stderr,"host_q4 fixed prefix=22 initial=144 requested=150\n");
+#else
             std::fprintf(stderr,"host_q4 fixed prefix=22 keep=144\n");
+#endif
         }
         static constexpr size_t CHUNK = (size_t)2 << 30, PIECE = (size_t)32 << 20;
         struct Item {
@@ -1190,7 +1217,7 @@ public:
                             size_t(b-a)*it.rb!=expert_bytes/o.tp)
                             throw std::runtime_error("invalid fixed split: "+kv.first);
                         it.bank=&fixed.banks[layer];
-                        it.bytes=it.fbytes=size_t(b-a)*it.rb*q4fixed::Plan::keep;
+                        it.bytes=it.fbytes=size_t(b-a)*it.rb*q4fixed::Plan::uploaded;
                     }
                 }
                 items[t].push_back(it);
@@ -1299,7 +1326,7 @@ public:
                 for (const auto &it : items[t]) {
                   // a row slice (tp) is one file segment per expert: rows [sr0, sr1) of each
                   const bool whole = (long)(it.sr1 - it.sr0) == it.e->rows;
-                  const size_t nseg = it.bank ? q4fixed::Plan::keep : whole ? 1 : (size_t)(it.e->experts ? it.e->experts : 1);
+                  const size_t nseg = it.bank ? q4fixed::Plan::uploaded : whole ? 1 : (size_t)(it.e->experts ? it.e->experts : 1);
                   const size_t raw = whole ? wt.bytes(*it.e) : (size_t)(it.sr1 - it.sr0) * it.rb; // file bytes per segment
                   const size_t seg_dev = it.packed ? raw / it.rb * it.prb : raw;
                   for (size_t sg = 0; sg < nseg && !stop; ++sg) {
@@ -1495,6 +1522,9 @@ public:
         return n.c_str();
     }
     void kev(int tile, const char *name, const sycl::event &e) {
+#ifdef OWN_LAB_FLOW172
+        flow172::note(name,e);
+#endif
         if (o.xl2) qlast[tile] = e; // OWN_XL2: the prefetch launch is released by the exchange's producer
         if (o.kprof && (o.tp <= 1 || tile == o.prof_card)) kevs.push_back({name, e}); // tp: one card's kernels
         if (tl_on[tile]) tl_add(tile, name, e); // OWN_TIMELINE window
@@ -3508,6 +3538,32 @@ private:
                 k.spin = XSPIN;
                 const size_t gr = K::groups(nh, M);
                 uint32_t *cnt = attc[c], *err = xerr[c] + 1;
+#ifdef OWN_LAB_GUARD156
+                if constexpr(NI==640 && !WIN && WA && decltype(shgc)::value==16){
+                    if(use156() && !active36 && (M==2 || M==8) && pos>=4096 && nc==512 &&
+                       !o.kv_shard && nh==8 && !widx && K::nst(nh)==20){
+                        split150::Data data{q,kvw,kvc,ix,kv,cidx,w,out,ry,cb,sb,sinks,cnt,err};
+                        auto issue=[&](auto kind){
+                            using T=split150::Attention<decltype(kind)::value>;
+                            auto e=qs[c].submit([&](sycl::handler &hh){
+                                sycl::local_accessor<uint32_t,1> l(T::Words,hh);
+                                hh.parallel_for(sycl::nd_range<1>(T::groups(M)*split150::WG,split150::WG),T{k,data,l});
+                            });
+                            kev(c,kname<T>(),e);
+                        };
+                        if(M==8){
+                            issue(std::integral_constant<split150::Mode,split150::Columns>{});
+                            ++stats156[c].att8;
+                        } else {
+                            // At 4096+ the raw window is full and even the
+                            // compressed source has over 512 available rows.
+                            issue(std::integral_constant<split150::Mode,split150::Complete>{});
+                            ++stats156[c].att2;
+                        }
+                        return;
+                    }
+                }
+#endif
                 auto e = qs[c].submit([&](sycl::handler &hh) {
                     sycl::local_accessor<uint32_t, 1> lt(K::SLM, hh);
                     hh.parallel_for(sycl::nd_range<1>(gr * K::WG, K::WG),
@@ -5840,7 +5896,8 @@ private:
         if(lo!=r0 || hi!=r1 || (part!=-1 && (lo*8!=stride*unsigned(c) || (hi-lo)*8!=stride)))
             throw std::runtime_error("XchgP8 requires equal TP8 slices");
         auto &a=xp8[c];
-        bool guard=!a.end || (off<a.end && a.begin<off+words);
+        const bool firstDirect=!a.end;
+        bool guard=firstDirect || (off<a.end && a.begin<off+words);
         a.begin=off; a.end=off+words;
         // The small-only diagnostic uses the same decision on every card.
         if(o.xchgp8==2 && words>8*2048)
@@ -5848,8 +5905,44 @@ private:
         const uint32_t id=++xseq[c];
         const bool half=o.wire85 && active36 && !mt_heads && part==XP_ACT && nslot==1792 && stride==2304;
         if(half && (guard || mode || o.xchgp8!=3)) throw std::runtime_error("wire85 unsupported exchange");
-        const tp8::XchgP8 op{unsigned(c),off,stride,nslot,r0,r1,id,unsigned(XSPIN),guard};
-        if(o.xchgp8==3 && !guard && words>=8192) {
+        tp8::XchgP8 op{unsigned(c),off,stride,nslot,r0,r1,id,unsigned(XSPIN),guard};
+#ifdef OWN_LAB_OWNER146
+        const unsigned mix=ow146[c].armed;
+#ifdef OWN_LAB_MHC162
+        auto &v162=mhc162[c];
+        const bool post=v162.phase==3;
+        if(post) {
+            const bool ff=part==XP_ACT;
+            if(mix || !on162() || op.protect || mode || half || words<8192 ||
+               o.xchgp8!=3 || pipe48[c].armed || v162.m!=unsigned(mt_n) ||
+               (ff?(nslot!=7*v162.m || stride!=unsigned(g.mid)):
+                   (nslot!=v162.m || part!=xp_oa_m(v162.m) || stride!=unsigned(g.ototal))))
+                throw std::runtime_error("162 carrier");
+            v162.send(ff,id);
+        }
+#endif
+        if(mix) {
+            const bool ff=part==XP_ACT;
+#ifdef OWN_LAB_INDEX147
+            if(firstDirect && !a.n && !ff && !pipe48[c].armed && !mode && !half &&
+               nslot==256 && part==xp_oa_m(256) && owned146(false) && mix==off146(false)){
+                tp8::ready147(qs[c],op,direct.p[c],xerr[c]);
+                op.protect=false;
+                std::fprintf(stderr,"ready147 card=%d first=1\n",c);
+            }
+#endif
+#ifdef OWN_LAB_X1173
+            if(!owned146(ff) || op.protect || half || mode || o.xchgp8!=3 || mix!=(!ff && ex173[c].send>=0 ? mix173(ex173[c].send) : off146(ff)) ||
+#else
+            if(!owned146(ff) || op.protect || half || mode || o.xchgp8!=3 || mix!=off146(ff) ||
+#endif
+               words<8192 || (ff?nslot!=1792:(part!=xp_oa_m(256) || nslot!=256)) ||
+               (pipe48[c].armed && (!ff || !selected119(false))))
+                throw std::runtime_error("owner146 carrier");
+            ++ow146[c].sent[ff];
+        }
+#endif
+        if(o.xchgp8==3 && !op.protect && words>=8192) {
             auto &z=pipe48[c];
             if (z.armed) {
                 const bool valid=z.x4 ? (o.pipe49 && part==XP_H && nslot==256 && stride==5120)
@@ -5869,9 +5962,37 @@ private:
                     z.launched=true;
                     if (o.trace48) z.samples.push_back(z.done);
                 }
-            } else if(half) half85(qs[c],c,off,id); else tp8::rotate(qs[c],op,direct.p[c],xerr[c]);
+            }
+#ifdef OWN_LAB_OWNER146
+#ifdef OWN_LAB_FLOW172
+            else if(mix) flow172::note(part==XP_ACT?"@X3":"@X1",tp8::rotate146(qs[c],op,direct.p[c],xerr[c],mix));
+#else
+#ifdef OWN_LAB_X1173
+            else if(mix && ex173[c].send>=0)push173(c,op,mix);
+#endif
+            else if(mix) tp8::rotate146(qs[c],op,direct.p[c],xerr[c],mix);
+#endif
+#ifdef OWN_LAB_MHC162
+            else if(post) {
+                tp8::rotate162(qs[c],op,direct.p[c],xerr[c],off162(v162.ff),v162.m);
+                if(unsigned(c)<v162.m)a.bytes+=7*96;
+            }
+#endif
+#endif
+#ifdef OWN_LAB_FLOW172
+            else if(half) half85(qs[c],c,off,id); else flow172::note(part==XP_H?flow172::outtag():(part==XP_ENG?"@eng":"@other"),tp8::rotate(qs[c],op,direct.p[c],xerr[c]));
+#else
+            else if(half) half85(qs[c],c,off,id); else tp8::rotate(qs[c],op,direct.p[c],xerr[c]);
+#endif
             ++a.rotations;
+#ifdef OWN_LAB_FLOW172
+        } else flow172::note(part==XP_H?flow172::outtag():(part==XP_ENG?"@eng":"@other"),tp8::submit(qs[c],op,direct.p[c],xerr[c]));
+#else
         } else tp8::submit(qs[c],op,direct.p[c],xerr[c]);
+#endif
+#ifdef OWN_LAB_OWNER146
+        if(mix){a.bytes+=7*32*96;ow146[c].armed=0;}
+#endif
         a.last=id; a.n++; a.guards+=guard; a.bytes+=size_t(7)*(half?2:4)*nslot*(r1-r0);
         ++a.families[part<0?6:part];
         ++stats[c].exchanges; // exchange_bytes measures actual host round trips only

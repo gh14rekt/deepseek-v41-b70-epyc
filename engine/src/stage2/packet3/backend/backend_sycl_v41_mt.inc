@@ -448,9 +448,40 @@ template <size_t SLM, typename K, typename... A> void launch_wgs(int c, size_t n
 }
 
 // (every region holds MTA tokens: MTX + the token groups' spare reads, see MTA)
+#ifdef OWN_LAB_OWNER146
+#include "owner146.inc"
+#ifdef OWN_LAB_INDEX147
+#include "index147.inc"
+#ifdef OWN_LAB_CARRY148
+#include "carry148.inc"
+#ifdef OWN_LAB_AHEAD152
+#include "ahead152.inc"
+#endif
+#ifdef OWN_LAB_RESIDENT153
+#ifdef OWN_LAB_GUARD156
+#include "guard156.inc"
+#endif
+#ifdef OWN_LAB_TOKEN159
+#include "token159.inc"
+#ifdef OWN_LAB_MHC162
+#include "mhc162.inc"
+#endif
+#endif
+#include "resident153.inc"
+#endif
+#endif
+#endif
+#endif
 size_t mt_arena_floats() const { // the block's exchange regions, after the one-token ones (+ the head outputs)
     const size_t A = mtba_n(); // (MTA; OWN_PX_BIG: 2 x MTX + 8)
-    return A * ((size_t)g.ototal + (size_t)g.h + 7 * (size_t)g.mid + 10 * (size_t)g.h) + dr_arena_floats() +
+    return
+#ifdef OWN_LAB_OWNER146
+           extra146+
+#ifdef OWN_LAB_INDEX147
+           extra147+
+#endif
+#endif
+           A * ((size_t)g.ototal + (size_t)g.h + 7 * (size_t)g.mid + 10 * (size_t)g.h) + dr_arena_floats() +
            A * (size_t)g.h + A * obs() + // (obpad-1: the head outputs' stride)
            (o.mt_dsplit ? (o.px_bcs ? 16 : 4) + (size_t)2 * A * 50 * HC_SEG : 0) + // OWN_MT_DSPLIT: xdsA, xdsF (+ alignment)
            (o.idx_split ? 16 + (size_t)8 * 512 * mtb_n() : 0) + // OWN_IDX_SPLIT: the 8 index slots' lists (xidxM, cidxm)
@@ -459,6 +490,15 @@ size_t mt_arena_floats() const { // the block's exchange regions, after the one-
 void mt_offsets(size_t base) {
     if (base + mt_arena_floats() > (size_t)UINT32_MAX) throw std::runtime_error("multi-token step: arena offsets");
     const unsigned A = (unsigned)mtba_n(); // (MTA; OWN_PX_BIG: 2 x MTX + 8)
+#ifdef OWN_LAB_OWNER146
+#ifdef OWN_LAB_INDEX147
+    base147=unsigned(base+mt_arena_floats()-extra147+15)&~15u;
+    base146=base147-extra146;
+#else
+    base146=unsigned(base+mt_arena_floats()-extra146+15)&~15u;
+#endif
+    if(base146+n146+plane146>base+mt_arena_floats())throw std::runtime_error("owner extent");
+#endif
     xoaM = (unsigned)base;
     xobM = xoaM + A * (unsigned)g.ototal;
     xactM = xobM + A * (unsigned)g.h;
@@ -526,8 +566,13 @@ void shared_pair56(int c,const std::string &p,const float *x,float *yg,float *yu
             auto panel=panel56[c];
             shared56::prepare_panel120(qs[c],w,x,out,input56[c],panel+(prep?0:size),prep);
             if(!prep){
+#ifdef OWN_LAB_FLOW172
+                flow172::note("@shared",qs[c].parallel_for(sycl::nd_range<1>(256/8*18,8),
+                    shared56::Pair118{panel,panel+size,input56[c],yg,yu}));
+#else
                 qs[c].parallel_for(sycl::nd_range<1>(256/8*18,8),
                     shared56::Pair118{panel,panel+size,input56[c],yg,yu});
+#endif
                 ++copy115[c].fused;
             }
             return;
@@ -550,9 +595,71 @@ struct Carry36 {
     long length[split36::width] = {}, length14[split36::width] = {};
 };
 Carry36 carry36[TILES][15]{};
+unsigned eng110[TILES] = {}; // STEVE-110: L14 Engram visits (one per slot per span)
+// Compare after the worker join. The timed pass has no diagnostic readbacks.
+bool check110=false;
+struct State110 {
+    long len;
+    uint64_t len2,len3,idx,eng,post;
+    bool operator==(const State110 &) const = default;
+};
+State110 reference110[TILES][16]{}, observed110[TILES][16]{};
+unsigned checked110[TILES]{}, post143[TILES]{};
+bool ready110=false;
+std::vector<float> logits110;
+static uint64_t fnv110(const void *p, size_t n, uint64_t h = 1469598103934665603ull) {
+    const auto *b = static_cast<const uint8_t *>(p);
+    for (size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+    return h;
+}
+void diag110_slot(int c) {
+    const size_t H = (size_t)g.h, tok = split36::width;
+    std::vector<int32_t> list((size_t)512 * tok);
+    std::vector<float> eng(tok * 10 * H);
+    qs[c].memcpy(list.data(), cidxm[c][2], list.size() * 4).wait_and_throw();
+    qs[c].memcpy(eng.data(), xarena[c] + xengM, eng.size() * 4).wait_and_throw();
+    uint64_t he = 1469598103934665603ull; // L14's half only: token t's rows at t * 10H + 5H
+    for (size_t t = 0; t < tok; ++t) he = fnv110(eng.data() + t * 10 * H + 5 * H, 5 * H * 4, he);
+    const unsigned slot=range36.slot;
+    if (slot>=16 || slot!=checked110[c]++ || pos!=long(slot*tok))
+        throw std::runtime_error("110 unexpected slot");
+    auto &dst=o.start110 ? observed110[c][slot] : reference110[c][slot];
+    dst={tlen[c][2], fnv110(mlen[c][2],tok*sizeof(long)), fnv110(mlen[c][3],tok*sizeof(long)),
+         fnv110(list.data(),list.size()*4), he, 0};
+}
+// Compare L14 stream and collapse coefficients only after its full FFN.
+// S15 ends the prefix here. S14 finishes the slot in the second pass.
+void diag143_post(int c) {
+    const unsigned slot=range36.slot;
+    if(slot>=16 || post143[c]++!=slot || checked110[c]<=slot || pos!=long(slot*split36::width))
+        throw std::runtime_error("143 post order");
+    auto &dst=o.start110 ? observed110[c][slot] : reference110[c][slot];
+    std::vector<act_t> stream(size_t(split36::width)*4*g.h);
+    float mix[split36::width*4];
+    qs[c].memcpy(stream.data(),strm[c],stream.size()*sizeof(act_t)).wait_and_throw();
+    qs[c].memcpy(mix,scm[c][0].cur_pre,sizeof(mix)).wait_and_throw();
+    dst.post=fnv110(mix,sizeof(mix),fnv110(stream.data(),stream.size()*sizeof(act_t)));
+}
+// STEVE-110: does this visit of layer 14 own the L14 Engram rows? Only a grouped [14,15) visit may contain
+// layer 14 (the prefix ends at 14). Pass 1 (through the router, Engram gate in phase 0) does; pass 2 does not.
+static bool engram110(const split36::Range &r) {
+    if (r.begin != 14 || r.end != 15 || (r.pass != 1 && r.pass != 2)) throw std::runtime_error("STEVE-110 L14 visit");
+    return r.pass == 1;
+}
+// First layer of the grouped (layer-major) prompt pass: 14 (STEVE-110), 15 (start70), 20 (resident60), 22.
+int first36() const {
+#ifdef OWN_LAB_RETAINED168
+    if(request115)return retained168::first(request115);
+#endif
+    return o.start110 ? 14 : o.start70 ? 15 : o.resident60 ? 20 : 22;
+}
 split36::Range range36{0,0,40};
 bool active36 = false;
 void swap36(int slot) {
+#ifdef OWN_LAB_SLOTS157
+    if(!span98.limit || borrowed95.limit || o.q4_span46!=16 || !arena83.holds(span98))
+        throw std::runtime_error("157 unowned visit");
+#endif
     if((slot>=8 && enabled98() && !span98.limit) || slot<0 || slot>=o.q4_span46 || slot>=16) throw std::runtime_error("invalid prompt slot");
     if (range36.pass) {
         for (int c=0;c<o.tp;++c) bind37(c,slot);
@@ -571,11 +678,21 @@ void swap36(int slot) {
             scm[c][t].cur_pre=v.mix+4*t;
             std::swap(mlen[c][3][t],v.length[t]);
             if (o.start70) std::swap(mlen[c][2][t],v.length14[t]);
+#ifdef OWN_LAB_RETAINED168
+            if(first36()<=9) {
+                for(unsigned si=0;si<2;++si)
+                    std::swap(mlen[c][si][t],hold168[c].len[slot][si][t]);
+            }
+#endif
         }
         v.mix=old;
-        // Slot zero keeps its native lists. Every other slot swaps list 2
-        // through L19, then reuses that slot's storage for list 3 at L20.
+        // Slot zero keeps its native lists. Each other slot recycles the
+        // first carry list as the corresponding source expires.
+#ifdef OWN_LAB_RETAINED168
+        const int first=retained168::source(first36(),range36.begin);
+#else
         const int first = o.start70 && range36.begin<20 ? 2 : 3;
+#endif
         std::swap(cidxm[c][first],v.index[0]);
         for (int k=1; k<5; ++k) std::swap(cidxm[c][3+k],v.index[k]);
     }
@@ -598,9 +715,23 @@ void mt_alloc(int c) {
     act_t *x = md(H), *xn = md(H), *qa = md(g.qrank), *qn = md(g.qrank), *q = md(Q), *kv = md(g.hd), *kvn = md(g.hd);
     act_t *qi = md(32 * 128), *wv = md(32);
     // (idxrows-1: SR rows, half A's region rows [0, R), half B's [R, 2R); else TB rows, token t at row t)
+#ifdef OWN_LAB_CARRY148
+    if(ixr_rows() || o.px || !o.idx_cand || o.idx_split || TB!=256 ||
+       max_seq<131072 || size_t(max_seq)+64>16*row148)throw std::runtime_error("148 allocation");
+    const size_t XR=0, SR=use148rows;
+#else
     const size_t XR = ixr_rows(), SR = XR ? (o.px ? 2 : 1) * XR : TB;
+#endif
     const size_t SRS = XR && o.idx_rows >= 2 ? XR : SR; // idxrows-2: one score region for both halves
+#ifdef OWN_LAB_SCRATCH154
+    if(size_t(max_seq)+64!=native154 || SRS!=32)throw std::runtime_error("154 allocation");
+#ifdef OWN_LAB_GUARD156
+    allocate156(c);
+#endif
+    float *score=allocate154<float>(c,0,score154);
+#else
     float *score = dalloc<float>(c, ((size_t)max_seq + 64) * SRS); // (index scores: only t < mt is read)
+#endif
     int64_t *lens = dalloc<int64_t>(c, TB);
     // (OWN_PRT: ids and weights in the arena, where the peers' shares land; token t at 6 t as before)
     float *router = mf(g.experts), *prob = o.prt ? xarena[c] + xrtM + prt_rs() : mf(6);
@@ -614,22 +745,38 @@ void mt_alloc(int c) {
     float *rs = mf(g.experts), *rsb = mf(g.experts);
     int32_t *cat = dalloc<int32_t>(c, (size_t)640 * TB), *widx = dalloc<int32_t>(c, (size_t)128 * TB);
     act_t *old = md(4 * H);
+#ifdef OWN_LAB_SCRATCH154
+    uint8_t *cand=allocate154<uint8_t>(c,1,marks154);
+#elif defined(OWN_LAB_CARRY148)
+    uint8_t *cand=dalloc<uint8_t>(c,16*use148rows*row148);
+#else
     uint8_t *cand = dalloc<uint8_t>(c, ((size_t)max_seq + 64) * SR);
+#endif
     ixr_R = (unsigned)XR, ixr_on = XR != 0, ixr_shared = SRS != SR, ixr_score[c] = score, ixr_cand[c] = cand;
     if (c == 0 && XR)
         std::fprintf(stderr, "OWN_IDX_ROWS=%u: block index score rows per card %zu, candidate rows %zu (2 x %zu) of %zu: %.2f GiB "
                              "less per card\n", o.idx_rows, SRS, SR, XR, TB,
                      (double)((TB - SRS) * ((size_t)max_seq + 64) * 4 + (TB - SR) * ((size_t)max_seq + 64)) / (1u << 30));
+#ifdef OWN_LAB_CARRY148
+    blm[c]=dalloc<int32_t>(c,block148*16*use148rows);
+#else
     if (o.idx_cand) blm[c] = dalloc<int32_t>(c, (size_t)(2048 + 64) * TB);
+#endif
     // (score2m: one row of max_seq + 64 per token, as score; it was mf(... * MTX), i.e. MTX rows per token)
     if (o.idx_cand == 2) { score2m[c] = dalloc<float>(c, ((size_t)max_seq + 64) * TB); list2m[c] = dalloc<int32_t>(c, (size_t)512 * TB); }
     strm[c] = md(4 * H);
+#ifdef OWN_LAB_SLOTS157
+    if(!enabled98() || !lab108() || !o.q4_split36 || o.q4_span46!=8 || !o.pipe49 ||
+       !o.start70 || o.tp!=8 || TB!=256 || TA!=264 || H!=5120)
+        throw std::runtime_error("157 static profile required");
+#else
     if (o.q4_split36) for(int i=0;i<o.q4_span46-1;++i) {
         auto &v=carry36[c][i];
         v.stream=md(4*H);
         v.mix=mf(4);
         for (auto &ix:v.index) ix=dalloc<int32_t>(c,512*TB);
     }
+#endif
     scm[c].assign(TB, Scratch{});
     for (int t = 0; t < (int)TB; ++t) {
         Scratch s = sc[c]; // kv_state, score_state, warm, eng_rows, kvbuf stay the card's own
@@ -637,7 +784,12 @@ void mt_alloc(int c) {
         s.qa = qa + (size_t)t * g.qrank; s.qn = qn + (size_t)t * g.qrank; s.q = q + t * Q;
         s.kv = kv + (size_t)t * g.hd; s.kvn = kvn + (size_t)t * g.hd;
         s.qi = qi + (size_t)t * 4096; s.wv = wv + (size_t)t * 32;
+#ifdef OWN_LAB_SCRATCH154
+        s.score=t<8 ? score+size_t(t)*native154 : nullptr;
+        s.lens=lens+t;
+#else
         s.score = (size_t)t < SRS ? score + (size_t)t * ((size_t)max_seq + 64) : nullptr; s.lens = lens + t; // (idxrows-1/2: tpm_index's regions)
+#endif
         s.router = router + (size_t)t * g.experts; s.ids = ids + 6 * t; s.prob = prob + 6 * t;
         s.expg = expg + t * 6 * nm; s.expu = expu + t * 6 * nm; s.expd = expd + t * 6 * nd;
         s.shg = shg + (size_t)t * g.mid; s.shu = shu + (size_t)t * g.mid; s.shd = shd + t * H;
@@ -650,7 +802,11 @@ void mt_alloc(int c) {
         s.rs = rs + (size_t)t * g.experts; s.rsb = rsb + (size_t)t * g.experts;
         s.idxs_cat = cat + (size_t)t * 640; s.widx = widx + (size_t)t * 128;
         s.old = old + t * 4 * H;
+#ifdef OWN_LAB_SCRATCH154
+        s.cand=t<8 ? cand+size_t(t)*native154 : nullptr;
+#else
         s.cand = (size_t)t < SR ? cand + (size_t)t * ((size_t)max_seq + 64) : nullptr;
+#endif
         s.oa = xarena[c] + xoaM + (size_t)t * g.ototal;
         s.ob = xarena[c] + xobM + (size_t)t * H;
         s.act = xarena[c] + xactM + (size_t)t * 7 * g.mid;
@@ -749,7 +905,11 @@ void dense_m(int c, DK dk, const void *w, const act_t *x, size_t xs, act_t *y, s
             if (active36 && !dr_step && mt==256 && d.k.rows==3200 && !d.k.xn && xs==6144 && ys==51200 &&
                 (x==tengm[c][0] || x==tengm[c][1])) {
                 ++kv129[c].calls[x==tengm[c][1]];
+#ifdef OWN_LAB_SHORT138
+                {
+#else
                 if (request115!=20) {
+#endif
                     using K = ops41sycl::DenseRowsWSC<ops41sycl::WsQ8<192>,8,2,2,1>;
                     const K k{{d.k.rows,0},static_cast<const uint8_t *>(w),x,xs,y,ys,mt,mt/8,32/8};
                     return launch_rows<0>(c,k.n(),0,ops41sycl::RowsP<K>{k});
@@ -983,7 +1143,7 @@ bool gemv_pair_m(int c, const std::string &wa, act_t *ya, size_t ysa, const std:
     // Exclusive S control vs S+pair. Keep exactly the two DenseRowsM row functions,
     // with an optional dot rider in front. No graph state or pointer caching.
     if constexpr (std::is_same_v<act_t,float>) {
-        if(pair101 && borrowed95.limit && !dr_step && !tg && ((m4_128 && mt==4) || mt==6 || mt==8)
+        if(pair101 && borrowed95.limit && !dr_step && !tg && ((m2_138 && mt==2) || (m4_128 && mt==4) || mt==6 || mt==8)
             && ea.type==iq3::Type::Q8_0 && ea.cols==5120 && nra==1280 && nrb==512
             && xs==5120 && ysa==1280 && ysb==512 && (!mt_tgr_rows || mt_tgr_rows>1280)) {
             using D=ops41sycl::DenseRowsM<ops41sycl::GemvQ8P<160,Act>,MTF>;
@@ -997,7 +1157,7 @@ bool gemv_pair_m(int c, const std::string &wa, act_t *ya, size_t ysa, const std:
                 const PR rp{rider,pr};
                 launch_rows<0>(c,rp.n(),0,ops41sycl::RowsP<PR>{rp});
             }
-            ++(mt==4 ? hits101[c].four : mt==6 ? hits101[c].six : hits101[c].eight);
+            ++(mt==2 ? hits101[c].two : mt==4 ? hits101[c].four : mt==6 ? hits101[c].six : hits101[c].eight);
             return true;
         }
     }
@@ -1098,6 +1258,12 @@ bool route_shared_m(int c, const std::string &p, const float *bias, bool with_fi
     tok_set(c, 0);
     using FR = ops41sycl::TokRows<ops41sycl::HcFinishRows>;
     FR fin = tokr(hc_finish(c, p + "hc_ffn_", b.pre_f, b.post_f, b.comb_f), FS, 4, 4, 16);
+#ifdef OWN_LAB_MHC162
+    if(on162()) {
+        if(!with_fin || !full)throw std::runtime_error("162 FFN rider");
+        finish162(c,true,fin);
+    }
+#endif
     if (!with_fin) fin.m = 0; // (OWN_MT_DSPLIT: no finish rows here; the gate / up rows unchanged)
     const unsigned tg = mt_tg_of(mt);
     return dense_kernel(c, gn, [&](auto dk, const uint8_t *wg) {
@@ -1381,14 +1547,14 @@ void tpm_engram_prefetch() {
 }
 // OWN_ENG_EARLY: this card thread's share of the block's row reads (every o.tp-th row from token eng_t0 on; the
 // anchor's rows were asked for during the draft), asked for, then waited on, before it reads all the rows
-void tpm_engram_share(int c) {
+void tpm_engram_share(int c, unsigned mask = 3u) {
     static const long page = sysconf(_SC_PAGESIZE);
     const size_t engram_stride = eng_fmt.row_bytes;
     const uint8_t *mine[2 * 24 * MTB];
     int nm = 0, r = 0;
     for (int li = 0; li < 2; ++li) {
         const int L = li == 0 ? 1 : 14;
-        if (L < o.layer_begin || L >= o.layer_end || !eng_base[li]) continue;
+        if (!(mask >> li & 1u) || L < o.layer_begin || L >= o.layer_end || !eng_base[li]) continue;
         for (int t = eng_t0; t < mt_n; ++t) {
             const long p_ = packed78 ? position78[t] : pos + t;
             if (long((packed78 ? *history78[t] : comp_ids).size()) <= p_) throw std::runtime_error("comp_ids behind position");
@@ -1407,17 +1573,25 @@ void tpm_engram_share(int c) {
     for (int i = 0; i < nm; ++i) sink += *(volatile const uint8_t *)mine[i] + *(volatile const uint8_t *)(mine[i] + engram_stride - 1);
     eng_sink[c] += sink;
 }
-void tpm_engram_upload(int c) {
+void tpm_engram_upload(int c, unsigned mask = 3u) {
+#ifdef OWN_LAB_AHEAD152
+    const bool take152=use152(c,mask);
+    if(take152 && !proof152()){
+        copy152(c,0,nullptr);
+        copy152(c,1,nullptr);
+        return;
+    }
+#endif
     const size_t engram_stride = eng_fmt.row_bytes;
     if (o.eng_early) {
         const auto s0 = std::chrono::steady_clock::now();
-        tpm_engram_share(c);
+        tpm_engram_share(c, mask);
         eng_tsh[c] += std::chrono::duration<double>(std::chrono::steady_clock::now() - s0).count();
     }
     const size_t per = (size_t)24 * g.engram_dim;
     for (int li = 0; li < 2; ++li) {
         const int L = li == 0 ? 1 : 14;
-        if (L < o.layer_begin || L >= o.layer_end || !eng_base[li]) continue;
+        if (!(mask >> li & 1u) || L < o.layer_begin || L >= o.layer_end || !eng_base[li]) continue;
         if (o.eng_dev) { // raw rows to the card, decoded there (same decode as the host's, EngRowsA)
             if (eng_fmt.t != iq3::Type::MXFP8) throw std::runtime_error("OWN_ENG_DEV: card decode is MXFP8 only (engram1214)");
             uint8_t *raw = h_engrm[c][li].data();
@@ -1479,6 +1653,10 @@ void tpm_engram_upload(int c) {
                     rows[t * per + k * 256 + i] = Act::wr(iq3::decode(iq3::Type::MXFP8, row, i));
             }
         }
+#ifdef OWN_LAB_AHEAD152
+        if(take152)copy152(c,li,rows.data());
+        else
+#endif
         qs[c].memcpy(tengm[c][li], rows.data(), (size_t)mt_n * per * sizeof(act_t));
     }
 }
@@ -1499,12 +1677,15 @@ void tpm_embed(int c, bool wait = true) {
     tok_end(c);
     if (wait) twait(c);
 }
-void tpm_engram_kv(int c) {
+// mask: Engram layers to project (bit 0 = L1, bit 1 = L14). STEVE-110 projects L1 in the prefix visit and
+// L14 in that slot's L14 visit. The exchange always moves the whole 2 x M slot layout: the half not projected in
+// this visit is stale and no layer of this visit reads it (L1 is never layer-major, L14 never in a 110 prefix).
+void tpm_engram_kv(int c, unsigned mask = 3u) {
     if (!o.eng_split) throw std::runtime_error("multi-token step needs OWN_ENG_SPLIT=1");
     bool any = false;
     for (int li = 0; li < 2; ++li) {
         const int L = li == 0 ? 1 : 14;
-        if (L < o.layer_begin || L >= o.layer_end || !eng_base[li]) continue;
+        if (!(mask >> li & 1u) || L < o.layer_begin || L >= o.layer_end || !eng_base[li]) continue;
         if (mt_n > MTX) { // OWN_PX_BIG: in pieces of at most MTX tokens (each the launch of a plain block of that size)
             const int MB = mt_n, h0 = MtN::half;
             for (int t0 = 0; t0 < MB; t0 += MTX) {
@@ -1520,6 +1701,14 @@ void tpm_engram_kv(int c) {
                xarena[c] + xengM + (size_t)li * 5 * g.h + te0[c], (size_t)10 * g.h);
         any = true;
     }
+#ifdef OWN_LAB_OWNERS176
+    if(on176()){
+        if(!any || mask!=3u || !eng_base[0] || !eng_base[1] || !range36.prefix() ||
+           o.layer_begin!=0 || o.layer_end<15)throw std::runtime_error("176 projections");
+        eng_seqm[c]=exchange176(c,-1);
+        return;
+    }
+#endif
     if (any && bcs_blk()) { // OWN_PX_BCS: the block's rows pushed once by the copy engine (px_eng waits at layer 1)
         unsigned b0[6], b1[6];
         xbounds(XP_ENG, b0, b1);
@@ -1570,6 +1759,18 @@ void tpm_publish(int L, int c, int si, bool yarn) {
             if ((pos + t) % 2 == 1) ++n_;
             mlen[c][si][px_tok + t] = n_;
         }
+#ifdef OWN_LAB_EDGE175
+        if(active36 && edge175::fixture(request115).at(pos)){
+            auto plan=edge175::fixture(request115);
+            if(M!=256 || mt_heads || si<0 || si>=3 || count175[c].pending[si]++)
+                throw std::runtime_error("175 state owner");
+            if(plan.valid%2){
+                const auto off=size_t(plan.valid)*hd;
+                qs[c].memcpy(sc[c].kv_state + so,pkv[c][si]+off,hd*4);
+                qs[c].memcpy(sc[c].score_state + so,psc[c][si]+off,hd*4);
+            }
+        }
+#endif
         if ((pos + M - 1) % 2 == 0) { // the last token is even: its state carries to the next step (slot 0)
             qs[c].memcpy(sc[c].kv_state + so, pkv[c][si] + (size_t)M * hd, hd * 4);
             qs[c].memcpy(sc[c].score_state + so, psc[c][si] + (size_t)M * hd, hd * 4);
@@ -1643,15 +1844,72 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
         cf.lens = lens_arg(c, cfl, (unsigned)M);
         launch(c, (size_t)M * 512, 64, cf, cix);
     }
+#ifdef OWN_LAB_INDEX147
+    if(active146()) {
+#ifdef OWN_LAB_CARRY148
+        constexpr long max_input=131072;
+#else
+        constexpr long max_input=16384;
+#endif
+        if(split || px_tok || slot<0 || slot>=8 || pos<0 || pos+M>max_input ||
+           (nshort && nlong && !(slot<3 && pos==1024 && nshort==1)) || o.q4_span46!=16 || range36.slot<0 || range36.slot>=16)
+            throw std::runtime_error("index147 block");
+        if(nlong)++index147[c].used[slot]; else ++index147[c].fills;
+    }
+#endif
     if (!nlong) return; // (split: no exchange either; every card the same)
+#ifdef OWN_LAB_CARRY148
+    const bool carry=active146() && share147();
+#ifdef OWN_LAB_SCRATCH154
+#ifdef OWN_LAB_TAIL170
+    const bool nativeTail=partial170;
+    if(nativeTail) {
+        auto &v=space170[c];
+        if(!span98.limit || borrowed95.limit || carry || active36 || packed78 ||
+           mt_heads || dr_step || px_tok || ixr_on || split || sx || !blh || !v.scores ||
+           !v.marks || !qs[c].is_in_order() || M<1 || M>255 || pos<4096 ||
+           M!=int(tail170::rows(request115)) || pos!=long(tail170::core(request115)) ||
+           pos+M>131072 || nlong!=M || nshort || slot!=int(v.seen) || v.seen>=8)
+            throw std::runtime_error("170 native index geometry");
+        ++v.seen;
+    }
+#else
+    constexpr bool nativeTail=false;
+#endif
+    if(px_tok || split || (!nativeTail && !carry && (M<1 || M>8 || active36)) ||
+       lmax>((carry || nativeTail) ? long(row148)-64 : long(native154)-64))
+        throw std::runtime_error("154 needs bounded scratch");
+    const bool wide154=carry && pos>=16384;
+    const size_t SS=(carry || nativeTail) ? row148 : native154;
+    const size_t cs154=carry ? (wide154 ? row148 : short154) : SS;
+    const size_t offset154=(carry && !wide154) ? 32u*unsigned(range36.slot)*cs154 : 0;
+    const size_t active154=carry ? 32 : unsigned(M);
+    if((!nativeTail && (active154*SS>score154 || offset154+active154*cs154>marks154)) ||
+       lmax+64>long(cs154))throw std::runtime_error("154 invalid extent");
+#else
+    if(px_tok || split || (!carry && (M>int(use148rows) || active36)))
+        throw std::runtime_error("148 needs bounded scratch");
+    bool lastSlotShadow=false;
+#endif
+#endif
     sync_rows(c, si);
+#ifndef OWN_LAB_SCRATCH154
     const size_t SS = (size_t)max_seq + 64; // per-token score / candidate stride (mt_alloc)
+#endif
     // idxrows-1 (OWN_IDX_ROWS): this half's region of the compact rows (half B's from row R), the card's first row
     // its share's first token (split) or token 0 (a whole block: below OWN_IDX_SPLIT_MIN, a check); the same
     // partition at every index layer, so the layer-20 candidate marks stay in the rows the same token reads later
     const unsigned rb = ixr_on && sx ? ua[c] : 0u;
-    float *const rsc = ixr_on ? ixr_score[c] + (size_t)(px_tok && !ixr_shared ? ixr_R : 0u) * SS : b.score; // (idxrows-2: shared)
-    uint8_t *const rcd = ixr_on ? ixr_cand[c] + (size_t)(px_tok ? ixr_R : 0u) * SS : b.cand;
+    float *const rsc =
+#ifdef OWN_LAB_TAIL170
+        nativeTail ? space170[c].scores :
+#endif
+        ixr_on ? ixr_score[c] + (size_t)(px_tok && !ixr_shared ? ixr_R : 0u) * SS : b.score; // (idxrows-2: shared)
+    uint8_t *const rcd =
+#ifdef OWN_LAB_TAIL170
+        nativeTail ? space170[c].marks :
+#endif
+        ixr_on ? ixr_cand[c] + (size_t)(px_tok ? ixr_R : 0u) * SS : b.cand;
     if (ixr_on && (sx ? ub[c] - ua[c] : (unsigned)M) > ixr_R)
         throw std::runtime_error("OWN_IDX_ROWS: a block's index needs more than " + std::to_string(ixr_R) +
                                  " score rows (OWN_IDX_ROWS=0)");
@@ -1680,15 +1938,69 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
     // selects read the scores there (sbase)
     const bool ms = !split && ixm_on(c, (unsigned)M, lmax, ccm);
     float *const sbase = ms ? xarena[c] + xscM : rsc;
+#ifdef OWN_LAB_TOKEN159
+    // Keep projection sizes, RoPE, ccm and qsel decisions for the whole
+    // block. Only score/select is invoked with a single token on its owner.
+    bool one159=false;
+    const bool take159=borrowed95.limit && Token159::selected(request115);
+    const bool dual159=take159 && Token159::proof(request115);
+    if(take159 && (carry || ms || sx || rb || px_tok || split || packed78 || dr_step ||
+                   !mt_heads || active36 || nshort || M!=nlong || !blh || !rcd ||
+                   !rsc || !ik_mirror[c][si] || !lab108()))
+        throw std::runtime_error("159 score dispatch");
+#endif
     // the scores and selects of tokens [u0, u0 + un) (queries qd / wd as qrows), lists into out + t * 512; every
     // pointer is token t's of the block (score, candidates, block lists), every kernel as for the whole block
     auto score_sel = [&](unsigned u0, unsigned un, const act_t *qd, const act_t *wd, int32_t *out) {
         if (!un) return;
         const int *ln = lens + u0;
         const act_t *qi = qd + (size_t)u0 * 4096, *wv = wd + (size_t)u0 * 32;
-        float *const sco = sbase + (size_t)(u0 - rb) * SS; // (idxsplit-2's arena rows: rb 0, a whole block)
+#ifdef OWN_LAB_CARRY148
+#ifdef OWN_LAB_TOKEN159
+        if(one159) {
+            if(!take159 || un!=1 || u0!=unsigned(c) || u0>=unsigned(M))
+                throw std::runtime_error("159 token extent");
+        } else
+#endif
+#ifdef OWN_LAB_TAIL170
+        if(nativeTail) {
+            if(u0 || un!=unsigned(M) || ms || sx || rb || offset154 || SS!=row148 || cs154!=row148)
+                throw std::runtime_error("170 native score dispatch");
+        } else
+#endif
+        if((carry && (u0!=32*unsigned(c) || un!=32)) || (!carry && (u0 || un>use148rows)) || ms || sx || rb)
+            throw std::runtime_error("148 row span");
+#ifdef OWN_LAB_SCRATCH154
+        // Long visits share transient bytes. The block list never aliases.
+        const size_t row=carry ? 32u*unsigned(range36.slot) : 0;
+        const size_t CS=cs154;
+        float *const sco=sbase;
+#ifdef OWN_LAB_TOKEN159
+        // Every rank needs only its first scratch row. During dual proof
+        // retain the unmodified reference state for every token on every rank.
+        uint8_t *const cnd=(one159 && dual159) ? marks159(c) : rcd+offset154;
+#else
+        uint8_t *const cnd=rcd+offset154;
+#endif
+#else
+        // Scoring consumes only this visit. Both candidate representations
+        // live until the last use of this L20 slot at L36.
+        const size_t row=carry ? 32u*(lastSlotShadow?15u:unsigned(range36.slot)) : 0;
+        const size_t CS=carry ? row148 : SS;
+        float *const sco=sbase;
+        uint8_t *const cnd=rcd+row*CS;
+#endif
+#ifdef OWN_LAB_TOKEN159
+        int32_t *const bl0=(one159 && dual159) ? blocks159(c) : blh+row*block148;
+#else
+        int32_t *const bl0=blh+row*block148;
+#endif
+#else
+        const size_t CS=SS;
+        float *const sco = sbase + (size_t)(u0 - rb) * SS;
         uint8_t *const cnd = rcd + (size_t)(u0 - rb) * SS;
-        int32_t *const bl0 = blh ? blh + (size_t)u0 * (2048 + 64) : nullptr; // (null without OWN_IDX_CAND)
+        int32_t *const bl0 = blh ? blh + (size_t)u0 * (2048 + 64) : nullptr;
+#endif
         int32_t *const ox = out + (size_t)u0 * 512;
         if (ccm) {
           // idxfilt-4 (OWN_IDX_FILT_BC): the filter in place of the exact candidate scores (the selects unchanged);
@@ -1724,7 +2036,7 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
                 kq.lens = lens_arg(c, ln, un);
                 kq.m = un;
                 kq.ss = SS;
-                kq.cs = SS;
+                kq.cs = CS;
                 kq.bls = 2048 + 64;
                 launch_wgs<SLMC>(c, (size_t)un, ops41sycl::TopKSelC::WG, kq, (const float *)sco, (const uint8_t *)cnd,
                                  (const int32_t *)bl0, oxs);
@@ -1733,7 +2045,7 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
                 kt.lens = lens_arg(c, ln, un);
                 kt.m = un;
                 kt.ss = SS;
-                kt.cs = SS;
+                kt.cs = CS;
                 kt.bls = 2048 + 64;
                 kt.rwalk = o.topk_r;
                 launch_wgs<SLMC>(c, (size_t)un, ops41sycl::TopKSelC::WG, kt, (const float *)sco, (const uint8_t *)cnd,
@@ -1768,6 +2080,11 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
         // the pre-filter's lower bounds into the scores, thresholds from their per-8-row maxima (IdxFiltT), exact scores
         // where a row can still be kept or hold a block's key (IdxFiltX2); then the selects below, once
         const bool ff = o.idx_filt && split && !ms && !dk && L <= 20 && lmax >= o.idx_filt_min && (L != 20 || bl0);
+#ifdef OWN_LAB_GUARD156
+        const bool quick156=carry && use156() && pos>=4096*cr_of(L) && (L<=20 || pos<16384);
+        size_t stride156=SS;
+        if(!quick156 || proof148()) {
+#endif
         if (ff) {
             ifl_score(c, si, un, ln, qi, wv, lmax, sco, SS);
             ifl_exact(c, si, un, ln, qi, wv, lmax, sco, SS, L == 20);
@@ -1802,6 +2119,9 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
             });
             kev(c, kname<KS>(), e);
         }
+#ifdef OWN_LAB_GUARD156
+        }
+#endif
         using KR = ops41sycl::TopKSelP<false>;
         constexpr size_t SLM = (size_t)KR::NSG * 256 + 8;
         // the selects (marks into cd, block lists into bo, lists into oo; idxfilt-1's check: its shadows)
@@ -1810,8 +2130,12 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
                 auto blk = [&](auto kb) {
                     kb.lens = lens_arg(c, ln, un);
                     kb.m = un;
+#ifdef OWN_LAB_GUARD156
+                    kb.ss=stride156;
+#else
                     kb.ss = SS;
-                    kb.cs = SS;
+#endif
+                    kb.cs = CS;
                     kb.bls = 2048 + 64;
                     launch_wgs<SLM>(c, (size_t)un, KR::WG, kb, (const float *)sco, cd, bo); // blm: OWN_IDX_CAND (else null)
                 };
@@ -1823,8 +2147,12 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
                 kt.lens = lens_arg(c, ln, un);
                 kt.m = un;
                 kt.mask = L > 20;
+#ifdef OWN_LAB_GUARD156
+                kt.ss=stride156;
+#else
                 kt.ss = SS;
-                kt.cs = SS;
+#endif
+                kt.cs = CS;
                 launch_wgs<SLM>(c, (size_t)un, KR::WG, kt, (const float *)sco, cd, oo);
             };
             if (qr && qr <= 16) rws(ops41sycl::TopKSelMQ<16>{});
@@ -1837,6 +2165,53 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
                 rws(kt);
             }
         };
+#ifdef OWN_LAB_GUARD156
+        if (quick156) {
+            auto &state=stats156[c];
+            const unsigned run156=(unsigned(ln[31])+255u)&~255u;
+            if(un!=32 || !o.idx_bc || (o.idx_r!=2 && rp!=2) || rp==4 || o.idx_r==4 || rmj || ff || dk || split || ms || ccm ||
+               !ik_mirror[c][si] || !run156 || run156>131072 || (proof148() && run156>proofN156) ||
+               ln[0]<4096 || size_t(ln[31])+64>CS || run156>SS || slot<0 || slot>=8)
+                throw std::runtime_error("156 shape or native reference");
+            for(unsigned t=0;t<32;t++){
+                if(ln[t]<4096 || ln[t]>ln[31])throw std::runtime_error("156 lengths");
+                state.valid+=unsigned(ln[t]);
+            }
+            ++state.index[slot];
+            lab149::IndexData view{qi,wv,ik_mirror[c][si],sco,state.factor,state.panel,
+                lens_dev(c,ln,32),ox,L==20?bl0:nullptr,cnd,32,run156};
+            const auto env=state.b;
+            auto &q=qs[c];
+            if(proof148()){
+                sels(cnd,bl0,ox);
+                auto raw=state.raw;
+                auto mask=state.mask;
+                q.memcpy(state.out,ox,32*512*4);
+                if(L==20)q.memcpy(state.blocks,bl0,32*2112*4);
+                q.parallel_for(sycl::range<1>(32*run156),[=](sycl::id<1> id){
+                    unsigned j=id[0],t=j/run156,k=j%run156;
+                    if(k<unsigned(view.len[t])){
+                        raw[j]=sco[t*SS+k];
+                        if(view.blocks)mask[j]=cnd[t*CS+k];
+                    }
+                });
+            }
+            // The score tile is transient. Candidates keep the slot-specific
+            // stride, and the original top-k routines are used both times.
+            stride156=run156;
+            band155::publish(q,view,env);
+            lab149::pack_index<true,2>(q,view);
+            lab149::dot_index<true,2>(q,view);
+            sels(cnd,bl0,ox);
+            band155::threshold(q,view,env,false);
+            band155::collect(q,view,env);
+            if(proof148())check_band156(c,view);
+            band155::rescore(q,view,env);
+            sels(cnd,bl0,ox);
+            if(proof148())check_lists156(c,view,CS);
+            return;
+        }
+#endif
         if (ff && o.idx_filt_sel) { // idxfilt-3 (OWN_IDX_FILT_SEL): the selects over the rows at or above the thresholds
             const float *thr = ifl_thr[c];
             if (L == 20) {
@@ -1844,7 +2219,7 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
                 kb.lens = lens_arg(c, ln, un);
                 kb.m = un;
                 kb.ss = SS;
-                kb.cs = SS;
+                kb.cs = CS;
                 kb.bls = 2048 + 64;
                 launch_wgs<decltype(kb)::SLM>(c, (size_t)un, decltype(kb)::WG, kb, (const float *)sco, thr, cnd, bl0);
             }
@@ -1852,7 +2227,7 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
             kr.lens = lens_arg(c, ln, un);
             kr.m = un;
             kr.ss = SS;
-            kr.cs = SS;
+            kr.cs = CS;
             launch_wgs<decltype(kr)::SLM>(c, (size_t)un, decltype(kr)::WG, kr, (const float *)sco, thr, cnd, ox);
             ++ifl_sel_calls[c];
         } else {
@@ -1882,9 +2257,112 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
         }
         if (dk) dtkm_cmp(L, c, un, ln, ox, bl0, cnd, SS); // dtopk-2 check: its shadows against these selects
     };
+#ifdef OWN_LAB_INDEX147
+    if(active146() && share147()) {
+#ifdef OWN_LAB_CARRY148
+        if(ms)throw std::runtime_error("148 distributed score");
+        track148(c,L,pos,lens,ccm);
+#ifdef OWN_LAB_SCRATCH154
+        if(ccm) {
+            if(!wide154 || offset154 || !blh)throw std::runtime_error("154 mask geometry");
+            rebuild154(c,pos,rcd,blh+32*unsigned(range36.slot)*block148);
+        }
+#endif
+#else
+        if(ms || ccm)throw std::runtime_error("index147 rows");
+#endif
+        // Preserve the original kernels and R=2. The reference is
+        // evaluated first only in diagnostic prime requests.
+        const unsigned u=32*c;
+        if(!localq147() || proof147())qrows(0,256,b.qi,b.wv);
+        if(proof147())score_sel(0,256,b.qi,b.wv,cix);
+        if(localq147()){
+            qrows(u,32,b.qi,b.wv);
+            ++index147[c].query;
+        }
+        auto *staging=reinterpret_cast<int32_t*>(xarena[c]+base147);
+        // The first row at 1024 is still short (compressed length 512).
+        // Its owner copies only that finished fill. No cross-rank writes here.
+        if(nshort && !c)qs[c].memcpy(staging,cix,512*4);
+#ifdef OWN_LAB_CARRY148
+        if(proof148() && ccm) {
+            // Independent path. Score every row with R2 and use this
+            // token's own mask, then compare with the candidate-only path.
+            ccm=false;
+            score_sel(u,32,b.qi,b.wv,cix);
+            ccm=true;
+        }
+#endif
+        score_sel(u,32,b.qi,b.wv,staging);
+#ifdef OWN_LAB_CARRY148
+        if(proof148() && L>=20) {
+            unsigned s=range36.slot;
+#ifdef OWN_LAB_SCRATCH154
+            mask148(c,L,s,pos,rcd+offset154,blh+32*s*block148);
+            if(ccm){
+                ++carry148[c].proofs;
+                compare148(c,cix,staging,false);
+            }
+#else
+            mask148(c,L,s,pos,rcd+32*s*row148,blh+32*s*block148);
+            if(!c && L==20 && pos==32512) {
+                if(lmax!=32768 || s!=15)throw std::runtime_error("148 sample");
+                sample147(0,b.qi,32*4096*4);
+                sample147(1,b.wv,32*32*4);
+                sample147(2,ik_mirror[c][si],32768*128*2);
+                sample147(3,staging,32*512*4);
+                sample147(4,blh+32*s*block148,32*block148*4);
+            }
+            if(ccm){
+                ++carry148[c].proofs;
+                compare148(c,cix,staging,false);
+                lastSlotShadow=true;
+                score_sel(u,32,b.qi,b.wv,cix);
+                lastSlotShadow=false;
+                compare148(c,cix,staging,true);
+            }
+#endif
+        }
+#endif
+        lists147(c,cix);
+        return;
+    }
+#endif
+#ifdef OWN_LAB_TOKEN159
+    if(take159) {
+        auto &v=tokens159[c];
+        if(dual159 && !v.lists)qs[c].memset(errors159(c),0,badWords159*4);
+        const auto &a=xp8[c];
+        v.visit(c,L,slot,unsigned(M),pos,lens,lmax,ccm,a.families[0]+a.families[5]);
+        qrows(0,unsigned(M),b.qi,b.wv);
+        auto *stage=reinterpret_cast<int32_t*>(xarena[c]+base147);
+        const unsigned t=c<M ? unsigned(c) : 0u;
+        if(dual159)score_sel(0,unsigned(M),b.qi,b.wv,cix);
+        if(c<M) {
+            if(dual159) {
+                qs[c].memset(sbase,0xff,SS*sizeof(float));
+                qs[c].memset(stage+t*512,0x7f,512*sizeof(int32_t));
+                if(L==20)qs[c].memset(marks159(c),0xff,(maskWords159+block148)*4);
+            }
+            one159=true;
+            score_sel(t,1,b.qi,b.wv,stage);
+        }
+        lists159(c,unsigned(M),L,cix,rcd+t*SS,blh+t*block148,unsigned(lens[t]));
+        return;
+    }
+#endif
     if (!split) { // every token (as always)
         qrows(0, (unsigned)M, b.qi, b.wv);
         score_sel(0, (unsigned)M, b.qi, b.wv, cix);
+#ifdef OWN_LAB_INDEX147
+        if(!c && request115==710 && active146() && pos==3840 && L==20){
+            if(lmax!=4096 || ccm || nshort)throw std::runtime_error("index147 diagnostic length");
+            sample147(0,b.qi,256*4096*4);
+            sample147(1,b.wv,256*32*4);
+            sample147(2,ik_mirror[c][si],4096*128*2);
+            sample147(3,cix,256*512*4);
+        }
+#endif
         if (ccm && o.idx_cand == 2) idx_cand_check_m(L, c, si, M, lens, slot);
         return;
     }
@@ -2774,11 +3252,23 @@ void idx_cand_check_m(int L, int c, int si, int M, const int *lens, int slot) {
 void oa_m(int c, const std::string &p, const HeadLay &h, int part, unsigned wb) {
     const unsigned M = (unsigned)mt_n, per = (unsigned)g.ototal / 8;
     const Scratch &b = scm[c][px_tok];
+#ifdef OWN_LAB_X1173
+    const unsigned oaM = (phase173.half?which173(range36.slot):xoaM) + (unsigned)px_tok * (unsigned)g.ototal; // (OWN_PX: the half's slots)
+#else
     const unsigned oaM = xoaM + (unsigned)px_tok * (unsigned)g.ototal; // (OWN_PX: the half's slots)
+#endif
     oa_run(c, h, M, [&](unsigned r0, unsigned r1) {
         gemv_m(c, p + "attn_output_a.weight", b.obuf + (size_t)(r0 / per) * g.oin, obs(),
                xarena[c] + oaM + r0, (size_t)g.ototal, per, 0, ops41sycl::NoRows{}, r0 - wb, r1 - wb);
     });
+#ifdef OWN_LAB_X1173
+    if(phase173.half) {
+        if(phase173.half!=x1_173::phaseA || phase173.slot!=range36.slot ||
+           oaM!=which173(range36.slot) || ow146[c].armed)
+            throw std::runtime_error("173 wrong OA destination");
+        return;
+    }
+#endif
     xsite(c, PX_X1, oaM, (unsigned)g.ototal, M, h.oa0[c], h.oa1[c], part);
 }
 // seg (OWN_PX): which pieces of the layer run (PX_ALL: the whole layer, as always without OWN_PX); px_layers runs a
@@ -2798,7 +3288,11 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     const size_t H4 = 4 * H, Q = obs(), FS = (size_t)25 * HC_SEG; // (obpad-1: the rows' stride)
     // the block's exchange regions from this block's (OWN_PX: half's) first token on (px_tok 0: the regions' starts)
     const size_t pt = (size_t)px_tok;
+#ifdef OWN_LAB_X1173
+    const unsigned oaM = (phase173.half?which173(range36.slot):xoaM) + (unsigned)(pt * g.ototal), obM = xobM + (unsigned)(pt * H),
+#else
     const unsigned oaM = xoaM + (unsigned)(pt * g.ototal), obM = xobM + (unsigned)(pt * H),
+#endif
                    actM = xactM + (unsigned)(pt * 7 * g.mid), dsA = xdsA + (unsigned)(pt * 50 * HC_SEG),
                    dsF = xdsF + (unsigned)(pt * 50 * HC_SEG);
     if (g.hd != 512) throw std::runtime_error("multi-token step: head dim");
@@ -2838,12 +3332,67 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         d.m = t1[c] - t0[c];
         return d;
     };
+#ifdef OWN_LAB_OWNER146
+    const bool ownA=owned146(false),ownF=owned146(true);
+    float *mixA=ownA?xarena[c]+off146(false):nullptr;
+    float *mixF=ownF?xarena[c]+off146(true):nullptr;
+#ifdef OWN_LAB_MHC162
+    const bool carry162=on162();
+    if(carry162) {
+        if(!skd || dsp || qsp || packed78 || px_tok || xt[c].on || seg!=PX_ALL ||
+           !skn_on(2) || !skn_on(1) || mt_skdots!=8 || !route104 || graph103 ||
+           !mt_small || ownA || ownF || HC_SEG!=8 || M!=mt_n)
+            throw std::runtime_error("162 verifier path");
+        mixA=xarena[c]+off162(false);
+        mixF=xarena[c]+off162(true);
+    }
+#endif
+    if(active146() && (!skd || dsp || o.q4_span46!=16 || px_tok || !mt_small || skn_on(2) || packed78))
+        throw std::runtime_error("owner146 invalid prompt path");
+    // All owners use the original SkDotsWM<8>. A compact transfer
+    // contains the actual finish outputs (4+4+16 floats) for 32 tokens.
+    auto finish146=[&](bool ff,const std::string &name,float *pre,float *post,float *comb){
+        float *dst=ff?mixF:mixA;
+        if(!dst)return tokr(hc_finish(c,name,pre,post,comb),FS,4,4,16);
+        ++ow146[c].finished[ff];
+        auto r=tokr(hc_finish(c,name,dst+128*c,dst+1024+128*c,dst+2048+512*c),FS,4,4,16);
+        r.m=32;
+        r.r.d=b.d25;
+        return r;
+    };
+    auto reference146=[&](const std::string &name,float *pre,float *post,float *comb){
+        if(!active146() || request115!=620)return;
+        launch_wgl<64>(c,256u*25u,512,ops41sycl::SkDotsWM<8>{256,H4,FS},
+            (const float*)strm[c],wp<float>(c,name+"fn.weight"),b.d25);
+        tok_set(c,0);
+        rows_launch(c,tokr(hc_finish(c,name,pre,post,comb),FS,4,4,16));
+    };
+#endif
     // OWN_MT_SKDOTS: the same tokens' dot rows as SkDotsWM<K> (one work-group per token and row)
     auto skmix = [&](const std::string &prefix, unsigned xr, const unsigned *t0, const unsigned *t1) {
         const unsigned u0 = dsp ? t0[c] : 0u, nt = dsp ? t1[c] - t0[c] : (unsigned)M;
         if (!nt) return;
         const float *sv = (const float *)strm[c] + u0 * H4, *fn = wp<float>(c, prefix + "fn.weight");
         double *out = (dsp ? (double *)(xarena[c] + xr) : b.d25) + u0 * FS;
+#ifdef OWN_LAB_OWNER146
+        if(active146()){
+            const bool ff=t0==dF0;
+            if(nt!=256 || u0 || (t0!=dA0 && !ff) || out!=b.d25) throw std::runtime_error("owner dot");
+            if(ff?ownF:ownA){
+                ++ow146[c].dot[ff];
+                launch_wgl<64>(c,32u*25u,512,ops41sycl::SkDotsWM<8>{32,H4,FS},
+                    sv+size_t(c)*32*H4,fn,out);
+                return;
+            }
+            if(reuse146()){
+                using W=mix145::SkDotsWMR<8,2,2>;
+                ++ow146[c].reused;
+                launch_wgl<W::SLM>(c,128u*W::NRG,512,W{256,H4,FS},sv,fn,out);
+                return;
+            }
+            ++ow146[c].normal;
+        }
+#endif
         if (mt_skdots == 4) launch_wgl<64>(c, (size_t)nt * 25, 512, ops41sycl::SkDotsWM<4>{nt, H4, FS}, sv, fn, out);
         else launch_wgl<64>(c, (size_t)nt * 25, 512, ops41sycl::SkDotsWM<8>{nt, H4, FS}, sv, fn, out);
     };
@@ -2858,6 +3407,20 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         const float *sv = (const float *)strm[c] + u0 * H4, *fn = wp<float>(c, prefix + "fn.weight");
         double *out = (dsp ? (double *)(xarena[c] + xr) : b.d25) + u0 * FS;
         const size_t ng = (size_t)M + (size_t)nt * 25;
+#ifdef OWN_LAB_MHC162
+        if(carry162) {
+            const bool ff=t0==dF0;
+            if((!ff && t0!=dA0) || u0 || nt!=unsigned(M) || out!=b.d25)
+                throw std::runtime_error("162 dots shape");
+            mhc162[c].start(c,L,M,ff);
+            if(Mhc162::proof(request115))
+                launch_wgl<64>(c,ng,512,ops41sycl::SkNormDotsWM<8>{(unsigned)M,nt,H,H,H4,FS},x,w,y,sv,fn,out);
+            const unsigned take=unsigned(c)<nt;
+            launch_wgl<64>(c,M+25*take,512,ops41sycl::SkNormDotsWM<8>{(unsigned)M,take,H,H,H4,FS},
+                x,w,y,sv+(take?size_t(c)*H4:0),fn,partial162(c));
+            return true;
+        }
+#endif
         if (mt_skdots == 4)
             launch_wgl<64>(c, ng, 512, ops41sycl::SkNormDotsWM<4>{(unsigned)M, nt, H, H, H4, FS}, x, w, y, sv, fn, out);
         else
@@ -2909,14 +3472,26 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         // (OWN_PX: px_layers pulls the whole block's rows once, before half A's gate: px_eng)
         if (!px_run[c] && (use_pull(XP_ENG, 2u * (unsigned)M) || xseq[c] == eng_seqm[c]))
             xchg(c, xengM, 5u * (unsigned)g.h, 2u * (unsigned)M, te0[c], te1[c], 2, eng_seqm[c], XP_ENG);
+        size_t step168=10*H;
+        const float *rows168=(const float *)(xarena[c] + xengM + pt * 10 * H + (size_t)li * 5 * H);
+#ifdef OWN_LAB_RETAINED168
+        rows168=eng168(c,L,rows168,step168);
+#endif
+#ifdef OWN_LAB_OWNERS176
+        proof176(c,li,rows168,step168,false);
+        if(on176()){
+            if(pt || M!=256 || H!=owner176::h)throw std::runtime_error("176 unowned shape");
+            apply176(c,L,strm[c],rows168,step168,wp<float>(c,p+"engram_gate.weight"));
+        }else
+#endif
         if (mt_small && ops41sycl::g_eng_ff) { // OWN_ENG_FF: EngramGateW per token (the same gates bit for bit)
             launch_wgl<8 * 16 + 2>(c, (size_t)4 * M, 512,
-                                   ops41sycl::EngramGateWM<16>{ops41sycl::EngramGateP{g.h}, (unsigned)M, H4, 10 * H},
-                                   strm[c], (const float *)(xarena[c] + xengM + pt * 10 * H + (size_t)li * 5 * H),
+                                   ops41sycl::EngramGateWM<16>{ops41sycl::EngramGateP{g.h}, (unsigned)M, H4, step168},
+                                   strm[c], rows168,
                                    wp<float>(c, p + "engram_gate.weight"));
         } else if (mt_small) {
-            launch_sg(c, (size_t)4 * M, ops41sycl::EngramGatePM{ops41sycl::EngramGateP{g.h}, (unsigned)M, H4, 10 * H},
-                      strm[c], (const float *)(xarena[c] + xengM + pt * 10 * H + (size_t)li * 5 * H),
+            launch_sg(c, (size_t)4 * M, ops41sycl::EngramGatePM{ops41sycl::EngramGateP{g.h}, (unsigned)M, H4, step168},
+                      strm[c], rows168,
                       wp<float>(c, p + "engram_gate.weight"));
         } else {
             for (int t = 0; t < M; ++t) {
@@ -2926,8 +3501,22 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
                           wp<float>(c, p + "engram_gate.weight"));
             }
         }
+#ifdef OWN_LAB_OWNERS176
+        proof176(c,li,strm[c],H4,true);
+#endif
+#ifdef OWN_LAB_RETAINED168
+#ifdef OWN_LAB_SPAN171
+        if(active146() && split168() && L==14 && range36.slot+1==width171())
+#else
+        if(active146() && split168() && L==14 && range36.slot==15)
+#endif
+            release168(c);
+#endif
     }
     if (seg & PX_P0A) {
+#ifdef OWN_LAB_FLOW172
+        flow172::part(1);
+#endif
     if (mt_small) { // collapse (unless the last phase 5 did) + norm, with the mix's dot rows in the norm's launch
         if (!mx_ready[c])
             launch(c, (size_t)M * H, 32, ops41sycl::HcPreAM<Act>{g.h, (unsigned)M, H4, 4, H}, (const act_t *)strm[c],
@@ -2964,6 +3553,9 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     if (qpx) prt_qkv_send(c, p, (unsigned)M, b.xn); // prt-1 bit 2: the card's tokens' q_a + kv rows, pushed
     } // (PX_P0A)
     if (seg & PX_P0B) {
+#ifdef OWN_LAB_FLOW172
+        flow172::part(2);
+#endif
     // OWN_MT_KVPAIR: q_a + kv rows (+ the dot rows) in one launch, each matrix in the token groups dense_m gives it
     // qkv-1 (qsp): the share (no dot rows: skdA), the gather, and the norms below read the arena slots (stride QKN)
     const float *qa_in = (const float *)b.qa, *kv_in = (const float *)b.kv;
@@ -3009,9 +3601,17 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     } else if (mt_small) { // the mix's finish + both norms
         tok_set(c, 0);
         using R = ops41sycl::RowsPair<FR, ops41sycl::RowsPair<ops41sycl::TokRows<N1>, ops41sycl::TokRows<N2>>>;
-        rows_launch(c, R{tokr(hc_finish(c, p + "hc_attn_", b.pre_a, b.post_a, b.comb_a), FS, 4, 4, 16),
+        rows_launch(c, R{
+#ifdef OWN_LAB_OWNER146
+                         finish146(false,p+"hc_attn_",b.pre_a,b.post_a,b.comb_a),
+#else
+                         tokr(hc_finish(c, p + "hc_attn_", b.pre_a, b.post_a, b.comb_a), FS, 4, 4, 16),
+#endif
                          {tokr(N1{qa_in, wp<float>(c, p + "attn_q_a_norm.weight"), b.qn}, qxs, g.qrank),
                           tokr(N2{kv_in, wp<float>(c, p + "attn_kv_a_norm.weight"), b.kvn}, kxs, g.hd)}});
+#ifdef OWN_LAB_OWNER146
+        reference146(p+"hc_attn_",b.pre_a,b.post_a,b.comb_a);
+#endif
     } else {
         using NR = ops41sycl::RowsPair<N1, N2>;
         for (int t = 0; t < M; ++t) {
@@ -3057,7 +3657,12 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     };
     if (fin_qb && !dsp) {
         tok_set(c, 0); // (hc_finish reads token 0's partials pointer: the block's base)
+#ifdef OWN_LAB_MHC162
+        FR fin = tokr(hc_finish(c, p + "hc_attn_", b.pre_a, b.post_a, b.comb_a), FS, 4, 4, 16);
+        if(carry162)finish162(c,false,fin);
+#else
         const FR fin = tokr(hc_finish(c, p + "hc_attn_", b.pre_a, b.post_a, b.comb_a), FS, 4, 4, 16);
+#endif
         q_b(fin);
     } else {
         q_b(ops41sycl::NoRows{});
@@ -3093,7 +3698,13 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
             mlen[c][si][t] = tlen[c][si];
         }
     if (cr && index_slot(L) >= 0 && mt_small && !o.dev_index_check) {
+#ifdef OWN_LAB_FLOW172
+        flow172::part(3);
+#endif
         tpm_index(L, c, si, yarn, index_slot(L));
+#ifdef OWN_LAB_FLOW172
+        flow172::part(2);
+#endif
     } else if (cr && index_slot(L) >= 0) {
         const int slot = index_slot(L);
         for (int t = 0; t < M; ++t) {
@@ -3109,6 +3720,12 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     } // (PX_P0B)
     // ---- phase 1: attention; output-a rows for all tokens
     if (seg & PX_P1) {
+#ifdef OWN_LAB_FLOW172
+        flow172::part(4);
+#endif
+#ifdef OWN_LAB_RETAINED168
+        view168(c,L,si);
+#endif
     attention_rows78(c,[&](int M,long pos,const Scratch &b,size_t pt) {
     // kvshard-1 (OWN_KV_SHARD): at an index layer every token's listed rows into the staging rows (the block's token
     // px_tok + t at rows (px_tok + t) * 512 ...), after every list is final (OWN_IDX_SPLIT: ix_wait above); this and
@@ -3192,6 +3809,11 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         // 32 KiB of local memory per work-group leaves too few of them resident and OutM<JB> is faster (round18 s5:
         // 16 heads, 640 slots: M = 1..6 15.8-20.9 us vs 23.3-29.6, M = 8 24.3 vs 24.4, M = 16 44.9 vs 30.8)
         if (att1 && wa) {
+#ifdef OWN_LAB_GUARD156
+            if(use156() && !active36 && M==2 && pos>=4096 && nc==512 && nh==8 && n_idx==640)
+                for(int row=0;row<M;row++)
+                    if(mlen[c][si][px_tok+row]<512)throw std::runtime_error("156 incomplete attention list");
+#endif
             out_f<128, false, true>(c, nh, n_idx, W, (unsigned)M, Q, WS, (const act_t *)(b.q + qo), ring[c][L], kvc,
                                     b.idxs_cat, wkv, wci, (int32_t *)nullptr, (int)pos, nc, sinks, b.attn_w, b.of + qo,
                                     (float *)(b.obuf + qo), cbm, sbm);
@@ -3223,7 +3845,19 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         }
         // draft checking: the rows move into the ring at commit_block, kept tokens only (a dropped token's row
         // would overwrite position - 128, which the next tokens' windows still read)
+#ifdef OWN_LAB_EDGE175
+        if (!mt_heads || (packed78 && stride79==1)) {
+            int m=M;
+            if(active36 && edge175::fixture(request115).at(pos)){
+                if(L<0 || L>=40 || mt_heads || M!=256 || count175[c].window[L]++)
+                    throw std::runtime_error("175 target window");
+                m=int(edge175::fixture(request115).valid);
+            }
+            launch(c, size_t(m)*g.hd, 64, ops41sycl::RingCommitM{128,g.hd,int(pos),m},ring[c][L]);
+        }
+#else
         if (!mt_heads || (packed78 && stride79==1)) launch(c, (size_t)M * g.hd, 64, ops41sycl::RingCommitM{128, g.hd, (int)pos, M}, ring[c][L]);
+#endif
     } else
     for (int t = 0; t < M; ++t) {
         tok_set(c, t);
@@ -3270,14 +3904,36 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     });
     } // (PX_P1)
     if (seg & PX_P1B) {
+#ifdef OWN_LAB_FLOW172
+        flow172::part(5);
+#endif
         if (dsp) ds_arm(c, dsA, dA0, dA1); // OWN_MT_DSPLIT: the attention mix's partials ride the output-a pull
+#ifdef OWN_LAB_OWNER146
+#ifdef OWN_LAB_X1173
+        if(!phase173.half)arm146(c,false);
+#else
+        arm146(c,false);
+#endif
+#ifdef OWN_LAB_MHC162
+        if(carry162)mhc162[c].arm(false);
+#endif
+#endif
         oa_m(c, p, hla, xp_oa_m((unsigned)M), ost0[c]);
+#ifdef OWN_LAB_X1173
+        if(phase173.half==x1_173::phaseA)return;
+#endif
     }
     // ---- phase 2: output-b rows (OWN_MT_DSPLIT: + the attention mix's finish, riding or before)
     if (seg & (PX_P2A | PX_P2B)) {
+#ifdef OWN_LAB_FLOW172
+        flow172::part(6);
+#endif
         const bool fr = dsp && fride(p + "attn_output_b.weight");
         if ((seg & PX_P2A) && dsp && !fr) rows_launch(c, fmix(p + "hc_attn_", dsA, b.pre_a, b.post_a, b.comb_a));
         if (seg & PX_P2B) {
+#ifdef OWN_LAB_X1173
+            compare173(c,L,xarena[c]+oaM,mixA);
+#endif
             if (fr)
                 gemv_m(c, p + "attn_output_b.weight", xarena[c] + oaM, (size_t)g.ototal, xarena[c] + obM + td0[c], H, 0, 0,
                        fmix(p + "hc_attn_", dsA, b.pre_a, b.post_a, b.comb_a));
@@ -3319,6 +3975,9 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     constexpr bool replay103=false;
 #endif
     if (seg & PX_P3A) {
+#ifdef OWN_LAB_FLOW172
+        flow172::part(7);
+#endif
     unsigned ru0 = 0, ru1 = (unsigned)M; // prt-1 bit 1 (rsp): this card's tokens of the router
     if (rsp) {
         unsigned t0[6], t1[6];
@@ -3328,9 +3987,26 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     if (replay103) {
         // group_run and route planning are still built on the host below.
     } else if (mt_small) {
-        hcpp_launch(c, ops41sycl::HcPostPrePM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 0, 0, 4, H}, // (OWN_MT_HCPP)
-                    strm[c], (const act_t *)b.ob, (const float *)b.post_a, (const float *)b.comb_a, (const float *)nullptr,
-                    (float *)nullptr, (const float *)b.pre_a, b.x);
+#ifdef OWN_LAB_OWNER146
+        if(mixA){
+#ifdef OWN_LAB_MHC162
+            if(carry162)post162(c,false,b.pre_a,b.post_a,b.comb_a);
+            else
+#endif
+            {
+                ++ow146[c].post[0];
+                verify146(c,mixA,b.pre_a,b.post_a,b.comb_a);
+            }
+            hcpp_launch(c, ops41sycl::HcPostPrePM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 0, 0, 4, H}, // (OWN_MT_HCPP)
+                        strm[c], (const act_t *)b.ob, (const float *)(mixA+1024), (const float *)(mixA+2048), (const float *)nullptr,
+                        (float *)nullptr, (const float *)(mixA+0), b.x);
+        }else
+#endif
+        {
+            hcpp_launch(c, ops41sycl::HcPostPrePM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 0, 0, 4, H}, // (OWN_MT_HCPP)
+                        strm[c], (const act_t *)b.ob, (const float *)b.post_a, (const float *)b.comb_a, (const float *)nullptr,
+                        (float *)nullptr, (const float *)b.pre_a, b.x);
+        }
         if (ck2n(b.x, p + "ffn_norm.weight", b.xn, p + "hc_ffn_", dsF, dF0, dF1)) {
             // OWN_CK2 bit 1: the pre-norm, the dot rows and the router rows in one launch
         } else if (rd) { // the dot rows ride in the router's launch
@@ -3356,10 +4032,29 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
                 gemv_m(c, p + "ffn_gate_inp.weight", b.xn + (size_t)ru0 * H, H, b.router + (size_t)ru0 * g.experts,
                        (size_t)g.experts, 0, ru1 - ru0);
         }
+#ifdef OWN_LAB_INDEX147
+#if defined(OWN_LAB_CARRY148) && !defined(OWN_LAB_SCRATCH154)
+        if(!c && proof148() && active146() && bpos()==3840 && L==10)
+            sample147(5,bias,384*sizeof(float));
+#endif
+        if(!c && request115==710 && active146() && bpos()==3840 && L==10){
+            if(H!=5120 || g.experts!=384 || rsp || dsp)throw std::runtime_error("router147 diagnostic shape");
+            sample147(4,b.xn,256*5120*4);
+            // GGUF tags this matrix as F32, but the live packed
+            // allocation stores only its significant BF16 words.
+            const auto &rt=wgt[c].at(p+"ffn_gate_inp.weight");
+            const auto &rm=we(p+"ffn_gate_inp.weight");
+            const size_t rb=pk41::packed_row_bytes(rm.type,size_t(rm.cols));
+            if(!rt.packed || rt.r0 || rt.nrows!=384 || rm.type!=iq3::Type::F32 ||
+               rm.cols!=5120 || rb!=5120*2)throw std::runtime_error("router147 packed layout");
+            sample147(5,rt.p,rt.nrows*rb);
+            sample147(6,b.router,256*384*4);
+        }
+#endif
         // (OWN_MT_DSPLIT: the finish after the act pull; prt-1 bit 1: the top-k of this card's tokens)
         shared_done = mt_rfuse && route_shared_m(c, p, bias, !dsp, ru0, ru1 - ru0);
 #ifdef OWN_LAB_FFN103
-        if(route104 && borrowed95.limit && !dr_step && mt_heads && ((m4_128 && M==4) || M==6 || M==8)){
+        if(route104 && borrowed95.limit && !dr_step && mt_heads && ((m2_138 && M==2) || (m4_128 && M==4) || M==6 || M==8)){
             if(seg!=PX_ALL || px_run[c] || rsp || dsp || xt[c].on || active36 || mt_rfuse ||
                 ru0 || ru1!=unsigned(M) || mt_tg_of(M) || !route_shared_m(c,p,bias,true,0,unsigned(M)))
                 throw std::runtime_error("route104 eligibility");
@@ -3374,7 +4069,12 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
                                          (const float *)b.router + (size_t)ru0 * g.experts, bias, b.ids + (size_t)6 * ru0,
                                          b.prob + (size_t)6 * ru0);
             tok_set(c, 0);
+#ifdef OWN_LAB_OWNER146
+            if (!dsp) rows_launch(c,finish146(true,p+"hc_ffn_",b.pre_f,b.post_f,b.comb_f));
+            reference146(p+"hc_ffn_",b.pre_f,b.post_f,b.comb_f);
+#else
             if (!dsp) rows_launch(c, tokr(hc_finish(c, p + "hc_ffn_", b.pre_f, b.post_f, b.comb_f), FS, 4, 4, 16));
+#endif
         }
         if (rsp) prt_route_send(c, (unsigned)M); // prt-1 bit 1: this card's ids / weights to every peer
     } else {
@@ -3420,20 +4120,37 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     } // (PX_P3A)
     DownRoute down_route;
     const bool union_ffn=active36 && range36.pass==2;
+#ifdef OWN_LAB_BAND166
+    const int first_ffn=union_ffn?int(first166(L)):0;
+    if(union_ffn && range36.slot==first_ffn) {
+        const auto &z=pipe48[c];
+        if(z.armed || z.launched || z.next.raw || z.shared_x || z.x4 || z.layer!=-1)
+            throw std::runtime_error("166 stale lookahead");
+    }
+#else
+    constexpr int first_ffn=0;
+#endif
     if (union_ffn && (seg!=(PX_P3B|PX_P4|PX_P5) || !fixed.enabled || mt_heads ||
-                      M!=256 || L<(o.start70?15:o.resident60?20:22) || L>=(o.q4_tail47?40:37) || px_run[c] || mt_rfuse || rsp))
+                      M!=256 || L<first36() || L>=(o.q4_tail47?40:37) || px_run[c] || mt_rfuse || rsp))
         throw std::runtime_error("E2b FFN mode");
     const bool reuse=!union_ffn && mx_down_mode && L>=q4fixed::Plan::first;
     if (reuse && (seg!=PX_ALL || px_run[c] || xt[c].on || !fixed.enabled || L>=q4fixed::Plan::layers))
         throw std::runtime_error("down reuse needs one full fixed layer");
     if (seg & PX_P3B) {
+#ifdef OWN_LAB_FLOW172
+        flow172::part(8);
+#endif
     if (rsp) prt_route_wait(c); // prt-1 bit 1: every card's ids / weights in place before their first reader
-    if (o.q4_groups && ((!mt_heads && M==256) || (o.q4_groups==2 && mt_heads && M>=3 && (M<=6 || (o.live66 && M<=8))))) {
+    if (o.q4_groups && ((!mt_heads && M==256) || (o.q4_groups==2 && mt_heads && (M>=3
+#ifdef OWN_LAB_PROFILE141
+        || (M==2 && r4_141 && borrowed95.limit && !active36 && tile106)
+#endif
+        ) && (M<=6 || (o.live66 && M<=8))))) {
         if ((!union_ffn && seg!=PX_ALL) || mt_eu || px_run[c] || xt[c].on || !fixed.enabled ||
             !mx_dedupe || !mx_fixed_pair || mx_down_mode!=2 || group_run[c].raw || !b.ids || !egrp[c])
             throw std::runtime_error("MX22 incompatible layer or stale route");
         const unsigned n=6u*unsigned(M);
-        if (union_ffn && o.pipe48 && range36.slot) {
+        if (union_ffn && o.pipe48 && range36.slot!=first_ffn) {
             auto &z=pipe48[c];
             if (z.layer!=L || z.next.raw!=b.ids || z.next.slots!=n || z.next.calls!=2 || z.launched || z.armed)
                 throw std::runtime_error("missing X3 lookahead");
@@ -3467,7 +4184,7 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
                                                       (const uint32_t *)b.ids, egrp[c]);
         }
     }
-    if (union_ffn && o.pipe49 && range36.slot) {
+    if (union_ffn && o.pipe49 && range36.slot!=first_ffn) {
         auto &z=pipe48[c];
         if (shared_done || !z.shared_x || z.shared_x!=b.xn || z.x4 || z.launched ||
             b.shg!=scm[c][0].shg || b.shu!=scm[c][0].shu)
@@ -3490,7 +4207,7 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
 #endif
     if (px_run[c]) px_fire_pend(c); // OWN_PX_MOVE bit 1: a deferred pull beside the routed gate / up
     if (union_ffn) {
-        if (!o.pipe48 || !range36.slot) {
+        if (!o.pipe48 || range36.slot==first_ffn) {
             projection37(c,L,range36.slot,0,b.xn,b.expg);
             projection37(c,L,range36.slot,1,b.xn,b.expu);
         }
@@ -3518,7 +4235,11 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         }
     }
     if (dsp) ds_arm(c, dsF, dF0, dF1); // OWN_MT_DSPLIT: the FFN mix's partials ride the expert-act pull
+#ifdef OWN_LAB_SPAN171
+    const bool look=union_ffn && o.pipe48 && range36.slot+1<width171();
+#else
     const bool look=union_ffn && o.pipe48 && range36.slot+1<o.q4_span46;
+#endif
     if (look) {
         auto &z=pipe48[c];
         if (z.armed || z.launched || z.next.raw || dsp || !mt_small || !z.odd || z.odd==egrp[c] ||
@@ -3526,6 +4247,12 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
             throw std::runtime_error("X3 slot not ready");
         z.armed=true;
     }
+#ifdef OWN_LAB_OWNER146
+    arm146(c,true);
+#ifdef OWN_LAB_MHC162
+    if(carry162)mhc162[c].arm(true);
+#endif
+#endif
     xsite(c, PX_X3, actM, (unsigned)g.mid, 7u * (unsigned)M, tm0[c], tm1[c], XP_ACT);
     if (look) {
         auto &z=pipe48[c];
@@ -3555,6 +4282,9 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     } // (PX_P3B)
     // ---- phase 4: routed and shared down, combine (OWN_MT_DSPLIT: + the FFN mix's finish, riding or before)
     if (seg & PX_P4) {
+#ifdef OWN_LAB_FLOW172
+        flow172::part(9);
+#endif
     if (union_ffn)
         projection37(c,L,range36.slot,2,b.act,b.expd);
     else if (reuse)
@@ -3583,7 +4313,11 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     }
     // Current SwiGLU has retired both shared projections. Only X4 writes
     // the peer output arena. Join it before phase 5 consumes the FFN rows.
+#ifdef OWN_LAB_SPAN171
+    const bool look49=union_ffn && o.pipe49 && range36.slot+1<width171();
+#else
     const bool look49=union_ffn && o.pipe49 && range36.slot+1<o.q4_span46;
+#endif
     if (look49) {
         auto &z=pipe48[c];
         if (z.armed || z.x4 || z.launched || z.shared_x || z.layer!=L || !z.next.raw ||
@@ -3611,17 +4345,42 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     } // (PX_P4)
     // ---- phase 5: stream post (+ the next attention's collapse)
     if (!(seg & PX_P5)) return;
+#ifdef OWN_LAB_FLOW172
+        flow172::part(10);
+#endif
     const int Ln = L + 1;
     const bool pp = post_pre_ok() && Ln != 1 && Ln != 14 && (Ln < o.layer_end || o.head);
     if (mt_small) {
-        if (pp)
-            hcpp_launch(c, ops41sycl::HcPostPrePM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 4, 4, 4, H}, // (OWN_MT_HCPP)
-                        strm[c], (const act_t *)b.ob, (const float *)b.post_f, (const float *)b.comb_f,
-                        (const float *)b.pre_f, b.cur_pre, (const float *)b.pre_f, b.x);
-        else
-            launch(c, (size_t)M * H, 64, ops41sycl::HcPostPM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 4, 4}, strm[c],
-                   (const act_t *)b.ob, (const float *)b.post_f, (const float *)b.comb_f, (const float *)b.pre_f,
-                   b.cur_pre);
+#ifdef OWN_LAB_OWNER146
+        if(mixF){
+#ifdef OWN_LAB_MHC162
+            if(carry162)post162(c,true,b.pre_f,b.post_f,b.comb_f);
+            else
+#endif
+            {
+                ++ow146[c].post[1];
+                verify146(c,mixF,b.pre_f,b.post_f,b.comb_f);
+            }
+            if (pp)
+                hcpp_launch(c, ops41sycl::HcPostPrePM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 4, 4, 4, H}, // (OWN_MT_HCPP)
+                            strm[c], (const act_t *)b.ob, (const float *)(mixF+1024), (const float *)(mixF+2048),
+                            (const float *)(mixF+0), b.cur_pre, (const float *)(mixF+0), b.x);
+            else
+                launch(c, (size_t)M * H, 64, ops41sycl::HcPostPM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 4, 4}, strm[c],
+                       (const act_t *)b.ob, (const float *)(mixF+1024), (const float *)(mixF+2048), (const float *)(mixF+0),
+                       b.cur_pre);
+        }else
+#endif
+        {
+            if (pp)
+                hcpp_launch(c, ops41sycl::HcPostPrePM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 4, 4, 4, H}, // (OWN_MT_HCPP)
+                            strm[c], (const act_t *)b.ob, (const float *)b.post_f, (const float *)b.comb_f,
+                            (const float *)b.pre_f, b.cur_pre, (const float *)b.pre_f, b.x);
+            else
+                launch(c, (size_t)M * H, 64, ops41sycl::HcPostPM<Act>{g.h, (unsigned)M, H4, H, 4, 16, 4, 4}, strm[c],
+                       (const act_t *)b.ob, (const float *)b.post_f, (const float *)b.comb_f, (const float *)b.pre_f,
+                       b.cur_pre);
+        }
     } else {
         for (int t = 0; t < M; ++t) {
             tok_set(c, t);
@@ -4158,7 +4917,11 @@ void s39_rows(int c, int L, bool shadow) {
     const int h0 = MtN::half;
     MtN::half = (int)n; // (tokr, skn_norm5 and the dense forms: n tokens from token a on)
     try {
+#ifdef OWN_LAB_SKIP161
+        if ((!shadow || Shape161::prove(request115)) && !mx_ready[c])
+#else
         if (!shadow && !mx_ready[c]) // the collapse (layer L - 1's post did not run it; tpm_layer's HcPreAM)
+#endif
             launch(c, (size_t)n * H, 32, ops41sycl::HcPreAM<Act>{g.h, n, 4 * H, 4, H},
                    (const act_t *)(strm[c] + (size_t)(a - tb0) * 4 * H), (const float *)bt.cur_pre, x);
         const float *wn = wp<float>(c, p + "attn_norm.weight");
@@ -4238,7 +5001,19 @@ void skip39_report() {
                  o.layer_end - 1, s39_checks, s39_rows_n, per.c_str(), tot ? "MISMATCH" : "ALL SAME");
 }
 private:
+#ifdef OWN_LAB_SKIP161
+#include "skip161.inc"
+#ifdef OWN_LAB_RETAINED168
+#include "retained168.inc"
+#ifdef OWN_LAB_OWNERS176
+#include "owners176.inc"
+#endif
+#endif
+#endif
 void tpm_card_step(int c) {
+#ifdef OWN_LAB_FLOW172
+    flow172::Capture tape(capture172 ? &traces172[c] : nullptr);
+#endif
     if (ck1_run) return tpm_card_step1(c); // OWN_CK1: a one-token check
     sc_keep[c] = sc[c];
     streams_keep[c] = streams[c];
@@ -4250,11 +5025,17 @@ void tpm_card_step(int c) {
         fin_attn[c] = false;
         xt[c].on = xt[c].pending = false;
         mx_ready[c] = false;
-        auto eng = [&] {
+        // STEVE-110: in a grouped prompt the prefix visit owns L1's Engram rows only; L14's are re-read, projected
+        // and exchanged in the slot's own L14 visit (the prefix's xengM half for L14 would be overwritten by the
+        // later slots' prefix visits before L14 runs). Same rows, same kernels, same values.
+        const bool split110 = o.start110 && active36;
+        if (split110 && (px_blk || bcs_blk() || mt_n != 256)) throw std::runtime_error("STEVE-110 Engram split mode");
+        const unsigned eng_mask = split110 ? 1u : 3u;
+        auto eng = [&](unsigned mask) {
             const auto e0 = std::chrono::steady_clock::now();
             rusage r0{}, r1{};
             getrusage(RUSAGE_THREAD, &r0);
-            tpm_engram_upload(c);
+            tpm_engram_upload(c, mask);
             getrusage(RUSAGE_THREAD, &r1);
             eng_ru_add(c, r0, r1);
             eng_t[c] += std::chrono::duration<double>(std::chrono::steady_clock::now() - e0).count();
@@ -4262,33 +5043,79 @@ void tpm_card_step(int c) {
             if (o.eng_gate & 1u) eng_gate(c); // eng-gate-1, blocks: every card's rows read before any launches past layer 0
         };
         const bool prefix36 = !active36 || range36.prefix();
-        if (prefix36 && !o.eng_late) eng();
+        if (prefix36 && !o.eng_late) eng(eng_mask);
         if (o.layer_begin != 0) throw std::runtime_error("multi-token step needs every layer");
         if (prefix36) tpm_embed(c, !o.eng_late); // late: the rows' copy comes after layer 0's launches; the step's end waits
-        if (prefix36 && !o.eng_late) tpm_engram_kv(c);
+        if (prefix36 && !o.eng_late) tpm_engram_kv(c, eng_mask);
         if (px_blk) // OWN_PX: the layers as two halves
             px_layers(c, [&] {
-                eng();
+                eng(3u);
                 tpm_engram_kv(c);
             });
         else
         for (int L = active36 ? range36.begin : o.layer_begin;
              L < (active36 ? range36.end : o.layer_end); ++L) {
+#ifdef OWN_LAB_FLOW172
+            flow172::layer(L);
+#endif
             if (o.eng_late && L == 1) { // the host reads the rows while the card runs the embed and layer 0
-                eng();
-                tpm_engram_kv(c);
+                eng(eng_mask);
+                tpm_engram_kv(c, eng_mask);
             }
+            if (split110 && L == 14 && engram110(range36)) { // STEVE-110: this slot's L14 rows, right before L14's phase 0
+                eng(2u);                                         // (pass 1) waits on them; pass 2 is FFN work only
+                tpm_engram_kv(c, 2u);
+                ++eng110[c];
+            }
+#ifdef OWN_LAB_SKIP161
+#ifdef OWN_LAB_PUBLISH167
+            if (active36 && L==20 && publish167(c,L))continue;
+#endif
+            if (active36 && L==39 && short161(c))continue;
+#endif
             if (s39_skip() && L == o.layer_end - 1) { // skip39-1 (OWN_SKIP39): the last layer's kept rows only
                 s39_layer(L, c);
                 continue;
             }
             if (active36 && range36.pass) {
-                if (L<(o.start70?15:o.resident60?20:22) || L>=(o.q4_tail47?40:37) || range36.end!=L+1 || o.q4_split36<3)
+                if (L<first36() || L>=(o.q4_tail47?40:37) || range36.end!=L+1 || o.q4_split36<3)
                     throw std::runtime_error("E2b layer bounds");
+#ifdef OWN_LAB_X1173
+                if(phase173.half) {
+                    auto &u=un37[c];
+                    auto &z=ex173[c];
+                    if(!use173() || !active146() || !x1_173::selected(L) || !u.bound || u.live ||
+                       range36.pass!=1 || range36.slot!=phase173.slot || group_run[c].raw ||
+                       copy115[c].issued!=copy115[c].joined || ow146[c].armed || z.send!=-1 ||
+                       !skip_head || pos!=long(span120)*4096+phase173.slot*256 || o.idx_split ||
+                       o.mt_dsplit || o.prt || px_tok || packed78 || virtual81>=0 || !qs[c].is_in_order())
+                        throw std::runtime_error("173 layer state");
+                    z.count.enter(phase173,span120,L,u.next);
+                    if(phase173.half==x1_173::phaseA){
+                        if(phase173.copy()>=0)start173(c,L);
+                        tpm_layer(L,c,PX_P0A|PX_P0B|PX_P1|PX_P1B);
+                        if(phase173.copy()>=0)join173(c);
+                    }else{
+                        if(phase173.direct()) {
+                            z.count.last(span120,L);
+                            const auto &h=lay_m(256);
+                            arm146(c,false);
+                            xsite(c,PX_X1,which173(15),g.ototal,256,h.oa0[c],h.oa1[c],xp_oa_m(256));
+                        }
+                        tpm_layer(L,c,PX_P2A|PX_P2B|PX_P3A);
+                    }
+                    if(z.send!=-1 || ow146[c].armed ||
+                       (phase173.direct()?(!u.live || u.next!=16):u.live))
+                        throw std::runtime_error("173 half retirement");
+                }else
+#endif
                 tpm_layer(L,c,range36.pass==1 ?
                     PX_P0A|PX_P0B|PX_P1|PX_P1B|PX_P2A|PX_P2B|PX_P3A :
                     PX_P3B|PX_P4|PX_P5);
             } else tpm_layer(L, c);
+#ifdef OWN_LAB_SKIP161
+            if (active36 && L==39)compare161(c);
+#endif
         }
         if (s39_blk && o.skip39_check) s39_compare(c); // skip39-1 check: the shadow rows against the full layer's
         tpd_lend[c] = now_s(); // tpd-1: every layer launched
@@ -4297,12 +5124,25 @@ void tpm_card_step(int c) {
             tok_end(c);
             tpm_head_all(c, hdefer);
         } else if (o.head && !skip_head) {
+#ifdef OWN_LAB_EDGE175
+            if(active36){
+                auto plan=edge175::fixture(request115);
+                if(!plan.at(pos) || mt_n!=256 || count175[c].head++)
+                    throw std::runtime_error("175 head");
+                tok_set(c,int(plan.valid)-1);
+            }else tok_set(c,mt_n-1);
+#else
             tok_set(c, mt_n - 1);
+#endif
             x_ready[c] = mx_ready[c];
             tp_head(c);
             x_ready[c] = false;
         } else {
             twait(c);
+        }
+        if (check110 && active36 && range36.begin <= 14 && range36.end > 14) {
+            if (range36.pass != 2) diag110_slot(c);
+            if (range36.pass != 1) diag143_post(c);
         }
         if (active36 && !range36.last()) {
             // The no-head branch above drained this range. DSpark features are
@@ -4394,7 +5234,15 @@ int32_t decode_block_tp(const int32_t *toks, int mt) {
     ++tp_stepn;
     tp_abort = false;
     tp_go();
-    if (prefix36 && o.eng_early && !eng_ahead.empty() && (long)comp_ids.size() == pos + mt) engram_ask_ahead();
+    if (prefix36 && o.eng_early && !eng_ahead.empty() && (long)comp_ids.size() == pos + mt) {
+#ifdef OWN_LAB_AHEAD152
+        if(active146()) {
+            try { next152(); }
+            catch(...) { tp_join(); throw; }
+        } else
+#endif
+        engram_ask_ahead();
+    }
     tp_join();
     mt_n = 0;
     s39_blk = false;

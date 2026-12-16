@@ -22,6 +22,11 @@ bool enabled98() const {
     auto mode=std::getenv("OWN_CACHE93");
     return mode && !std::strcmp(mode,"lab") && std::getenv("OWN_SPAN98");
 }
+#ifdef OWN_LAB_SLOTS157
+#include "slots157.inc"
+static constexpr int firstSlot98=1;
+#else
+static constexpr int firstSlot98=8;
 uint8_t *base98(int c) {
     if(!pooled83 || max_seq!=526336 || g.hd!=512 || c<0 || c>=8 || !keys83[c][3] ||
        !arena83.holds(span98) || span98.begin || span98.limit+kv83::Pool::page>prefix95 ||
@@ -51,25 +56,50 @@ void fence98(bool init) {
     }
     for(int c=0;c<8;++c)qs[c].wait_and_throw();
 }
+#endif
 public:
 bool parked98() const {
     for(unsigned u=1;u<4;++u)if(arena83.get(u).limit)return true;
     return false;
 }
 void begin98(long rid) {
+#ifdef OWN_LAB_SLOTS157
+    auto start157=std::chrono::steady_clock::now();
+#endif
     auto l=arena83.get(0);
     if(!o.pipe48 || !o.pipe49 || !o.start70 || !o.mixed72 || !enabled98() || !safe76 || !cache93 || !fast_engram() || !o.cache63_on || !partial86 ||
+#ifdef OWN_LAB_PROFILE141
+       bound76 || l.begin || l.limit!=132096+kv83::Pool::page || l.owner || span98.limit ||
+#else
        bound76 || l.begin || l.limit!=131072+kv83::Pool::page || l.owner || span98.limit ||
+#endif
        mtba_n()!=264 || mtb_n()!=256 || g.h!=5120 || sizeof(act_t)!=4)
         throw std::runtime_error("span98 reservation");
     for(unsigned u=1;u<4;++u)if(arena83.get(u).limit)throw std::runtime_error("span98 parked lease");
+#ifdef OWN_LAB_SLOTS157
+    if(borrowed95.limit || !lab108() || !pooled83 || !arena83.holds(l))
+        throw std::runtime_error("157 invalid ownership");
+#endif
     span98=l;
+#ifdef OWN_LAB_SLOTS157
+    for(int c=0;c<8;++c){
+        cleared157(c);
+        if(!saved98[c].empty() || !before157[c].empty())throw std::runtime_error("157 outstanding prompt");
+        before157[c]=native157(c);
+    }
+    boundary157(true);
+#else
     fence98(true);
-    for(int c=0;c<8;++c)for(int s=8;s<16;++s){
+#endif
+    for(int c=0;c<8;++c)for(int s=firstSlot98;s<16;++s){
         auto &v=carry36[c][s-1];
         auto &b=un37[c].slots[s];
         if(v.stream || b.xn)throw std::runtime_error("span98 stale slot");
+#ifdef OWN_LAB_SLOTS157
+        auto p=slot157(c,s);
+#else
         auto p=base98(c)+(s-8)*stride98;
+#endif
         auto end=p+stride98-page95;
         auto take=[&](auto &dst,size_t n){
             p+=(page95-reinterpret_cast<uintptr_t>(p)%page95)%page95;
@@ -87,17 +117,34 @@ void begin98(long rid) {
         take(b.comb,264*16);
     }
     for(int c=0;c<8;++c)saved98[c]=pointers98(c);
+#ifdef OWN_LAB_SLOTS157
+    std::fprintf(stderr,"begin98 rid=%ld gen=%llu bytes=%zu\n",rid,(unsigned long long)l.generation,15*stride98);
+    startNs157=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start157).count();
+    std::fprintf(stderr,"slots157 rid=%ld removed=%zu slots=15 stripes=3/4/8 ranks=8\n",rid,reclaimed157);
+#else
     std::fprintf(stderr,"begin98 rid=%ld gen=%llu bytes=%zu\n",rid,(unsigned long long)l.generation,size98);
+#endif
 }
 void end98(long rid) {
+#ifdef OWN_LAB_SLOTS157
+    auto start157=std::chrono::steady_clock::now();
+#endif
     if(!span98.limit)return;
     for(auto *queues:{&qs,&upqs,&xqs,&cqs,&pfq})
         for(auto &q:*queues)q.wait_and_throw();
+#ifdef OWN_LAB_SLOTS157
+    boundary157(false);
+#else
     fence98(false);
+#endif
     for(int c=0;c<8;++c){
         auto &u=un37[c];
         if(saved98[c]!=pointers98(c))throw std::runtime_error("span98 unpaired swap");
         saved98[c].clear();
+#ifdef OWN_LAB_SLOTS157
+        if(before157[c]!=native157(c))throw std::runtime_error("157 native pointer not restored");
+        before157[c].clear();
+#else
         auto check=[&](const void *ptr){
             auto off=reinterpret_cast<uintptr_t>(ptr)-reinterpret_cast<uintptr_t>(base98(c));
             if(off<size98)throw std::runtime_error("span98 scratch alias");
@@ -108,16 +155,30 @@ void end98(long rid) {
             check(b.cur_pre);check(b.xn);check(b.prob);check(b.post_f);
             check(b.pre_f);check(b.comb_f);
         }
+#endif
         if(u.bound || u.live || u.next)throw std::runtime_error("span98 live union");
-        for(int s=8;s<16;++s){
+        for(int s=firstSlot98;s<16;++s){
             auto &v=carry36[c][s-1];
+#ifdef OWN_LAB_SLOTS157
+            if(reinterpret_cast<uint8_t*>(v.stream)!=slot157(c,s))
+#else
             if(reinterpret_cast<uint8_t*>(v.stream)!=base98(c)+(s-8)*stride98)
+#endif
                 throw std::runtime_error("span98 stream still bound");
             v={};
             u.slots[s]={};
         }
+#ifdef OWN_LAB_SLOTS157
+        cleared157(c);
+#endif
     }
+#ifdef OWN_LAB_SLOTS157
+    auto ns157=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start157).count();
+    std::fprintf(stderr,"timing157 rid=%ld acquire_ns=%lld release_ns=%lld\n",rid,startNs157,(long long)ns157);
+    std::fprintf(stderr,"end98 rid=%ld gen=%llu guards=144 restored=8 cleared=120\n",rid,(unsigned long long)span98.generation);
+#else
     std::fprintf(stderr,"end98 rid=%ld gen=%llu guards=72\n",rid,(unsigned long long)span98.generation);
+#endif
     o.q4_span46=8;
     span98={};
 }

@@ -133,7 +133,15 @@ void bind76(unsigned user,bool fresh,bool prefill,unsigned quantum,unsigned inpu
         }
     }
     if(fresh) reset_sequence();
+#ifdef OWN_LAB_CONE164
+    if(prefill)fresh164(fresh);
+#endif
+
+#ifdef OWN_LAB_SPAN171
+    if(comp_ids.size()!=size_t(pos) || (prefill && (quantum!=4096 || pos%256 || grid171().cursor(pos)!=int(span120))))
+#else
     if(comp_ids.size()!=size_t(pos) || (prefill && pos%quantum))
+#endif
         throw std::runtime_error("slots76 history mismatch");
     o.q4_span46=quantum/256; // full eight-slot scratch was allocated at load
     for(int c=0;c<8;++c) {
@@ -141,8 +149,30 @@ void bind76(unsigned user,bool fresh,bool prefill,unsigned quantum,unsigned inpu
         if(prefill) {
             // Visit-order invariants are relative to the bound sequence.
             auto &u=un37[c];
+#ifdef OWN_LAB_SPAN171
+            u.groups=size_t(span120)*18;
+#else
             u.groups=size_t(pos/quantum)*18;
-            u.resident_groups=size_t(pos/quantum)*7;
+#endif
+#ifdef OWN_LAB_SKIP161
+#ifdef OWN_LAB_SPAN171
+            if(pos && Shape161::trim(request115))u.groups-=prior161(span120);
+#else
+            if(pos && Shape161::trim(request115))u.groups-=prior161(pos/quantum);
+#endif
+#endif
+#ifdef OWN_LAB_SPAN171
+            u.resident_groups=size_t(span120)*(22-first36());
+#else
+            u.resident_groups=size_t(pos/quantum)*(22-first36());
+#endif
+#ifdef OWN_LAB_PUBLISH167
+#ifdef OWN_LAB_SPAN171
+            u.resident_groups-=layers167(span120);
+#else
+            u.resident_groups-=layers167(pos/quantum);
+#endif
+#endif
             stats[c].capture47=stats[c].inject47=0;
         }
     }

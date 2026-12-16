@@ -35,6 +35,7 @@ void alloc37(int c) {
     }
     u.saved_ids=b.ids;
     u.slots[0]={b.xn,b.prob,b.pre_f,b.post_f,b.comb_f};
+#ifndef OWN_LAB_SLOTS157
     for (int s=1;s<o.q4_span46;++s) {
         auto &v=u.slots[s];
         v.xn=dalloc<act_t>(c,mtba_n()*g.h);
@@ -43,6 +44,7 @@ void alloc37(int c) {
         v.post=dalloc<float>(c,mtba_n()*4);
         v.comb=dalloc<float>(c,mtba_n()*16);
     }
+#endif
     const int metadata98=enabled98()?16:o.q4_span46;
     u.ids=dalloc<uint32_t>(c,metadata98*1536);
     u.map=dalloc<uint32_t>(c,metadata98*1536);
@@ -55,6 +57,10 @@ void alloc37(int c) {
 // Main thread only, after joining all workers. The original slot zero
 // scratch pointers are restored at the end of every visit.
 void bind37(int c,int slot) {
+#ifdef OWN_LAB_SLOTS157
+    if(!span98.limit || borrowed95.limit || slot<0 || slot>=16 || !un37[c].slots[slot].xn)
+        throw std::runtime_error("157 unowned bind");
+#endif
     auto &u=un37[c];
     u.bound=!u.bound;
     const auto &v=u.slots[u.bound ? slot : 0];
@@ -74,13 +80,44 @@ long virtual81=-1;
 void produce37(int c,int L,int slot,const std::string &prefix) {
     auto &u=un37[c];
     const long base=virtual81>=0 ? virtual81 : pos-256*slot;
+#ifdef OWN_LAB_RETAINED168
+#ifdef OWN_LAB_SPAN171
+    if(split168() && L>=22)hold168[c].t.check171(pre171(span120+1));
+#else
+    if(split168() && L>=22)hold168[c].t.check(span120+1);
+#endif
+#endif
     // The resident layers already has all 384 experts on device. Retain the eight
     // raw route lists, but do not touch the previous cold bank's retirement,
     // map, host buffers, counters or copy events.
     if (L<22) {
-        if (!o.resident60 || L<(o.start70?15:20) || !u.bound || u.live || slot!=u.next ||
-            base<0 || base%(256*o.q4_span46) || u.resident_groups!=size_t(base/(256*o.q4_span46)*(o.start70?7:2)+L-(o.start70?15:20)) ||
+        if (!o.resident60 || L<first36() || !u.bound || u.live || slot!=u.next ||
+#ifdef OWN_LAB_SPAN171
+            base<0 || base!=start171(span120) || u.resident_groups!=size_t(span120*(22-first36())+L-first36())
+#else
+            base<0 || base%(256*o.q4_span46) || u.resident_groups!=size_t(base/(256*o.q4_span46)*(22-first36())+L-first36())
+#endif
+#ifdef OWN_LAB_PUBLISH167
+#ifdef OWN_LAB_SPAN171
+                -layers167(span120)
+#else
+                -layers167(base/4096)
+#endif
+#endif
+                ||
+#ifdef OWN_LAB_SKIP161
+#ifdef OWN_LAB_SPAN171
+            u.groups!=size_t(span120*18-prior161(span120)) || scm[c][0].ids!=u.ids+slot*1536 ||
+#else
+            u.groups!=size_t(base/4096*18-prior161(base/4096)) || scm[c][0].ids!=u.ids+slot*1536 ||
+#endif
+#else
+#ifdef OWN_LAB_SPAN171
+            u.groups!=size_t(span120*18) || scm[c][0].ids!=u.ids+slot*1536 ||
+#else
             u.groups!=size_t(base/(256*o.q4_span46)*18) || scm[c][0].ids!=u.ids+slot*1536 ||
+#endif
+#endif
             group_run[c].raw || (o.q4_span46!=8 && o.q4_span46!=16 && !(o.start70 && o.q4_span46==1)) || !o.pipe49)
             throw std::runtime_error("resident60 producer order");
         if (!slot) {
@@ -99,11 +136,36 @@ void produce37(int c,int L,int slot,const std::string &prefix) {
             }
         }
         if (u.base!=base || u.layer!=L) throw std::runtime_error("resident60 mixed slots");
+#ifdef OWN_LAB_SPAN171
+        if (++u.next==width171()) { u.live=true; ++u.resident_groups; }
+#else
         if (++u.next==o.q4_span46) { u.live=true; ++u.resident_groups; }
+#endif
         return;
     }
-    if (!u.bound || u.live || slot!=u.next || base<0 || base%(256*o.q4_span46) ||
+#ifdef OWN_LAB_BAND166
+    const int first_live=int(first166(L));
+#else
+    constexpr int first_live=0;
+#endif
+#ifdef OWN_LAB_SPAN171
+    if (!u.bound || u.live || slot!=u.next+first_live || base<0 || base!=start171(span120) ||
+#else
+    if (!u.bound || u.live || slot!=u.next+first_live || base<0 || base%(256*o.q4_span46) ||
+#endif
+#ifdef OWN_LAB_SKIP161
+#ifdef OWN_LAB_SPAN171
+        u.groups!=size_t(span120*18-prior161(span120)+L-22) || L<22 || L>=40 ||
+#else
+        u.groups!=size_t(base/4096*18-prior161(base/4096)+L-22) || L<22 || L>=40 ||
+#endif
+#else
+#ifdef OWN_LAB_SPAN171
+        u.groups!=size_t(span120*(o.q4_tail47?18:15)+L-22) || L<22 || L>=(o.q4_tail47?40:37) ||
+#else
         u.groups!=size_t(base/(256*o.q4_span46)*(o.q4_tail47?18:15)+L-22) || L<22 || L>=(o.q4_tail47?40:37) ||
+#endif
+#endif
         scm[c][0].ids!=u.ids+slot*1536 || group_run[c].raw)
         throw std::runtime_error("E2b route producer order");
     ++u.next;
@@ -112,8 +174,14 @@ void produce37(int c,int L,int slot,const std::string &prefix) {
     const unsigned first_slot=slot+1-batch;
     const unsigned start_id=first_slot*1536;
     const unsigned count_id=batch*1536;
-    if(first_slot && (u.base!=base || u.layer!=L))throw std::runtime_error("E2b partial layer");
-    if(!first_slot){u.base=base;u.layer=L;u.rows=0;}
+    const bool reset=first_slot==unsigned(first_live);
+#ifdef OWN_LAB_BAND166
+    if(first_slot<unsigned(first_live) || (first_live && batch!=1))
+        throw std::runtime_error("166 producer offset");
+    if(reset)++edges166[c].reset;
+#endif
+    if(!reset && (u.base!=base || u.layer!=L))throw std::runtime_error("E2b partial layer");
+    if(reset){u.base=base;u.layer=L;u.rows=0;}
     const unsigned old=u.rows;
     auto &v=stats[c];
     const auto start=stamp();
@@ -126,15 +194,15 @@ void produce37(int c,int L,int slot,const std::string &prefix) {
     rusage before{};
     getrusage(RUSAGE_THREAD,&before);
     auto &m=u.ranks;
-    union36::append(m,fixed,L,{u.host_ids+start_id,count_id},!first_slot,o.q4_tail47);
+    union36::append(m,fixed,L,{u.host_ids+start_id,count_id},reset,o.q4_tail47);
     if(m.rows<old)throw std::runtime_error("E2b lost bank ranks");
     const unsigned added=m.rows-old;
     if (m.rows>union36::cold)throw std::runtime_error("E2b union width");
     for(unsigned i=start_id;i<start_id+count_id;++i) {
         const auto e=u.host_ids[i];
         const int idx=m.index[e];
-        if(idx<0 || unsigned(idx)>=q4fixed::Plan::keep+m.rows ||
-           (idx>=q4fixed::Plan::keep && m.source[idx-q4fixed::Plan::keep]!=e))
+        if(idx<0 || unsigned(idx)>=fixed.active()+m.rows ||
+           (unsigned(idx)>=fixed.active() && m.source[idx-fixed.active()]!=e))
             throw std::runtime_error("E2b invalid slot map");
         u.host_map[i]=unsigned(idx);
     }
@@ -183,7 +251,11 @@ void produce37(int c,int L,int slot,const std::string &prefix) {
     u.rows=m.rows;
     u.logical_rows+=added;
     ++u.batches;
+#ifdef OWN_LAB_SPAN171
+    if(slot+1!=width171())u.early_rows+=added;
+#else
     if(slot+1!=o.q4_span46)u.early_rows+=added;
+#endif
     else {u.live=true;++u.groups;}
     record_mx_stage(c,stamp()-begin,before);
 }
@@ -192,17 +264,44 @@ void projection37(int c,int L,int slot,unsigned k,const float *x,float *out,bool
     auto &u=un37[c];
     auto &z=pipe48[c];
     auto &run=ahead ? z.next : group_run[c];
+#ifdef OWN_LAB_SPAN171
+    if (ahead && (!o.pipe48 || !z.launched || k>=2 || slot!=range36.slot+1 || slot>=width171()))
+#else
     if (ahead && (!o.pipe48 || !z.launched || k>=2 || slot!=range36.slot+1 || slot>=o.q4_span46))
+#endif
         throw std::runtime_error("X3 lookahead order");
     const int current=slot-int(ahead);
+#ifdef OWN_LAB_BAND166
+    const int first_live=int(first166(L));
+#else
+    constexpr int first_live=0;
+#endif
     if (!u.bound || !u.live || k>2 || run.calls!=k || run.slots!=1536 ||
         run.raw!=u.ids+slot*1536 || u.layer!=L || (virtual81>=0 ? u.base!=virtual81 : u.base+256*current!=pos) ||
-        u.next!=o.q4_span46+current || !u.hot[k] || !u.pool[k] || !x || !out)
+#ifdef OWN_LAB_SPAN171
+        current<first_live || u.next!=width171()+current-2*first_live || !u.hot[k] || !u.pool[k] || !x || !out)
+#else
+        current<first_live || u.next!=o.q4_span46+current-2*first_live || !u.hot[k] || !u.pool[k] || !x || !out)
+#endif
         throw std::runtime_error("E2b projection order");
     const bool resident=L<22;
-    if (resident && (!o.resident60 || L<(o.start70?15:20) || (o.q4_dpas42 && !o.down85)))
+    if (resident && (!o.resident60 || L<first36() || (o.q4_dpas42 && !o.down85)))
         throw std::runtime_error("resident60 projection bounds");
-    if (!resident && !slot) {
+    if (!resident && slot==first_live) {
+#ifdef OWN_LAB_BAND166
+#ifdef OWN_LAB_SPAN171
+        if(!u.rows || ahead || u.next!=width171()-first_live)
+#else
+        if(!u.rows || ahead || u.next!=o.q4_span46-first_live)
+#endif
+            throw std::runtime_error("166 missing first projection");
+        auto &v=edges166[c];
+        if(v.consumed!=3*(u.groups-1)+k)
+            throw std::runtime_error("166 first slot order");
+        ++v.consumed;
+        if(!k)++v.map;
+        ++v.ready;
+#endif
         if(!k)(void)qs[c].ext_oneapi_submit_barrier({u.mapped});
         if(u.rows)(void)qs[c].ext_oneapi_submit_barrier({u.ready[k]});
     }
@@ -215,7 +314,7 @@ void projection37(int c,int L,int slot,unsigned k,const float *x,float *out,bool
         gk.cold=nullptr;
         gk.map=nullptr;
     } else {
-        gk.hot=q4fixed::Plan::keep;
+        gk.hot=fixed.active();
         gk.nexp=gk.hot+u.rows;
         gk.cold=u.pool[k];
         gk.map=u.map+slot*1536;
@@ -229,9 +328,21 @@ void projection37(int c,int L,int slot,unsigned k,const float *x,float *out,bool
     ++stats[c].grouped_calls;
     if (!o.q4_dpas42 || (down && !o.down85)) ++stats[c].tiled_calls;
     if (!resident) ++stats[c].projections;
-    if (down && ++u.next==2*o.q4_span46) {
+#ifdef OWN_LAB_SPAN171
+    if (down && ++u.next==2*(width171()-first_live)) {
+#else
+    if (down && ++u.next==2*(o.q4_span46-first_live)) {
+#endif
         if (!resident) {
             u.retired=qs[c].ext_oneapi_submit_barrier();
+#ifdef OWN_LAB_BAND166
+#ifdef OWN_LAB_SPAN171
+            if(slot!=width171()-1 || ++edges166[c].retired!=u.groups)
+#else
+            if(slot!=o.q4_span46-1 || ++edges166[c].retired!=u.groups)
+#endif
+                throw std::runtime_error("166 retirement");
+#endif
             u.previous=true;
         }
         u.next=0;

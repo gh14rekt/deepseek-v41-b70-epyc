@@ -93,12 +93,34 @@ namespace shared56 {
 // at a time. Scratch is local to this rank's in-order compute queue.
 inline void prepare_panel120(sycl::queue &q,const uint8_t *w,const float *x,float *out,
                     H *a,uint8_t *z,bool prepare) {
+#ifdef OWN_LAB_FLOW172
+    if (prepare) flow172::note("@input",q.parallel_for(sycl::range<1>(M*D),[=](sycl::id<1> id){
+        unsigned i=id[0],t=i/(8*D)*8+(i/16)%8,k=i%(8*D)/128*16+i%16;
+        float v=x[t*D+k];
+        H upper(v);
+        a[i]=upper;a[M*D+i]=H((v-float(upper))*2048.f);
+    }));
+#else
     if (prepare) q.parallel_for(sycl::range<1>(M*D),[=](sycl::id<1> id){
         unsigned i=id[0],t=i/(8*D)*8+(i/16)%8,k=i%(8*D)/128*16+i%16;
         float v=x[t*D+k];
         H upper(v);
         a[i]=upper;a[M*D+i]=H((v-float(upper))*2048.f);
     });
+#endif
+#ifdef OWN_LAB_FLOW172
+    flow172::note("@panel",q.parallel_for(sycl::range<1>(R*C*16),[=](sycl::id<1> id){
+        unsigned j=id[0],r=(j/(C*256))*16+j%16,b=(j/256)%C,pair=j/16%16;
+        const uint8_t *s=w+r*C*34;
+        uint8_t *v=z+(r/16*C+b)*BS;
+        if(!pair){
+            v[r%16*2]=s[D+b*2];
+            v[r%16*2+1]=s[D+b*2+1];
+        }
+        unsigned ix=b/4*128+pair*8+b%4, iy=32+pair*32+r%16*2;
+        v[iy]=s[ix]; v[iy+1]=s[ix+4];
+    }));
+#else
     q.parallel_for(sycl::range<1>(R*C*16),[=](sycl::id<1> id){
         unsigned j=id[0],r=(j/(C*256))*16+j%16,b=(j/256)%C,pair=j/16%16;
         const uint8_t *s=w+r*C*34;
@@ -110,6 +132,7 @@ inline void prepare_panel120(sycl::queue &q,const uint8_t *w,const float *x,floa
         unsigned ix=b/4*128+pair*8+b%4, iy=32+pair*32+r%16*2;
         v[iy]=s[ix]; v[iy+1]=s[ix+4];
     });
+#endif
 }
 inline void enqueue(sycl::queue &q,const uint8_t *w,const float *x,float *out,
                     H *a,uint8_t *z,bool prepare,bool cooperative=false) {

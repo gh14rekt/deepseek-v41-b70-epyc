@@ -99,6 +99,27 @@ template<int K,int R,unsigned Slots=N> inline void enqueue(sycl::queue &q,const 
     static_assert(Slots==N || Slots==36 || Slots==48);
     constexpr unsigned Groups=Slots==N?NG:48;
     static_assert((Groups*(R/16))%8==0);
+#ifdef OWN_LAB_FLOW172
+    if(prepare) flow172::note("@pack",q.parallel_for(sycl::range<1>(Groups*8*K),[=](sycl::id<1> idx){
+        unsigned j=idx[0],g=j/(8*K);
+        if(g>=grp[0])return;
+        const unsigned t=(j/16)%8,k=(j%(8*K))/128*16+j%16;
+        const unsigned cnt=grp[G::CNT+g];
+        const unsigned slot=t<cnt?grp[G::SLOT+g*G::CAP+t]:0;
+        // X3 interleaves six routed vectors with one shared vector.
+        // Consume only the first six and leave the shared path intact.
+        const unsigned row=K==2304 ? (slot/6)*7+slot%6 : slot/6;
+        const float f=t<cnt && slot<Slots?x[row*K+k]:0.0f;
+        if(grp[0]>Groups || cnt>8 || !cnt || slot>=Slots || !sycl::isfinite(f) || sycl::fabs(f)>65504.f ||
+           (!t && !k && (map ? map[slot] : grp[G::EXP+g])>=nexp)){
+            sycl::atomic_ref<unsigned,sycl::memory_order::relaxed,sycl::memory_scope::device,
+                             sycl::access::address_space::global_space>(*bad).store(1);
+        }
+        H upper(f);
+        a[j]=upper;
+        a[size_t(Groups)*8*K+j]=H((f-float(upper))*2048.f);
+    }));
+#else
     if(prepare) q.parallel_for(sycl::range<1>(Groups*8*K),[=](sycl::id<1> idx){
         unsigned j=idx[0],g=j/(8*K);
         if(g>=grp[0])return;
@@ -118,6 +139,11 @@ template<int K,int R,unsigned Slots=N> inline void enqueue(sycl::queue &q,const 
         a[j]=upper;
         a[size_t(Groups)*8*K+j]=H((f-float(upper))*2048.f);
     });
+#endif
+#ifdef OWN_LAB_FLOW172
+    flow172::note(K==2304?"@down":"@gateUp",q.parallel_for(sycl::nd_range<1>(Groups*(R/16),8),Tile<K,R,Slots>{w,a,grp,map,out,cold,hot,nexp,retained}));
+#else
     q.parallel_for(sycl::nd_range<1>(Groups*(R/16),8),Tile<K,R,Slots>{w,a,grp,map,out,cold,hot,nexp,retained});
+#endif
 }
 }

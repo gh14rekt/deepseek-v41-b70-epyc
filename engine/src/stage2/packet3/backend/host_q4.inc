@@ -67,13 +67,19 @@ Entry103 ffn103[TILES][2*layers103];
 struct alignas(64) Counts103 { unsigned built=0,submitted=0,shared=0,route=0; } hits103[TILES]{};
 bool route104=false,graph103=false, shared104=false;
 #endif
+static constexpr bool m2_138 =
+#ifdef OWN_LAB_SHORT138
+    true;
+#else
+    false;
+#endif
 static constexpr bool m4_128 =
 #ifdef OWN_LAB_DRAFT128
     true;
 #else
     false;
 #endif
-struct alignas(64) PairCount101 { unsigned six=0, eight=0, four=0; } hits101[TILES]{};
+struct alignas(64) PairCount101 { unsigned six=0, eight=0, four=0, two=0; } hits101[TILES]{};
 void arm101(long rid, bool wide) {
 #ifdef OWN_LAB_FFN103
     pair101=wide;
@@ -98,6 +104,10 @@ void report101(long rid) const {
 #ifdef OWN_LAB_DRAFT128
     for(int c=0;c<8;++c)
         std::fprintf(stderr,"pair128 rid=%ld card=%d four=%u\n",rid,c,hits101[c].four);
+#ifdef OWN_LAB_SHORT138
+    for(int c=0;c<8;++c)
+        std::fprintf(stderr,"pair138 rid=%ld card=%d two=%u\n",rid,c,hits101[c].two);
+#endif
 #endif
 }
 #endif
@@ -126,7 +136,7 @@ static bool rid_in106(const char *env, long rid) {
     return hit;
 }
 bool tile106=false;
-struct alignas(64) TileCount106 { unsigned six=0, eight=0, four=0; } hits106[TILES]{};
+struct alignas(64) TileCount106 { unsigned six=0, eight=0, four=0, two=0; } hits106[TILES]{};
 void arm106(long rid, bool wide) {
     if (!wide || !std::getenv("OWN_LAB_1214") || !std::getenv("OWN_TEST104") ||
         std::getenv("OWN_TEST103") || !std::getenv("OWN_PAIR107_RIDS"))
@@ -148,6 +158,10 @@ void report106(long rid) const {
 #ifdef OWN_LAB_DRAFT128
     for(int c=0;c<8;++c)
         std::fprintf(stderr,"tile128 rid=%ld card=%d four=%u\n",rid,c,hits106[c].four);
+#ifdef OWN_LAB_SHORT138
+    for(int c=0;c<8;++c)
+        std::fprintf(stderr,"tile138 rid=%ld card=%d two=%u\n",rid,c,hits106[c].two);
+#endif
 #endif
 }
 #endif
@@ -180,13 +194,28 @@ void snapshot93(long rid,const char *phase) {
                 rid,phase,c,int(fast_q8_1214),(unsigned long long)q8_rows1214[c]);
 }
 private:
+#ifdef OWN_LAB_CACHE163
+unsigned cache_mode() const { return cache163_active() ? cache163::tag : borrowed95.limit ? 32u : cache93 ? 12u : o.mixed72 ? 10u : o.cache71 ? 9u : 7u; }
+#else
 unsigned cache_mode() const { return borrowed95.limit ? 32u : cache93 ? 12u : o.mixed72 ? 10u : o.cache71 ? 9u : 7u; }
+#endif
+#ifdef OWN_LAB_CACHE163
+unsigned cache_capacity(unsigned layer) const { return cache163_active() ? cache163::capacity(layer) : borrowed95.limit ? 32u : cache93 ? 12u : o.mixed72 ? cache62::mixed_capacity(layer) : cache_mode(); }
+#else
 unsigned cache_capacity(unsigned layer) const { return borrowed95.limit ? 32u : cache93 ? 12u : o.mixed72 ? cache62::mixed_capacity(layer) : cache_mode(); }
+#endif
 
 uint8_t *region62(int c,const cache62::Batch &b,unsigned part) {
     const unsigned i=cache62::region(b.layer,part);
     static_assert(union36::cold>=192 && cold_bytes%16==0);
     const auto [pool,row]=cache62::location(i,cache_mode());
+#ifdef OWN_LAB_CACHE163
+    if(cache163_active() && pool>=3) {
+        if(!decode62[c].ready || row+cache_capacity(b.layer)>cache163::rows(pool))
+            throw std::runtime_error("163 tail row");
+        return base163(c,pool)+size_t(row)*cold_bytes;
+    }
+#endif
     if(pool>=3)return tail95(c,pool-3,row);
     if(!un37[c].pool[pool] || row+cache_capacity(b.layer)>union36::cold ||
        (!pool && row<cache62::max_slots) || reinterpret_cast<uintptr_t>(un37[c].pool[pool])%16)
@@ -273,7 +302,15 @@ void report_host_q4(const char *phase) {
         if (o.q4_split36>=3 && !std::strcmp(phase,"prompt")) {
             const auto &u=un37[c];
             if (o.resident60) {
-                if (u.resident_groups*18!=u.groups*(o.start70?7:2)) throw std::runtime_error("resident60 count");
+#ifdef OWN_LAB_SKIP161
+                if ((u.resident_groups
+#ifdef OWN_LAB_PUBLISH167
+                     +layers167(spans120())
+#endif
+                     )*18!=(u.groups+dropped161())*size_t(22-first36())) throw std::runtime_error("resident60 count");
+#else
+                if (u.resident_groups*18!=u.groups*size_t(22-first36())) throw std::runtime_error("resident60 count");
+#endif
                 std::fprintf(stderr,"resident60 prompt card=%d groups=%zu\n",c,u.resident_groups);
             }
             std::fprintf(stderr,"early44 card=%d batch=%u batches=%zu early=%zu\n",
@@ -504,7 +541,9 @@ void init_cold(int c, ColdFill &stats) {
             throw std::runtime_error("cold bank requires host USM");
         const auto copy_start=stamp();
         unsigned count=0;
-        for (unsigned x=0;x<384;++x) if (dp.bank->local[x]<0) {
+        for (unsigned j=0;j<384;++j) {
+            const unsigned x=dp.bank->visit(j);
+            if(dp.bank->local[x]>=0)continue;
             if (count>=prompt_q4::cold || table.row[x])
                 throw std::runtime_error("invalid cold bank membership");
             auto *dst=buf+size_t(count++)*cold_bytes;
@@ -687,7 +726,7 @@ void project42(int c,GroupRun &run,const uint32_t *grp,bool per_slot,const uint8
                const uint8_t *cold,unsigned hot,unsigned nexp) {
     if(per_slot!=(run.calls==2) || !active36 || mt_heads || run.slots!=1536 || run.calls>unsigned(o.down85?2:1) || !x || !w || !out ||
        !scratch42[c] || !qs[c].is_in_order() || !nexp || nexp>384 ||
-       (map ? (hot!=q4fixed::Plan::keep || nexp<hot || !cold) : (nexp!=384 || cold)))
+       (map ? (hot!=fixed.active() || nexp<hot || !cold) : (nexp!=384 || cold)))
         throw std::runtime_error("invalid DPAS42 projection");
     if(!run.calls){run.input42=x; run.map42=map;}
     else if((run.calls==1 && run.input42!=x) || run.map42!=map)throw std::runtime_error("DPAS42 activation reuse");
@@ -712,7 +751,7 @@ void mx_rows(int c, const ops41draft::RoutedMXFP4 &k, const uint8_t *w, const fl
         k.xtok!=(down?7u*2304u:5120u))
         throw std::runtime_error("MX22 route or projection mismatch");
     if (o.q4_uq && k.nsl==256*6 && ids!=original) {
-        if (k.hot!=q4fixed::Plan::keep || k.nexp<k.hot || k.nexp-k.hot>prompt_q4::cold)
+        if (k.hot!=fixed.active() || k.nexp<k.hot || k.nexp-k.hot>prompt_q4::cold)
             throw std::runtime_error("invalid split bank dimensions");
         const size_t misses=k.nexp-k.hot;
         const bool shifted=run.calls==1 && 2*misses<=prompt_q4::cold;
@@ -742,11 +781,19 @@ void mx_rows(int c, const ops41draft::RoutedMXFP4 &k, const uint8_t *w, const fl
         if(k.nsl==36) compute.template operator()<36>();
         else compute.template operator()<48>();
         ++count108[c].decode;
-    } else if (tile106 && borrowed95.limit && ((m4_128 && k.nsl==24) || k.nsl==6u*6u || k.nsl==6u*8u)) {
-        // mx_rows already fixed rows (288 | 640), cols, spt and xtok above.
-        if (k.rows%2) throw std::runtime_error("tile106 shape");
-        submit_grouped(q4group::RoutedMXFP4G2<8,true,2>{k.rows,k.cols,k.spt,k.xtok,k.per_slot_x},2);
-        ++(k.nsl==24 ? hits106[c].four : k.nsl==36 ? hits106[c].six : hits106[c].eight);
+    } else if (tile106 && borrowed95.limit && ((m2_138 && k.nsl==12) || (m4_128 && k.nsl==24) || k.nsl==6u*6u || k.nsl==6u*8u)) {
+#ifdef OWN_LAB_PROFILE141
+        if(k.nsl==12) {
+            if(!r4_141 || k.rows%4 || active36) throw std::runtime_error("M2 R4 shape");
+            submit_grouped(q4group::RoutedMXFP4G2S140<8>{k.rows,k.cols,k.spt,k.xtok,k.per_slot_x},4);
+        } else
+#endif
+        {
+            // mx_rows already fixed rows (288 | 640), cols, spt and xtok above.
+            if (k.rows%2) throw std::runtime_error("tile106 shape");
+            submit_grouped(q4group::RoutedMXFP4G2<8,true,2>{k.rows,k.cols,k.spt,k.xtok,k.per_slot_x},2);
+        }
+        ++(k.nsl==12 ? hits106[c].two : k.nsl==24 ? hits106[c].four : k.nsl==36 ? hits106[c].six : hits106[c].eight);
 #endif
     } else if (o.q4_tile2 && k.nsl==256*6) {
         submit_grouped(q4group::RoutedMXFP4G2<8,true,2>{k.rows,k.cols,k.spt,k.xtok,k.per_slot_x},2);
@@ -839,7 +886,7 @@ void use_down(int c,DownRoute &r,const std::string &name,const uint32_t *ids,uns
     v.expert_bytes+=total;
     record_mx_stage(c,stamp()-t,before);
     ops41draft::RoutedMXFP4 k{dp.nrows,unsigned(e.cols),nsl,6u,unsigned(xtok),true};
-    k.hot=q4fixed::Plan::keep;
+    k.hot=fixed.active();
     k.nexp=k.hot+(r.batch62.cached ? cache_capacity(r.batch62.layer) : r.misses);
     k.cold=r.batch62.cached ? region62(c,r.batch62,2) : mx_stage[c];
     if(r.batch62.partial) {
@@ -922,6 +969,32 @@ void target_mx(int c,const std::string &name,const float *x,size_t xtok,
             const unsigned layer=q4fixed::Plan::first+state.batches%18;
             if (dp.bank!=&fixed.banks[layer])throw std::runtime_error("cache62 layer order");
             batch=state.layers[layer-22].plan(*dp.bank,layer,host,nsl,mx_map_host[c],cache_capacity(layer));
+#ifdef OWN_LAB_CACHE163
+            if(borrowed95.limit) {
+                if(!batch.cached || batch.uploads>cache_capacity(layer) || batch.unique>cache_capacity(layer))
+                    throw std::runtime_error("163 fixture bypass");
+                auto &v=count163[c];
+#ifdef OWN_LAB_RETENTION174
+                if(replace174()){
+                    if(!cache163_active())throw std::runtime_error("174 stale layout");
+                    // Only touch replacement priorities after the real plan has
+                    // pinned every requested row. DMA, cache offsets and consumers retain
+                    // this plan. No row in the active set can be evicted until a later call.
+                    v.history[layer-22].update(state.layers[layer-22],batch,cache_capacity(layer),
+                                               dp.bank->active(),nsl,mx_map_host[c]);
+                }
+#endif
+#ifdef OWN_LAB_FLOW172
+                if(profile141()) v.shadow.observe(*dp.bank,layer,host,nsl,batch);
+#endif
+                unsigned k=unsigned(cache163_active() && layer>=31);
+                ++v.steps[k];v.lookup[k]+=batch.unique;v.miss[k]+=batch.uploads;
+                for(unsigned j=0;j<batch.uploads;j++){
+                    if(batch.offsets[j]>=cache_capacity(layer))throw std::runtime_error("163 upload bound");
+                    v.high[k]+=batch.offsets[j]>=32;
+                }
+            }
+#endif
             if(!batch.cached && batch.unique>cache62::max_slots) throw std::runtime_error("cache bypass bounds");
             ++state.batches;
             state.unique+=batch.unique;
@@ -955,7 +1028,7 @@ void target_mx(int c,const std::string &name,const float *x,size_t xtok,
             }
             mx_staged_bytes[c]+=size_t(batch.uploads)*bytes;
             ids=mx_map[c];
-            k.hot=q4fixed::Plan::keep;
+            k.hot=fixed.active();
             k.nexp=k.hot+cache_capacity(batch.layer);
             k.cold=base;
         } else if (mx_dedupe) {
@@ -988,7 +1061,7 @@ void target_mx(int c,const std::string &name,const float *x,size_t xtok,
                     stage_one(nu,x);
                     ++nu;
                 }
-                map[s]=uint32_t(pos[x])+(dp.bank?q4fixed::Plan::keep:0);
+                map[s]=uint32_t(pos[x])+(dp.bank?fixed.active():0);
             }
             if (chunks) push_chunk(c,0,mx_send[c],bytes,gate_sent,nu,true,streamed);
             q4stage::publish(streamed);
@@ -998,7 +1071,7 @@ void target_mx(int c,const std::string &name,const float *x,size_t xtok,
             ids=mx_map[c]; k.nexp=nu;
             if (dp.bank) {
                 if (k.w2) throw std::runtime_error("fixed bank incompatible with w2 pair: "+name);
-                k.hot=q4fixed::Plan::keep;
+                k.hot=fixed.active();
                 k.cold=mx_stage[c];
                 k.nexp+=k.hot;
                 if(batch.partial) {

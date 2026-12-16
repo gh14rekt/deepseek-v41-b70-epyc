@@ -82,7 +82,11 @@ struct Live86 {
         if(limit==524288) {
             if(op=="G")q.cap=131072;
             else if(op=="D" && (in>>q.cap) && (q.cap==65536 || q.cap==131072 ||
-                    q.cap==262144 || q.cap==524288))op="G";
+                    q.cap==262144 || q.cap==524288
+#ifdef OWN_LAB_PROFILE141
+                    || (q.wide98 && q.cap==132096)
+#endif
+                    ))op="G";
             else return error("badreq");
         }
         if(op!="G" || !(in>>u>>q.left>>count) || u<0 || u>=4 || count<0 || count>128 || q.left<1)
@@ -101,9 +105,18 @@ struct Live86 {
         q.rid=rid;
         if(lab93) {
             for(auto &s:slots)if(s.rid)return error("busy");
+#ifdef OWN_LAB_PROFILE141
+            if(q.tail95 && (u!=0 || q.cap!=132096 || n>131072 ||
+                    (n==131072 && q.left>1024)))return error("badreq");
+#else
             if(q.tail95 && (u!=0 || q.cap!=131072))return error("badreq");
+#endif
             if(q.tail95 && be.parked98())return error("context_busy");
+#ifdef OWN_LAB_TAIL170
+            if(!q.wide98 || !q.tail95 || !tail170::valid(rid,n,q.left))return error("badreq");
+#else
             if((q.wide98 && n%4096) || n<256 || n%256)return error("badreq");
+#endif
         }
         // Exact extension only. Re-evaluate the pending last token, never
         // truncate compressed KV or trust a client-provided prefix length.
@@ -133,8 +146,21 @@ struct Live86 {
 #endif
             be.snapshot93(rid,"start");
         }
+#ifdef OWN_LAB_EDGE175
+        if(!lab93 || !q.wide98 || !q.tail95 || q.used || !q.held.empty())
+            return error("badreq");
+        const auto tile=edge175::fixture(rid);
+        check(q.input.size()==size_t(tile.size()),"175 logical length");
+        q.aligned=q.input;
+        // The private grouped work area is discarded before verification.
+        // Leave the actual request and its token count untouched.
+        for(unsigned j=0;j<tile.inactive();++j)
+            q.aligned.push_back(q.input.at(tile.fill(j,edge175::candidate(rid))));
+        check(q.aligned.size()==size_t(tile.physical),"175 tile width");
+#else
         const size_t full=q.input.size()/256*256;
         if(full>q.used) q.aligned.assign(q.input.begin(),q.input.begin()+full);
+#endif
         send("@@P "+std::to_string(rid)+" reused="+std::to_string(q.used)+" prefill="+std::to_string(n-q.used));
         slots[u]=std::move(q);
         policy.rate[u]=.84;
@@ -188,8 +214,18 @@ struct Live86 {
         int32_t next=-1;
         const bool block=s.used%256==0 && s.used<s.aligned.size();
         const int quantum=s.wide98 ? 4096 : block && solo && s.used%2048==0 && s.aligned.size()-s.used>=2048?2048:256;
+#ifdef OWN_LAB_SPAN171
+        unsigned actual171=quantum;
+#endif
         if(s.wide98){
+#ifdef OWN_LAB_SPAN171
+            const auto sg=span171::fixture(s.rid);
+            actual171=256*sg.live(sg.cursor(s.used));
+            check(solo && block && s.aligned.size()==size_t(sg.end()) &&
+                  s.used+actual171<=s.aligned.size(),"171 schedule");
+#else
             check(solo && block && s.used%4096==0 && s.aligned.size()-s.used>=4096,"span98 schedule");
+#endif
             if(!s.used)be.begin98(s.rid);
         }
         if(!s.used || block) {
@@ -197,9 +233,24 @@ struct Live86 {
             if(block) {
                 be.dr_keep_from=long(s.aligned.size())-128;
                 next=be.chunk36(s.aligned,map,256,true);
+#ifdef OWN_LAB_SPAN171
+                s.used+=actual171;
+#else
                 s.used+=quantum;
+#endif
             }
             be.drain76();
+#ifdef OWN_LAB_TAIL170
+            if(s.wide98 && block && s.used==s.aligned.size()) {
+#ifdef OWN_LAB_EDGE175
+                next=be.retire175(s.rid,s.input,map,next);
+                s.aligned.clear();
+#else
+                next=be.native170(s.rid,s.input,map,next);
+#endif
+                s.used=s.input.size();
+            }
+#endif
         }
         if(!block) {
             // Teacher force arbitrary tails with the same target path used
@@ -274,11 +325,14 @@ struct Live86 {
             check(r.verified_width==w || (gated && r.verified_width==6)
 #ifdef OWN_LAB_DRAFT128
                   || (lab93 && gated && r.verified_width==4)
+#ifdef OWN_LAB_SHORT138
+                  || (lab93 && gated && r.verified_width==2)
+#endif
 #endif
                   ,"bad verified width");
             w=r.verified_width;
 #ifdef OWN_LAB_FFN103
-            if (lab93 && gated)traceWidths.push_back(w==8 ? '7' : w==4 ? '3' : '5');
+            if (lab93 && gated)traceWidths.push_back(w==8 ? '7' : w==4 ? '3' : w==2 ? '1' : '5');
 #endif
             for(int j=0;j<n;++j) {
                 auto &slot=slots[owners[j]];

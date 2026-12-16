@@ -1,0 +1,150 @@
+#ifdef OWN_LAB_X1173
+// The A visit writes local OA + its mix plane. At the next A visit send
+// that preceding slot on the same independent copy engine used by X3/X4.
+// B consumes the gathered slot after the host join and device fence.
+x1_173::Step phase173{-1,0};
+struct alignas(64) Exchange173 {
+    x1_173::Count count;
+    tp8::XchgP8 op{};
+    int send=-1;
+    unsigned checked=0;
+    uint64_t payload=0,submit=0,sync=0;
+} ex173[TILES];
+// References are stored only by rank zero in the full 32K proof. Compare
+// all eight ranks in the alternate 32K pass at the same consumer boundary.
+std::vector<uint32_t> reference173[15*16];
+#ifdef OWN_LAB_UNION177
+bool use173()const{return matrix165::candidate177(request115);}
+#else
+bool use173()const{return request115==1080 || request115==1040;}
+#endif
+unsigned events173()const{return count119()+(use173()?spans120()*15*15:0);}
+unsigned which173(int slot)const{
+    if(slot<0 || slot>=16 || !base146 || xactM+256u*g.ototal>xengM ||
+       xoaM+256u*g.ototal>xobM || xobM+256u*5120>xactM)
+        throw std::runtime_error("173 peer planes");
+    return (slot&1)?xactM:xoaM;
+}
+unsigned mix173(int slot)const{return base146+x1_173::ao(slot)*plane146;}
+void compare173(int c,int l,const float *oa,const float *mix) {
+    if((request115!=1070 && request115!=1080) || !active146() || !x1_173::selected(l) ||
+       span120!=2 || (request115==1070 && c))return;
+    if(mt_n!=256 || !oa || !mix || pos!=8192+256*range36.slot ||
+       (request115==1080 && (phase173.half!=x1_173::phaseB || phase173.slot!=range36.slot ||
+        oa!=xarena[c]+which173(range36.slot) || mix!=xarena[c]+mix173(range36.slot))))
+        throw std::runtime_error("173 comparison phase");
+    auto &ref=reference173[x1_173::layer_index(l)*16+range36.slot];
+    const size_t words=size_t(256)*g.ototal;
+    std::vector<uint32_t> data(words+plane146);
+    qs[c].memcpy(data.data(),oa,words*4);
+    qs[c].memcpy(data.data()+words,mix,plane146*4).wait_and_throw();
+    if(request115==1070) {
+        if(!ref.empty())throw std::runtime_error("173 stale proof");
+        ref=std::move(data);
+    }else if(data!=ref)throw std::runtime_error("173 carried OA or mHC drift");
+    ++ex173[c].checked;
+}
+void finish173() {
+    if(phase173.half)throw std::runtime_error("173 half did not close");
+    for(unsigned c=0;c<8;++c){
+        auto &z=ex173[c];
+        z.count.finish(use173()?spans120():0);
+        const unsigned proof=request115==1080 || (request115==1070 && !c)?240:0;
+        if(z.send!=-1 || z.checked!=proof || z.payload!=uint64_t(z.count.sent)*7*(256*(g.ototal/8)+32*24)*4 ||
+           bool(z.submit)!=use173() || bool(z.sync)!=use173())
+            throw std::runtime_error("173 payload coverage");
+        std::fprintf(stderr,"x1173 arm=%ld card=%u halves=%u joined=%u direct=%u checks=%u width=%u bytes=%llu submit_ns=%llu sync_ns=%llu\n",
+            request115,c,z.count.halves,z.count.joined,z.count.direct,z.checked,unsigned(g.ototal),
+            (unsigned long long)z.payload,(unsigned long long)z.submit,(unsigned long long)z.sync);
+        z=Exchange173{};
+    }
+    for(auto &ref:reference173){
+        if((request115==1070 || request115==1080)!=!ref.empty())throw std::runtime_error("173 proof bank");
+        if(request115==1080)std::vector<uint32_t>().swap(ref);
+    }
+}
+void start173(int c,int l) {
+    auto &z=ex173[c];
+    const int j=phase173.copy();
+    if(j<0 || !use173() || j+1!=range36.slot || phase173.slot!=j+1 || ow146[c].armed ||
+       z.send!=-1 || !active146() || !owned146(false) || un37[c].live || range36.pass!=1 ||
+       pipe48[c].armed || group_run[c].raw || copy115[c].issued!=copy115[c].joined)
+        throw std::runtime_error("173 transfer order");
+    z.count.push(span120,l,j);
+    z.send=j;
+    ow146[c].armed=mix173(j);
+    const auto &h=lay_m(256);
+    xsite(c,PX_X1,which173(j),g.ototal,256,h.oa0[c],h.oa1[c],xp_oa_m(256));
+    if(ow146[c].armed || z.op.seq!=xseq[c])throw std::runtime_error("173 unclaimed transfer");
+}
+void push173(int c,tp8::XchgP8 op,unsigned mix){
+    auto &z=ex173[c];
+    auto &v=copy115[c];
+    if(!v.copy || !v.pool || !z.count.sent || z.count.sent!=z.count.joined+1 ||
+       op.rows!=256 || op.stride!=unsigned(g.ototal) || op.me!=unsigned(c) || op.stride%8 ||
+       (op.hi-op.lo)*8!=op.stride || op.lo*8!=op.stride*unsigned(c) || !op.seq ||
+       op.off!=which173(z.send) || mix!=mix173(z.send) || op.protect || o.wire85 ||
+       count119()+z.count.joined>=events173())
+        throw std::runtime_error("173 transfer shape");
+    const auto begun=stamp();
+    const auto event=v.produced[count119()+z.count.joined];
+    auto tag=reinterpret_cast<unsigned*>(direct.p[c][c])+source115;
+    qs[c].fill(tag,op.seq,16);
+    auto q=sycl::get_native<sycl::backend::ext_oneapi_level_zero>(qs[c]);
+    require115(std::holds_alternative<ze_command_list_handle_t>(q) &&
+               std::get<ze_command_list_handle_t>(q)==v.compute,"173 compute list changed");
+    check115(zeCommandListAppendSignalEvent(v.compute,event),"173 ready");
+    auto done=event;
+    check115(zeCommandListAppendWaitOnEvents(v.copy,1,&done),"173 wait");
+    const unsigned pitch=4*op.stride;
+    const ze_copy_region_t region={0,0,0,(op.hi-op.lo)*4,256,1}, pair={0,0,0,512,2,1};
+    const unsigned pp=mix+128*c,co=mix+2048+512*c;
+    auto src=direct.p[c][c];
+    for(unsigned k=1;k<8;++k){
+        auto dst=direct.p[c][(c+k)%8];
+        check115(zeCommandListAppendMemoryCopyRegion(v.copy,dst+op.off+op.lo,&region,pitch,pitch*256,
+                 src+op.off+op.lo,&region,pitch,pitch*256,nullptr,0,nullptr),"173 OA");
+        check115(zeCommandListAppendMemoryCopyRegion(v.copy,dst+pp,&pair,4096,8192,
+                 src+pp,&pair,4096,8192,nullptr,0,nullptr),"173 pre/post");
+        check115(zeCommandListAppendMemoryCopy(v.copy,dst+co,src+co,2048,nullptr,0,nullptr),"173 combine");
+    }
+    for(unsigned k=1;k<8;++k)
+        check115(zeCommandListAppendMemoryCopy(v.copy,direct.p[c][(c+k)%8]+tags115+16*c,tag,
+                 64,nullptr,0,nullptr),"173 arrival tag");
+    z.payload+=7*(256*(op.hi-op.lo)+32*24)*4;
+    z.op=op;
+    z.submit+=stamp()-begun;
+}
+void join173(int c){
+    auto &v=copy115[c];
+    auto &z=ex173[c];
+    if(z.send!=phase173.copy() || z.send<0 || z.op.seq!=xseq[c] ||
+       v.issued!=v.joined || ow146[c].armed)
+        throw std::runtime_error("173 sequence overlap");
+    const auto t=stamp();
+    check115(zeCommandListHostSynchronize(v.copy,5000000000ull),"173 timeout");
+    z.sync+=stamp()-t;
+    auto fence=z.op;
+    fence.rows=0;
+    tp8::submit(qs[c],fence,direct.p[c],xerr[c]);
+    auto *words=reinterpret_cast<unsigned*>(direct.p[c][c]);
+    auto err=xerr[c];
+    unsigned seq=fence.seq, me=unsigned(c);
+    // Between uses of this line the full X2 has completed and the
+    // preceding half-visit has retired on every card.
+    qs[c].single_task([=]{
+        for(unsigned d=0;d<8;++d)if(d!=me)
+            for(unsigned k=0;k<16;++k)if(words[tags115+16*d+k]!=seq){
+                tp8::XchgP8::A bad(words[tp8::poison]);
+                if(!bad.exchange(1)){
+                    err[0]=d+1;
+                    err[2]=tags115+16*d+k+1;
+                    err[3]=seq;
+                }
+                return;
+            }
+    });
+    z.send=-1;
+    z.count.retire();
+}
+#endif

@@ -1,11 +1,18 @@
 #pragma once
 #include "fixed_experts.hpp"
+#ifdef OWN_LAB_CACHE163
+#include "cache163.hpp"
+#endif
 #include <cstdint>
 #include <stdexcept>
 
 namespace cache62 {
 using Plan=q4fixed::Plan;
+#ifdef OWN_LAB_CACHE163
+constexpr unsigned capacity=7, per_pool=27, max_slots=48, max_capacity=40;
+#else
 constexpr unsigned capacity=7, per_pool=27, max_slots=48, max_capacity=32;
+#endif
 static_assert(2*per_pool==3*(Plan::layers-Plan::first));
 static_assert(per_pool*capacity<=Plan::total-Plan::keep);
 
@@ -18,6 +25,12 @@ inline unsigned mixed_capacity(unsigned layer) {
     return caps[layer-22];
 }
 inline Location location(unsigned i, unsigned cap) {
+#ifdef OWN_LAB_CACHE163
+    if(cap==cache163::tag) {
+        const auto p=cache163::at(i);
+        return {p.pool,p.row};
+    }
+#endif
     // Solo lab only. Pools 3..6 denote protected key tails. Each key
     // extent starts beyond the reserved prefix and a separate guard page.
     if(cap==32 && i<54) {
@@ -66,7 +79,11 @@ struct Layer {
 
     Batch plan(const Plan::Bank &bank,unsigned layer,const uint32_t *ids,
                unsigned n,uint32_t *map, unsigned cap=capacity) {
+#ifdef OWN_LAB_CACHE163
+        if(cap!=7 && cap!=9 && cap!=10 && cap!=12 && cap!=32 && cap!=cache163::capacity(layer)) throw std::invalid_argument("cache size");
+#else
         if(cap!=7 && cap!=9 && cap!=10 && cap!=12 && cap!=32) throw std::invalid_argument("cache size");
+#endif
         if (!ids || !map || !n || n>max_slots || layer<Plan::first || layer>=Plan::layers)
             throw std::invalid_argument("cache62 shape");
         Batch b;
@@ -108,7 +125,7 @@ struct Layer {
         }
         for(unsigned s=0;s<n;++s) {
             const int hot=bank.local[ids[s]];
-            map[s]=hot>=0 ? unsigned(hot) : Plan::keep+dst[ranks[s]];
+            map[s]=hot>=0 ? unsigned(hot) : bank.active()+dst[ranks[s]];
         }
         return b;
     }

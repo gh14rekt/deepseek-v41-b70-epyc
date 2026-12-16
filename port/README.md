@@ -1,5 +1,9 @@
 # TP8 offline worker
 
+For the latest single-request benchmark, start with [the 165–177 guide](SOLO.md) and [measured results](evidence/solo177/README.md). These profiles use their own build command, bank and runtime options.
+
+## Earlier comparisons
+
 The compiler flags in [compile114.sh](compile114.sh) match the 1214 residual DPAS comparison. The [environment example](tp8.env.example) is for a container with eight B70 render devices in a shared Level Zero context. Select eight worker CPUs and a coordinator on distinct physical cores near the GPUs. Set OWN_TP_PIN in a local copy of the environment file. Use a container environment file parser because the affinity value contains a semicolon.
 
 Mount this checkout read-only at `/src`, the verified model root read-only at `/weights`, and private writable output and compiler cache directories at `/out` and `/neo`. Run from `/src/engine`. Keep output private because it may contain logits and tokens.

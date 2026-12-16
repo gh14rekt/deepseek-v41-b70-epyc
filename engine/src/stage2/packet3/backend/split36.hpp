@@ -19,14 +19,31 @@ struct Range {
 };
 
 template<class Visit>
-void schedule(long base, Visit visit, bool identity=false, bool grouped=false, int span=blocks, bool tail47=false, bool resident60=false, bool start70=false) {
+#ifdef OWN_LAB_SPAN171
+void schedule(long base, Visit visit, bool identity=false, bool grouped=false, int span=blocks, bool tail47=false, bool resident60=false, bool start70=false, bool start110=false, int split168=0, int live171=0) {
+#else
+void schedule(long base, Visit visit, bool identity=false, bool grouped=false, int span=blocks, bool tail47=false, bool resident60=false, bool start70=false, bool start110=false, int split168=0) {
+#endif
     if(start70 && !resident60) throw std::invalid_argument("start70 requires resident60");
+    if(start110 && !start70) throw std::invalid_argument("start110 requires start70");
     if(resident60 && (!tail47 || !grouped || (span!=8 && !(start70 && (span==1 || span==16))) || identity))
         throw std::invalid_argument("invalid resident60 schedule");
-    const int first=start70 ? 15 : resident60 ? 20 : middle;
+    if(split168 && (!start70 || start110 || span!=16 || !resident60 ||
+        (split168!=2 && split168!=9 && split168!=14 && split168!=15)))
+        throw std::invalid_argument("168 unsupported split");
+    const int first=split168 ? split168 : start110 ? 14 : start70 ? 15 : resident60 ? 20 : middle;
     if(tail47 && !grouped)throw std::invalid_argument("tail requires grouped");
     if(!(start70 && (span==1 || span==16)) && span!=blocks && (span!=8 || !grouped))throw std::invalid_argument("unsupported span");
+#ifdef OWN_LAB_SPAN171
+    if (live171) {
+        if (!grouped || !start70 || !split168 || span!=16 || live171<1 || live171>16 ||
+            identity || base<0 || base%width)
+            throw std::invalid_argument("171 unaligned schedule");
+        span=live171;
+    } else if (base < 0 || base % (width*span) || (identity && grouped)) throw std::invalid_argument("unaligned E1 base");
+#else
     if (base < 0 || base % (width*span) || (identity && grouped)) throw std::invalid_argument("unaligned E1 base");
+#endif
     if (identity) {
         for (int s = 0; s < span; ++s) {
             visit(Range{s, 0, middle});

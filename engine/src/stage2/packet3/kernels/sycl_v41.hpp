@@ -5213,9 +5213,17 @@ struct EngramGateP {
     // within fast()'s bound when h / (32 S) <= 48); when the bracket cannot decide, sub-group 0 runs the chains
     // and hands rstd and float(dot) over in local memory. Then d, g and the update as run(), spread over the
     // work-group. lm: 8 S + 2 words.
+#ifdef OWN_LAB_OWNERS176
+    template <unsigned S, bool packet176=false>
+#else
     template <unsigned S>
+#endif
     [[gnu::always_inline]] inline void run_wg(sycl::nd_item<1> it, int j, float *streams, const float *kvbuf,
+#ifdef OWN_LAB_OWNERS176
+                                              const float *gate_w, uint32_t *lm, float *packet=nullptr) const {
+#else
                                               const float *gate_w, uint32_t *lm) const {
+#endif
         static_assert(S == 4 || S == 8 || S == 16, "S: 4, 8 or 16 sub-groups");
         sycl::sub_group sg = it.get_sub_group();
         const int lane = (int)sg.get_local_linear_id(), sgi = (int)sg.get_group_linear_id();
@@ -5308,6 +5316,13 @@ struct EngramGateP {
         const float g = 1.0f / (1.0f + sycl::exp(-sycl::copysign(sycl::sqrt(sycl::fmax(sycl::fabs(d), clamp_v)), d)));
         float *so = streams + (size_t)j * h;
         const float *vr = kvbuf + (size_t)4 * h;
+#ifdef OWN_LAB_OWNERS176
+        if constexpr(packet176) {
+            if(!sgi && !lane)packet[j]=g;
+            if(!j)for(int i=32*sgi+lane;i<h;i+=32*(int)S)packet[4+i]=vr[i];
+            return;
+        }
+#endif
         for (int i = 32 * sgi + lane; i < h; i += 32 * (int)S) so[i] = so[i] + g * vr[i];
     }
 };
@@ -8045,6 +8060,18 @@ template <unsigned S> struct EngramGateWM {
         k.run_wg<S>(it, (int)(g % 4), streams + t * ss, kvbuf + t * ks, gate_w, lm);
     }
 };
+#ifdef OWN_LAB_OWNERS176
+struct EngPacket176 {
+    EngramGateP k;
+    size_t ks;
+    [[gnu::flatten]] void operator()(sycl::nd_item<1> it,float *streams,const float *rows,const float *gate_w,
+                                     float *payload,uint32_t *lm) const {
+        const unsigned g=it.get_group_linear_id(),t=g/4;
+        if(t>=32)return;
+        k.run_wg<16,true>(it,int(g%4),streams+t*4*5120,rows+t*ks,gate_w,lm,payload+t*5124);
+    }
+};
+#endif
 // EngramGateP for m tokens: sub-group (work-group) 4 * t + j is token t's stream j
 struct EngramGatePM {
     EngramGateP k;

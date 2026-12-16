@@ -2,6 +2,12 @@
 // The first 133120 positions include all four 512-position allowances.
 private:
 static constexpr size_t prefix95=133120, page95=4096;
+#ifdef OWN_LAB_CACHE163
+#include "memory163.inc"
+#endif
+#ifdef OWN_LAB_PROFILE141
+static_assert(132096+2*kv83::Pool::page<=prefix95);
+#endif
 static constexpr unsigned rows95(unsigned j) { return j==3?320:256; }
 uint8_t *base95(int c,unsigned j) {
     static_assert(cold_bytes==783360 && (32*cold_bytes)%page95==0);
@@ -25,6 +31,9 @@ void guard95(bool fill) {
     if(!safe76 || active36 || packed78 || mt_n || mt_heads || pend_state)
         throw std::runtime_error("cache95 undrained");
     guard83(borrowed95,false);
+#ifdef OWN_LAB_CACHE163
+    if(cache163_active()){guard163(fill);return;}
+#endif
     for(int c=0;c<8;++c)for(unsigned j=0;j<4;++j) {
         auto p=base95(c,j);
         const uint8_t pattern=uint8_t(17*borrowed95.generation+4*c+j);
@@ -42,13 +51,33 @@ public:
 void borrow95(long rid) {
     const auto l=arena83.get(0);
     if(span98.limit || !safe76 || !cache93 || !fast_engram() || !o.cache63_on || !partial86 || borrowed95.limit ||
+#ifdef OWN_LAB_PROFILE141
+       bound76 || l.begin || l.limit!=132096+kv83::Pool::page || l.owner)
+#else
        bound76 || l.begin || l.limit!=131072+kv83::Pool::page || l.owner)
+#endif
         throw std::runtime_error("cache95 bad reservation");
     for(unsigned u=1;u<4;++u)if(arena83.get(u).limit)throw std::runtime_error("cache95 parked lease");
     for(int c=0;c<8;++c)if(decode62[c].ready)throw std::runtime_error("cache95 stale layout");
+#ifdef OWN_LAB_SLOTS157
+    for(int c=0;c<8;++c)cleared157(c);
+#endif
     borrowed95=l;
+#ifdef OWN_LAB_CACHE163
+    for(auto &s:count163)s=Stats163{};
+#endif
     guard95(true);
+#ifdef OWN_LAB_TOKEN159
+    begin159(rid);
+#ifdef OWN_LAB_MHC162
+    begin162(rid);
+#endif
+#endif
+#ifdef OWN_LAB_CACHE163
+    std::fprintf(stderr,"borrow95 rid=%ld gen=%llu cap=%u\n",rid,(unsigned long long)l.generation,cache_mode());
+#else
     std::fprintf(stderr,"borrow95 rid=%ld gen=%llu cap=32\n",rid,(unsigned long long)l.generation);
+#endif
 }
 void retire95(long rid) {
     if(!borrowed95.limit)return; // cancellation before prompt completion
@@ -58,8 +87,22 @@ void retire95(long rid) {
     for(auto *queues:{&qs,&upqs,&xqs,&cqs,&pfq})
         for(auto &q:*queues)q.wait_and_throw();
     guard95(false);
+#ifdef OWN_LAB_RESIDENT153
+    counters153(rid);
+#ifdef OWN_LAB_TOKEN159
+    end159(rid);
+#ifdef OWN_LAB_MHC162
+    end162(rid);
+#endif
+#endif
+#endif
     for(int c=0;c<8;++c)switch62(c,false);
+#ifdef OWN_LAB_CACHE163
+    audit163(rid);
+    std::fprintf(stderr,"retire95 rid=%ld gen=%llu guards=%d reset=8\n",rid,(unsigned long long)borrowed95.generation,cache163_active()?144:64);
+#else
     std::fprintf(stderr,"retire95 rid=%ld gen=%llu guards=64 reset=8\n",rid,(unsigned long long)borrowed95.generation);
+#endif
     borrowed95={};
 }
 private:

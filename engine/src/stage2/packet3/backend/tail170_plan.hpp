@@ -1,0 +1,58 @@
+#pragma once
+#ifdef OWN_LAB_SPAN171
+#include "geometry171.hpp"
+#endif
+#include "order165.hpp"
+#include <stdexcept>
+#include <cstddef>
+namespace tail170 {using std::size_t;}
+namespace tail170 {
+inline unsigned rows(long request) {
+    switch(request) {
+      case 1010:return 0;
+      case 1070:case 1080:case 1050:case 1060:return 127;
+      case 1030:case 1040:return 1;
+      case 1090:case 1100:return 128;
+      case 1110:case 1120:return 255;
+      default:throw std::runtime_error("170 unknown endpoint");
+    }
+}
+inline unsigned core(long request) {
+#ifdef OWN_LAB_SPAN171
+#ifdef OWN_LAB_EDGE175
+    return unsigned(edge175::fixture(request).last())+(request==1010 ? 256u:0u);
+#else
+    return unsigned(span171::fixture(request).end());
+#endif
+#else
+    return unsigned(matrix165::get(request).spans)*4096;
+#endif
+}
+inline bool valid(long request,long n,long budget) {
+    for (auto v:matrix165::table) if(v.request==request)
+        return n==long(core(request)+rows(request)) && n>0 && n<=131072 &&
+            budget==96 && n+budget<=132096;
+    return false;
+}
+inline unsigned keeps(long split,long n) {
+#ifdef OWN_LAB_SPAN171
+    if(split<4096 || split%256 || split>n || n-split>=256 || n>131072)
+#else
+    if(split<4096 || split%4096 || split>n || n-split>=256 || n>131072)
+#endif
+        throw std::runtime_error("170 block boundary");
+    return n-split<128 ? unsigned(128-(n-split)):0;
+}
+inline long published(int source,long n) {
+    if(source<0 || source>3 || n<1 || n>131072)throw std::runtime_error("170 publication");
+    return source==3 ? n:n/2;
+}
+}
+namespace tail170 {
+inline constexpr size_t ss=131072+64,page=4096;
+struct Space {size_t mid,total;};
+inline Space scratch(unsigned r) {
+    if(!r || r>255)throw std::runtime_error("170 scratch rows");
+    return {page+4*ss*r,3*page+5*ss*r};
+}
+}

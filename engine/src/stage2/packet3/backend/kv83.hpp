@@ -54,7 +54,11 @@ public:
     // for a contiguous span. The caller verifies old canaries before commit.
     int admit(unsigned owner,unsigned cap,unsigned busy) {
         if(owner>=4 || (busy & (1u<<owner)) ||
-           (cap!=65536 && cap!=131072 && cap!=262144 && cap!=524288))
+           (cap!=65536 && cap!=131072 && cap!=262144 && cap!=524288
+#ifdef OWN_LAB_PROFILE141
+             && cap!=132096
+#endif
+           ))
             throw std::invalid_argument("invalid context reservation");
         for(unsigned count=0;count<4;++count) for(unsigned mask=0;mask<16;++mask) {
             if((mask & (busy | (1u<<owner))) || unsigned(__builtin_popcount(mask))!=count)continue;

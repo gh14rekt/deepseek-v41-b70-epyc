@@ -31,10 +31,11 @@ inline void append(Mapping &m,const Plan &plan,int layer,std::span<const unsigne
         used[e]=true;
     }
     unsigned rank=0;
-    for (unsigned e=0;e<Plan::total;++e) {
+    for (unsigned j=0;j<Plan::total;++j) {
+        const unsigned e=bank.visit(j);
         const int hot=bank.local[e];
         if (hot>=0) {
-            if (hot>=Plan::keep || bank.source[hot]!=e) throw std::logic_error("hot rank");
+            if (unsigned(hot)>=bank.active() || bank.source[hot]!=e) throw std::logic_error("hot rank");
             m.index[e]=hot;
             continue;
         }
@@ -44,12 +45,12 @@ inline void append(Mapping &m,const Plan &plan,int layer,std::span<const unsigne
             if (!m.copies || m.runs[m.copies-1].src+m.runs[m.copies-1].count!=rank)
                 m.runs[m.copies++]={rank,m.rows,0};
             ++m.runs[m.copies-1].count;
-            m.index[e]=Plan::keep+m.rows;
+            m.index[e]=bank.active()+m.rows;
             m.source[m.rows++]=e;
         }
         ++rank;
     }
-    if (rank!=cold) throw std::logic_error("bank size");
+    if (rank+bank.active()!=Plan::total) throw std::logic_error("bank size");
 }
 inline Mapping make(const Plan &plan,int layer,std::span<const unsigned> ids) {
     if(ids.size()!=slots)throw std::invalid_argument("expected all four routes for a middle layer");
