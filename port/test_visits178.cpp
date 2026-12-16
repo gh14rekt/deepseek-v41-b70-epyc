@@ -1,4 +1,6 @@
 #include "plan178.hpp"
+#include <chrono>
+#include <thread>
 #include "x1_plan173.hpp"
 #include <cassert>
 #include <cstdio>
@@ -38,7 +40,7 @@ struct Host {
         bool is_in_order()const{return true;}
     }qs[8];
     struct Layout{unsigned oa0[8]{},oa1[8]{};}layout;
-    unsigned span120=0;
+    unsigned xseq[8]{},span120=0;
     long pos=0,virtual81=-1,request115=1050;
     x1_173::Step phase173{-1,0};
     unsigned spans120()const{return 4;}
@@ -62,6 +64,7 @@ struct Host {
         }
     }
     void start173(int c,int l){
+        ++xseq[c];
         ex173[c].count.push(span120,l,phase173.copy());
         if(carry178(c)) {
             ++ex178[c].copies;
@@ -80,6 +83,12 @@ struct Host {
         assert(pos178(c)==span120*4096+256*j);
         if(seg&PX_P0A)assert(phase173.slot==j);
         if(seg&PX_P2B)assert(carry178(c)==(dual178() && j<14));
+        if((seg&PX_P2B) && !carry178(c)){
+            auto &ob=ex178[c].ob;
+            const bool before=ob.conflicts(xobM,256*5120,++xseq[c]);
+            assert(before==(dual178() && j==14));
+            if(before)ob.ready();
+        }
         if(seg&PX_P3A){
             assert(!carry178(c) && unsigned(j)==u.next);
             if(++u.next==16)u.live=true;

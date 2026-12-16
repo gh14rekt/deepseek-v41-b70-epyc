@@ -5909,6 +5909,29 @@ private:
         const bool half=o.wire85 && active36 && !mt_heads && part==XP_ACT && nslot==1792 && stride==2304;
         if(half && (guard || mode || o.xchgp8!=3)) throw std::runtime_error("wire85 unsupported exchange");
         tp8::XchgP8 op{unsigned(c),off,stride,nslot,r0,r1,id,unsigned(XSPIN),guard};
+#ifdef OWN_LAB_X2178
+        // C(13) / post(13) must finish on every rank before B(14) /
+        // down(14) can publish new columns into those same peer buffers.
+        // Keep the operation unprotected for dispatch: ready uses separate
+        // flag lines and the same sequence, followed by the regular done.
+        auto beforeOB=[&](x2_178::ExtraOB &old,bool x4){
+            if(!old.conflicts(off,words,id))return;
+            const auto &pipe=pipe48[c];
+            if(mode || part!=XP_H || guard || half || off!=xobM || nslot!=256 || stride!=5120 ||
+               o.xchgp8!=3 || !active36 || !qs[c].is_in_order() || !skip_head ||
+               (x4 ? (range36.pass!=2 || range36.slot!=14 || !pipe.armed || !pipe.x4) :
+                     (range36.pass!=1 || range36.slot!=15 || ex178[c].slot!=14 || !dual178() || pipe.armed)))
+                throw std::runtime_error("unexpected OB reuse phase");
+            auto sync=op;
+            sync.protect=true;
+            tp8::ready147(qs[c],sync,direct.p[c],xerr[c]);
+            old.ready();
+        };
+        beforeOB(ex178[c].ob,false);
+#ifdef OWN_LAB_FF179
+        beforeOB(out179[c].ob,true);
+#endif
+#endif
 #ifdef OWN_LAB_OWNER146
         const unsigned mix=ow146[c].armed;
 #ifdef OWN_LAB_MHC162

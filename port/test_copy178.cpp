@@ -17,6 +17,7 @@ struct ze_copy_region_t {unsigned x,y,z,w,h,d;};
 namespace sycl {
 enum class backend {ext_oneapi_level_zero};
 struct queue {
+    void wait_and_throw(){}
     struct result {void wait_and_throw(){}};
     template<class P> void fill(P p,unsigned v,int n){std::fill_n(p,n,v);}
     result memcpy(void *d,const void *s,size_t n){std::memcpy(d,s,n);return {};}
@@ -38,7 +39,23 @@ constexpr int poison=53;
 void submit(sycl::queue &,XchgP8 x,float *const *,unsigned *){assert(!x.rows);}
 }
 static int signals,waits,joins,tags,regions,combines;
-int zeCommandListAppendSignalEvent(int q,int e){assert(q==6 && e==2);++signals;return 0;}
+static int published,consumed;
+int zeCommandListAppendBarrier(int q,int e,int n,void *events){
+    assert(q==6 && e==2 && !n && !events && signals==published);
+    ++signals;
+    return 0;
+}
+int zeCommandListAppendBarrier(int q,std::nullptr_t,int n,void *events){
+    assert(!n && !events);
+    if(q==4) {
+        assert(published+1==signals && combines==signals*7 && tags==published*7);
+        ++published;
+    }else{
+        assert(q==6 && consumed+1==joins && tags==published*7);
+        ++consumed;
+    }
+    return 0;
+}
 int zeCommandListAppendWaitOnEvents(int q,int n,int *e){assert(q==4 && n==1 && *e==2);++waits;return 0;}
 int zeCommandListHostSynchronize(int q,unsigned long long n){assert(q==4 && n);++joins;return 0;}
 int zeCommandListAppendMemoryCopyRegion(int q,void *dst,const ze_copy_region_t *a,unsigned dp,unsigned ds,
@@ -152,6 +169,6 @@ int main(){
     m->test(0,false);
     m->test(1,false);
     m->test(2,true);
-    assert(signals==24 && waits==24 && joins==24 && tags==168 && regions==448 && combines==168);
+    assert(published==24 && consumed==24 && signals==24 && waits==24 && joins==24 && tags==168 && regions==448 && combines==168);
     puts("178 combined X1 and X2, 56 peers, detected corrupted final tag");
 }

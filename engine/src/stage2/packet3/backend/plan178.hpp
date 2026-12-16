@@ -1,5 +1,7 @@
 #pragma once
 #include <stdexcept>
+#include <cstddef>
+#include <cstdint>
 namespace x2_178 {
 // A visit is named by its newly produced row group. It first transmits
 // the previous OA, optionally carrying the OB from two slots ago.
@@ -25,6 +27,42 @@ constexpr unsigned ob(unsigned col,unsigned row,unsigned me){
     if(me>=8 || row>=256 || col>=640)throw std::runtime_error("178 OB index");
     return row*5120+me*640+col;
 }
+// A joined X1 or X3 may carry a second, disjoint range. xp8 only
+// remembers the primary range. Hold the extra range until the end of
+// the visit (the gang drains all queues between visits), or a ready
+// rendezvous ordered after the local reader and before a peer rewrite.
+// Only one extra OB can be live per phase. Reject unexpected writers.
+struct ExtraOB {
+    unsigned reads=0,waits=0;
+    uint32_t seq=0,first=0;
+    int slot=none;
+    bool waited=false;
+    void receive(unsigned off,uint32_t id,int old){
+        if(!off || !id || seq || waited || slot!=none || old<0 || old>=14)
+            throw std::runtime_error("joined OB lifetime");
+        first=off;seq=id;slot=old;++reads;
+    }
+    bool conflicts(unsigned off,std::size_t words,uint32_t id)const{
+        constexpr std::size_t size=256u*5120;
+        if(!seq || off>=std::size_t(first)+size || std::size_t(off)+words<=first)return false;
+        if(waited || off!=first || words!=size || slot!=13 || !id || id!=seq+1)
+            throw std::runtime_error("unexpected joined OB writer");
+        return true;
+    }
+    void ready(){
+        if(!seq || waited || slot!=13)throw std::runtime_error("unmatched joined OB ready");
+        waited=true;++waits;
+    }
+    void end(int old){
+        if(!seq || old!=slot || waited!=(slot==13))
+            throw std::runtime_error("missing joined OB fence");
+        seq=first=0;slot=none;waited=false;
+    }
+    void verify(unsigned groups)const{
+        if(seq || waited || slot!=none || reads!=groups*14 || waits!=groups)
+            throw std::runtime_error("joined OB coverage");
+    }
+};
 struct Track {
     int next=0,pending=none;
     unsigned submitted=0,joined=0,b=0,c=0,fused=0;

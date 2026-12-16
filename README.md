@@ -6,6 +6,8 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 
 The largest prefill gain came from identifying which earlier layer outputs can affect the first answer and subsequent decode. Every input token contributes to long-range memory. For older groups of 4,096 tokens, computation can stop once layer 20 publishes the last compressed source. Upper layers need only a suffix of the final group. This avoids most of the trips to host RAM for late expert weights.
 
+> **Rebuild the 182 worker before using it.** In the original revision a faster GPU could overwrite a peer’s attention or expert output before the last reader finished. The corrected schedule waits for all readers at both transitions. Recorded timings below predate this change. They do not measure its overhead.
+
 The **STEVE-182** schedule overlaps attention and expert transfers between neighboring blocks. It also distributes Engram rows across eight GPUs and keeps recently frequent experts in VRAM. All timed measurements below use fresh requests with zero prefix reuse.
 
 | Input | Output tokens | Input through first, tok/s | First token, s | Decode, tok/s | Total, s |

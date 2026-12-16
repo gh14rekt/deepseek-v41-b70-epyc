@@ -49,12 +49,35 @@ void compare173(int c,int l,const float *oa,const float *mix) {
 #endif
     const size_t words=size_t(256)*g.ototal;
     std::vector<uint32_t> data(words+plane146);
-    qs[c].memcpy(data.data(),oa,words*4);
+    // Only the excluded proof reads this payload on the host. Drain the
+    // consumer queue and finish each read explicitly (also for the control).
+    qs[c].wait_and_throw();
+    qs[c].memcpy(data.data(),oa,words*4).wait_and_throw();
     qs[c].memcpy(data.data()+words,mix,plane146*4).wait_and_throw();
     if(request115==1070) {
         if(!ref.empty())throw std::runtime_error("173 stale proof");
         ref=std::move(data);
-    }else if(data!=ref)throw std::runtime_error("173 carried OA or mHC drift");
+    }else if(data!=ref){
+        // No recovery from a mismatch. A second, fenced snapshot distinguishes
+        // unstable readback from a repeatable wrong plane. Report no data.
+        if(ref.size()!=data.size())throw std::runtime_error("173 reference size");
+        std::vector<uint32_t> again(data.size());
+        qs[c].wait_and_throw();
+        qs[c].memcpy(again.data(),oa,words*4).wait_and_throw();
+        qs[c].memcpy(again.data()+words,mix,plane146*4).wait_and_throw();
+        size_t delta[4]{}, unstable=0, repeat=0;
+        for(size_t i=0;i<data.size();++i){
+            const unsigned region=i<words?0:i<words+1024?1:i<words+2048?2:3;
+            delta[region]+=(data[i]!=ref[i]);
+            unstable+=(data[i]!=again[i]);
+            repeat+=(again[i]!=ref[i]);
+        }
+        const auto *flags=xerr[c];
+        std::fprintf(stderr,"proof173 drift rank=%d layer=%d oa=%zu pre=%zu post=%zu comb=%zu changed=%zu second=%zu exchange=%d attention=%d tag=%d\n",
+                     c,l,delta[0],delta[1],delta[2],delta[3],unstable,repeat,
+                     int(flags[0]!=0),int(flags[1]!=0),int(flags[2]!=0));
+        throw std::runtime_error("173 carried OA or mHC drift");
+    }
     ++ex173[c].checked;
 }
 void finish173() {
@@ -106,7 +129,9 @@ void push173(int c,tp8::XchgP8 op,unsigned mix){
     auto q=sycl::get_native<sycl::backend::ext_oneapi_level_zero>(qs[c]);
     require115(std::holds_alternative<ze_command_list_handle_t>(q) &&
                std::get<ze_command_list_handle_t>(q)==v.compute,"173 compute list changed");
-    check115(zeCommandListAppendSignalEvent(v.compute,event),"173 ready");
+    // Use explicit barriers at native compute -> BCS and payload -> tag
+    // boundaries. A ready tag must not mask a partially visible payload.
+    check115(zeCommandListAppendBarrier(v.compute,event,0,nullptr),"173 producer barrier");
     auto done=event;
     check115(zeCommandListAppendWaitOnEvents(v.copy,1,&done),"173 wait");
     const unsigned pitch=4*op.stride;
@@ -134,6 +159,7 @@ void push173(int c,tp8::XchgP8 op,unsigned mix){
         }
 #endif
     }
+    check115(zeCommandListAppendBarrier(v.copy,nullptr,0,nullptr),"173 payload barrier");
     for(unsigned k=1;k<8;++k)
         check115(zeCommandListAppendMemoryCopy(v.copy,direct.p[c][(c+k)%8]+tags115+16*c,tag,
                  64,nullptr,0,nullptr),"173 arrival tag");
@@ -178,6 +204,9 @@ void join173(int c){
                 return;
             }
     });
+    // All incoming tags were checked on the same in-order list. End this
+    // cross-engine handoff before either the proof or the real consumers.
+    check115(zeCommandListAppendBarrier(v.compute,nullptr,0,nullptr),"173 consumer barrier");
     z.send=-1;
     z.count.retire();
 }

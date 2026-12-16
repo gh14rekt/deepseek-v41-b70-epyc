@@ -4,6 +4,7 @@
 // submitted all attention readers before any local B/C rebind.
 struct alignas(64) Local178 {
     x2_178::Track t;
+    x2_178::ExtraOB ob;
     int slot=-1;
     unsigned groups=0,visits=0,copies=0,joined=0,checks=0,rebinds=0;
     uint64_t payload=0;
@@ -49,11 +50,30 @@ void proof178(int c,int l,const float *ob) {
         throw std::runtime_error("178 OB comparison phase");
     auto &ref=ref178[x1_173::layer_index(l)*16+slot178(c)];
     std::vector<uint32_t> data(256*5120);
+    qs[c].wait_and_throw();
+    // Stress a slow receiver only in the synthetic reference comparison.
+    // The rank varies by layer. This never runs on measured/served inputs.
+    if(request115==1080 && slot178(c)==13 && c==((l+178)%8))
+        std::this_thread::sleep_for(std::chrono::milliseconds(6));
     qs[c].memcpy(data.data(),ob,data.size()*4).wait_and_throw();
     if(request115==1070){
         if(!ref.empty())throw std::runtime_error("178 stale OB");
         ref=std::move(data);
-    }else if(data!=ref)throw std::runtime_error("178 OB drift");
+    }else if(data!=ref){
+        if(ref.size()!=data.size())throw std::runtime_error("OB reference size");
+        std::vector<uint32_t> again(data.size());
+        qs[c].wait_and_throw();
+        qs[c].memcpy(again.data(),ob,data.size()*4).wait_and_throw();
+        size_t delta=0,changed=0,second=0;
+        for(size_t i=0;i<data.size();++i){
+            delta+=data[i]!=ref[i];
+            changed+=data[i]!=again[i];
+            second+=again[i]!=ref[i];
+        }
+        std::fprintf(stderr,"proof178 drift rank=%d layer=%d slot=%d delta=%zu unstable=%zu second=%zu\n",
+                     c,l,slot178(c),delta,changed,second);
+        throw std::runtime_error("178 OB drift");
+    }
     ++ex178[c].checks;
 }
 void check178(int c,int slot,float *cur,act_t *stream)const{
@@ -135,6 +155,7 @@ void visit178(int c,int l) {
         if(plan.send2>=0){
             if(z.copies!=z.joined+1)throw std::runtime_error("178 OB coverage");
             z.t.join(plan.send2);
+            z.ob.receive(xobM,xseq[c],plan.send2);
             ++z.joined;
         }
     }
@@ -154,6 +175,7 @@ void visit178(int c,int l) {
         local178(c,plan.b,[&]{tpm_layer(l,c,PX_P2A|PX_P2B|(plan.direct2?unsigned(PX_P3A):0u));});
         if(plan.direct2)z.t.afterC(plan.b,u.next);
     }
+    if(plan.send2>=0)z.ob.end(plan.send2);
     ++z.visits;
     if(visit==16){
         z.t.close(dual);
@@ -173,6 +195,8 @@ void finish178(){
             throw std::runtime_error("178 incomplete schedule");
         std::fprintf(stderr,"x2178 arm=%ld card=%d groups=%u visits=%u local=%u joined=%u checks=%u bytes=%llu\n",
                     request115,c,z.groups,z.visits,z.rebinds,z.joined,z.checks,(unsigned long long)z.payload);
+        z.ob.verify(dual178()?n:0);
+        if(z.ob.reads)std::fprintf(stderr,"ob-ready phase=2 card=%d carried=%u waits=%u\n",c,z.ob.reads,z.ob.waits);
         z=Local178{};
     }
     for(auto &v:ref178){

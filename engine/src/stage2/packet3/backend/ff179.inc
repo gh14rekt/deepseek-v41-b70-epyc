@@ -4,6 +4,7 @@
 // forbidden. The gang join before the next slot drains every post reader.
 struct alignas(64) Local179 {
     ff179::Plan t;
+    x2_178::ExtraOB ob;
     act_t *stream=nullptr;
     float *pre=nullptr,*mix=nullptr;
     unsigned skipped=0,checked=0,early=0,retired=0,reused=0;
@@ -79,11 +80,30 @@ void proof179(int c,int l,int s,const act_t *ob){
         throw std::runtime_error("179 proof binding");
     auto &dst=ref179[x1_173::layer_index(l)*16+s];
     std::vector<uint32_t> data(256*5120);
+    qs[c].wait_and_throw();
+    // Stress a slow receiver only in the synthetic reference comparison.
+    // The rank varies by layer. This never runs on measured/served inputs.
+    if(request115==1080 && s==13 && c==((l+179)%8))
+        std::this_thread::sleep_for(std::chrono::milliseconds(6));
     qs[c].memcpy(data.data(),ob,data.size()*4).wait_and_throw();
     if(request115==1070){
         if(!dst.empty())throw std::runtime_error("179 old reference");
         dst=std::move(data);
-    }else if(dst!=data)throw std::runtime_error("179 FFN output drift");
+    }else if(dst!=data){
+        if(dst.size()!=data.size())throw std::runtime_error("OB reference size");
+        std::vector<uint32_t> again(data.size());
+        qs[c].wait_and_throw();
+        qs[c].memcpy(again.data(),ob,data.size()*4).wait_and_throw();
+        size_t delta=0,changed=0,second=0;
+        for(size_t i=0;i<data.size();++i){
+            delta+=data[i]!=dst[i];
+            changed+=data[i]!=again[i];
+            second+=again[i]!=dst[i];
+        }
+        std::fprintf(stderr,"proof179 drift rank=%d layer=%d slot=%d delta=%zu unstable=%zu second=%zu\n",
+                     c,l,s,delta,changed,second);
+        throw std::runtime_error("179 FFN output drift");
+    }
     ++out179[c].checked;
 }
 void enter179(int c,int l,const Scratch &b,const float *mix) {
@@ -129,6 +149,7 @@ void drain179(int c,int l,const Scratch &b){
        !pipe48[c].launched || pipe48[c].x4 || pipe48[c].armed)
         throw std::runtime_error("179 missing combined join");
     v.t.receive(c,s,q.op.seq);
+    v.ob.receive(xobM,q.op.seq,s-1);
     xp8[c].bytes+=7ull*640*256*4;
     proof179(c,l,s-1,b.ob);
     // Post uses its original slot's stream, mix, and next-layer pre.
@@ -178,6 +199,7 @@ void delay179(int c,int l,const Scratch &b,float *mix,const std::string &p){
     }else shared_pair56(c,p,z.shared_x,b.shg,b.shu);
     ++stats[c].issued49;
     v.pre=b.cur_pre;v.stream=strm[c];v.mix=mix;
+    if(ff179::bring(s))v.ob.end(s-1);
     v.t.finish(s);
     ++v.skipped;
     mx_ready[c]=false;
@@ -192,6 +214,8 @@ void finish179(){
             throw std::runtime_error("179 incomplete");
         std::fprintf(stderr,"ff179 arm=%ld card=%d groups=%u peers=%u skips=%u joined=%u posts=%u early=%u checked=%u bytes=%llu\n",
                     request115,c,v.t.groups,v.t.peers,v.skipped,v.t.copies,v.t.posts,v.early,v.checked,(unsigned long long)v.payload);
+        v.ob.verify(use179()?spans120()*15:0);
+        if(v.ob.reads)std::fprintf(stderr,"ob-ready phase=4 card=%d carried=%u waits=%u\n",c,v.ob.reads,v.ob.waits);
         v=Local179{};
     }
     for(auto &b:ref179){

@@ -1,5 +1,7 @@
 # Overlapping attention and expert transfers in STEVE-182
 
+> **Rebuild the 182 worker before using it.** In the original revision a faster GPU could overwrite a peer’s attention or expert output before the last reader finished. The corrected schedule waits for all readers at both transitions. Recorded timings below predate this change. They do not measure its overhead.
+
 A and B run in one loaded worker on eight 32 GB Intel Arc Pro B70 GPUs. A selects the [STEVE-177 schedule](../solo177/README.md) in the new build. B adds three changes to the prompt. Both use the same Flash 1214 UD-Q4_K_XL weights, 150 fixed experts per late layer, 36 or 40 cache entries, prompt residual DPAS, FP32 exchange, Q8_0 DSpark and adaptive 1/3/5/7 verification.
 
 * The [attention pipeline](../../../engine/src/stage2/packet3/backend/visit178.inc) overlaps both X1 and X2 exchanges with work for upcoming blocks. For each full group of 4,096 tokens, the count of extra X1 visits drops from 240 to 15 per rank.

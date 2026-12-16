@@ -4427,6 +4427,9 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
     }
 #endif
     xsite(c, PX_X4, obM, (unsigned)g.h, (unsigned)M, td0[c], td1[c], XP_H);
+#ifdef OWN_LAB_FF179
+    if(live179() && ff179::bring(range36.slot))out179[c].ob.end(range36.slot-1);
+#endif
 #ifdef OWN_LAB_TRACE180
     if(on180()){
         observe180(c,L,trace180::combined,b.ob);

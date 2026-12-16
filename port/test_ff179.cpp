@@ -1,6 +1,9 @@
 // CPU test of the actual 179 handoff. Distinct OB slices, stream and pre
 // pointers, slot-local mix planes and seven destinations on every rank.
 #include "plan179.hpp"
+#include "plan178.hpp"
+#include <chrono>
+#include <thread>
 #include "x1_plan173.hpp"
 #include <cassert>
 #include <algorithm>
@@ -157,6 +160,9 @@ struct Host{
                         delay179(c,l,b[c],xarena[c]+off146(true),"blk."+std::to_string(l)+".");
                     }else{
                         if(j==14){
+                            auto &old=out179[c].ob;
+                            assert(old.conflicts(xobM,256*5120,++xseq[c]));
+                            old.ready();old.end(j-1);
                             copy115[c].x4=true;
                             ++copy115[c].issued;++copy115[c].joined;
                         }

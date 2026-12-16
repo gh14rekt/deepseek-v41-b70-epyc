@@ -352,7 +352,12 @@ void push115(int c,tp8::XchgP8 op,bool x4) {
     auto q=sycl::get_native<sycl::backend::ext_oneapi_level_zero>(qs[c]);
     require115(std::holds_alternative<ze_command_list_handle_t>(q) &&
                std::get<ze_command_list_handle_t>(q)==v.compute,"compute list changed");
+#ifdef OWN_LAB_FF179
+    // Also orders a protective ready kernel in the final carried visit.
+    check115(zeCommandListAppendBarrier(v.compute,event,0,nullptr),"producer barrier");
+#else
     check115(zeCommandListAppendSignalEvent(v.compute,event),"producer signal");
+#endif
     check115(zeCommandListAppendWaitOnEvents(v.copy,1,&event),"copy wait");
     const uint32_t pitch=op.stride*4;
 #ifdef OWN_LAB_OWNER146
@@ -391,6 +396,9 @@ void push115(int c,tp8::XchgP8 op,bool x4) {
     if(submitStart141)v.submit141[x4]+=stamp()-submitStart141;
 #endif
     // Every sender's tags follow all seven data regions on the same list.
+#ifdef OWN_LAB_FF179
+    check115(zeCommandListAppendBarrier(v.copy,nullptr,0,nullptr),"payload barrier");
+#endif
     for(unsigned k=1;k<8;++k){
         auto dst=direct.p[c][(c+k)%8]+(x4?tagsX4:tags115)+16*c;
         check115(zeCommandListAppendMemoryCopy(v.copy,dst,local+source115,64,nullptr,0,nullptr),"arrival tag");
@@ -444,6 +452,9 @@ void join115(int c,bool x4) {
                 return;
             }
     });
+#ifdef OWN_LAB_FF179
+    check115(zeCommandListAppendBarrier(v.compute,nullptr,0,nullptr),"receiver barrier");
+#endif
     ++v.joined;
 }
 void finish115(long rid) {

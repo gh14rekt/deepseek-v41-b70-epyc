@@ -2,6 +2,28 @@
 #include <cassert>
 #include <cstdio>
 int main(){
+    // Both phases have 14 carriers but exactly one same-visit peer
+    // rewrite. Missing ready must fail even without timing noise.
+    for(unsigned rank=0;rank<8;++rank){
+        x2_178::ExtraOB ob;
+        constexpr unsigned span=256*5120,base=4096;
+        auto reject=[](auto f){bool bad=false;try{f();}catch(const std::runtime_error&){bad=true;}assert(bad);};
+        for(int old=0;old<14;++old){
+            ob.receive(base,42,old);
+            assert(!ob.conflicts(base+span,16,43));
+            reject([&]{ob.receive(base,42,old);});
+            reject([&]{ob.conflicts(base+rank*640,640,43);});
+            if(old==13){
+                reject([&]{ob.end(old);});
+                reject([&]{ob.conflicts(base,span,44);});
+                assert(ob.conflicts(base,span,43));ob.ready();
+                reject([&]{ob.conflicts(base,span,43);});
+                reject([&]{ob.ready();});
+            }else reject([&]{ob.conflicts(base,span,43);});
+            ob.end(old);
+        }
+        ob.verify(1);
+    }
     using namespace x2_178;
     unsigned bad=0;
     auto reject=[&](auto f){try{f();assert(false);}catch(const std::runtime_error&){++bad;}};
