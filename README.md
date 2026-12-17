@@ -4,7 +4,7 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 
 ## Continuing a conversation
 
-The optional [multi-owner worker](port/LIVE.md) can save idle KV state in host RAM before another prompt reuses the GPU arena. In a four-owner test, returning to a 47.6K-token conversation reused 47,631 rows and processed 15 new rows in 0.916 s through the first token. The guide covers the cost of saving and restoring state, the separate tool-result benchmarks and the RAM budget.
+The optional [multi-owner worker](port/LIVE.md) can save idle KV state in host RAM before another prompt reuses the GPU arena. In a four-owner test, returning to a 47.6K-token conversation reused 47,631 rows and processed 15 new rows in 0.916 s through the first token. The worker also queues large cold prompts behind active decoders to preserve wide prefill. The guide covers the [queueing trade-off](port/LIVE.md#cold-prompts-during-decode), [per-request progress](port/LIVE.md#optional-progress), tool-result benchmarks and RAM budget.
 
 ## Fresh prompts on a loaded eight-card worker
 

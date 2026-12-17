@@ -25,6 +25,7 @@ Wire (ASCII, '\n'-terminated, decimal ids), agreed with Codex in steve85-wire / 
                       C <rid>
   Dynamic worker: D <rid> <context> <owner> <max_new> <nstop> [stop ids...] <length> [ids...]
   worker -> adapter:  @@READY proto=1 slots=<n> maxctx=<n> eos=<id>
+                      @@J <rid> <done>                       (optional D+ job, completed prompt tokens including reuse)
                       @@P <rid> reused=<n> prefill=<m>          (once, before the first @@T)
                       @@T <rid> <id> [<id>...]                  (committed tokens; a stop id that ends the answer is
                                                                  included. The worker's held KV after @@END is the prompt
@@ -317,6 +318,7 @@ class Worker:
                 if info.get("proto") != PROTO:
                     raise SystemExit(f"api85: worker speaks proto {info.get('proto')}, need {PROTO}")
                 self.info = {"slots": int(info["slots"]), "maxctx": int(info["maxctx"]), "eos": int(info["eos"])}
+                self.progress = info.get("progress") == "1"
                 bad = [o for o in OWNERS if o >= self.info["slots"]]
                 if bad:
                     raise SystemExit(f"api85: owners {bad} need more slots than the worker has ({self.info['slots']})")
@@ -613,6 +615,9 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
     sess = owner.session
     if owner.waiting >= int(CFG.get("max_queue_per_owner", 4)):
         raise jerr(web.HTTPTooManyRequests, "too many queued requests for this key", "rate_limit_error")
+    progress = ctl.get("progress")
+    if progress is not None:
+        progress["phase"] = "queued"
     owner.waiting += 1
     t_q = time.time()
     try:
@@ -673,7 +678,9 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
         prev_epoch = WORKER.epoch
         sess.ids, sess.raw, sess.msgs, sess.mode, sess.epoch = [], b"", [], None, None  # unknown until @@END
         try:
-            frame = f"D {rid} {maxctx}" if dynamic else f"G {rid}"
+            report = dynamic and progress is not None and getattr(WORKER, "progress", False)
+            op = "D+" if report else "D"
+            frame = f"{op} {rid} {maxctx}" if dynamic else f"G {rid}"
             tm["context_limit"] = maxctx
             await WORKER.send(f"{frame} {owner.idx} {max_new} {len(stops)} " + " ".join(map(str, stops)) +
                               f" {len(ids)} " + " ".join(map(str, ids)))
@@ -691,10 +698,18 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
                     kv = dict(x.split("=", 1) for x in data if "=" in x)
                     tm["reused"] = int(kv.get("reused", 0))
                     tm["prefill"] = int(kv.get("prefill", len(ids)))
+                    if progress is not None:
+                        progress["phase"] = "prefill"
+                        if report and not gen and 0 <= tm["reused"] <= len(ids) and tm["reused"] + tm["prefill"] == len(ids):
+                            progress.update(total=len(ids), reused=tm["reused"], done=tm["reused"])
                     await on_event("P", tm)
+                elif kind == "J" and report:
+                    join_progress(progress, data)
                 elif kind == "T":
                     toks = [int(x) for x in data]
                     if "ttft_s" not in tm:
+                        if progress is not None:
+                            progress["phase"] = "generating"
                         tm["ttft_s"] = round(time.time() - t0, 3)
                     gen.extend(toks)
                     if not cancelled_by_us:
@@ -891,12 +906,55 @@ async def precheck(req: Req, model):
         raise pool_busy()
 
 
+# Only an authenticated caller with the per-request handle can poll. Never
+# expose a global queue, worker IDs, messages or model output to the client.
+PROGRESS = {}
+PROGRESS_HEADER = "X-B70-Progress"
+
+
+def join_progress(state, data):
+    if (state.get("phase") != "prefill" or "done" not in state or len(data) != 1
+            or not re.fullmatch(r"[0-9]{1,6}", data[0])):
+        return
+    done = int(data[0])
+    if state["done"] <= done <= state["total"]:
+        state["done"] = done
+
+
+def progress_key(request, owner):
+    tags = request.headers.getall(PROGRESS_HEADER, [])
+    if len(tags) == 1 and re.fullmatch(r"[0-9a-f]{32}", tags[0]):
+        return owner.idx, tags[0]
+    return None
+
+
+async def progress_status(request):
+    owner = owner_of(request)
+    key = progress_key(request, owner)
+    state = None if request.query_string else PROGRESS.get(key)
+    return web.json_response(state or {"phase": "idle"}, headers={"Cache-Control": "no-store"})
+
+
 async def drive(request, req: Req, emit):
+    key = progress_key(request, req.owner)
+    if not key:
+        return await drive_with_progress(request, req, emit, None)
+    if key in PROGRESS:
+        raise web.HTTPConflict(text="Progress handle already in use")
+    state = PROGRESS[key] = {"phase": "preparing"}
+    try:
+        return await drive_with_progress(request, req, emit, state)
+    finally:
+        if PROGRESS.get(key) is state:
+            del PROGRESS[key]
+
+
+async def drive_with_progress(request, req: Req, emit, progress):
     """Run req at the worker. emit is an API front-end with prepare/reasoning/content/finish/error coroutines.
     Returns the emitter's response."""
     model = str(emit.body.get("model", ""))
     await precheck(req, model)
-    ctl = {"model": model}
+    ctl = {"model": model, "progress": progress}
     start_watch(request, ctl)
     ans = Answer(req.thinking, req.tools, req.stops, WORKER.info.get("eos", EOS_DEFAULT))
     ka = None
@@ -1469,6 +1527,7 @@ def main():
     app.router.add_post("/v1/messages", messages)
     app.router.add_post("/v1/messages/count_tokens", count_tokens)
     app.router.add_get("/v1/session", session_info)
+    app.router.add_get("/v1/progress", progress_status)
     app.router.add_post("/v1/chat/completions", chat_completions)
     app.router.add_post("/tokenize", tokenize)
     app.on_startup.append(on_startup)

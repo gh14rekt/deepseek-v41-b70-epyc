@@ -121,5 +121,97 @@
     assert(!w.room198(0,0));
     assert(!w.room198(24ull<<30,0) && slot(0).host198);
     clear();
+    // A cold 256K client arriving mid-decode must not be forced through
+    // thousands of tiny verifier passes. Enqueue without seizing the lane.
+    request(20301,3,20000,8,131072,9);drive(3,true);
+    assert(be.borrowed && slot(3).held.size()==20000);
+    request(20302,2,204807,1,262144,11);
+    assert(w.wait203 && w.deferred184.size()==1 && !slot(2).rid);
+    assert(!w.admit_queued() && be.borrowed && slot(3).rid==20301);
+    request(20303,0,9,1);
+    request(20304,1,23,1);
+    w.request("C 20303");
+    assert(w.wait203 && w.deferred184.size()==2 && !slot(1).rid);
+    w.request("C 20301");
+    assert(w.admit_queued() && !w.wait203 && w.deferred184.size()==1);
+    assert(w.lane184[2]==0 && slot(2).wide98 && slot(2).aligned.size()==204800);
+    assert(slot(3).host198 && slot(3).held.size()==20000);
+    assert(!w.admit_queued());
+    drive(2,true);
+    assert(slot(2).held.size()==204807 && w.admit_queued() && w.deferred184.empty());
+    drive(1,true);
+    run(3,20001,131072,20000,9);
+    clear();
+    // Two decoders, FIFO, full queue, cancellation of the head. A short
+    // follower can now enter immediately alongside the existing decoders.
+    request(20305,0,24,8);drive(0,true);
+    request(20306,1,4095,8);drive(1,false);
+    request(20307,2,4096,1);
+    request(20308,3,31,1);
+    request(20309,2,7000,1);
+    request(20310,2,19,1);
+    request(20311,3,5,1);
+    assert(w.wait203 && w.deferred184.size()==4 && !w.admit_queued());
+    w.request("C 20307");
+    w.request("C 20310");
+    assert(!w.wait203 && w.admit_queued() && slot(3).rid==20308);
+    assert(w.wait203 && w.deferred184.size()==1 && !slot(2).rid);
+    drive(3,false);
+    w.request("C 20305");assert(!w.admit_queued());
+    w.request("C 20306");assert(w.admit_queued());
+    assert(slot(2).rid==20309 && slot(2).wide98 && w.deferred184.empty());
+    drive(2,true);
+    clear();
+    // Back-to-back fast prompts. Replaying during the first decode defers
+    // exactly once. A queued cancellation must not clear a parked prefix.
+    run(1,4300,131072,0,8);
+    request(20312,2,4100,4);
+    request(20313,1,4500,1);
+    assert(!w.wait203 && !w.admit_queued());
+    drive(2,true);
+    assert(w.admit_queued() && w.wait203 && !w.admit_queued() && be.borrowed);
+    w.request("C 20313");
+    assert(w.deferred184.empty() && !w.wait203 && slot(1).host198);
+    request(20314,1,4301,1,131072,8);
+    assert(slot(1).used==4300 && !slot(1).wide98 && !w.wait203);
+    drive(1,false);
+    request(20315,3,4352,1,524288);
+    assert(!slot(3).rid && !w.wait203 && w.deferred184.empty());
+    w.request("C 20312");
+    clear();
+    std::fprintf(stderr,"203 cold admission, FIFO, capacity, parked extension and cancellation PASS\n");
     std::fprintf(stderr,"198 remap, capacity, failed admission, isolation, cancellation, queued arrival PASS saves=%u loads=%u\n",be.saved198,be.loaded198);
+    // Exercise opt-in real progress on host-only fixtures, not a time estimate.
+    auto watch207=[&](int id,int owner,int n){
+        std::string line="D+ "+std::to_string(id)+" 262144 "+std::to_string(owner)+" 1 0 "+std::to_string(n);
+        for(int t=0;t<n;++t)line+=" 42";
+        w.request(line);
+    };
+    watch207(20701,1,8193);
+    auto &live207=slot(1);
+    assert(live207.progress207 && live207.used==0);
+    live207.next207={};
+    w.prefill(w.lane184[1],true);
+    assert(live207.used>0 && live207.used<8193 && live207.next207.time_since_epoch().count());
+    drive(1,true);
+    watch207(20702,1,8199);
+    assert(slot(1).used==8193 && slot(1).progress207);
+    drive(1,true);
+    request(20703,1,8200,1,262144,42);
+    assert(!slot(1).progress207 && slot(1).used==8199);
+    drive(1,true);
+    request(20704,1,8201,2,262144,42);
+    drive(1,true);
+    watch207(20705,2,4096);
+    watch207(20706,3,4097);
+    assert(w.wait203 && w.deferred184.size()==2);
+    w.request("C 20705");
+    w.request("C 20704");
+    assert(w.admit_queued() && slot(3).progress207);
+    drive(3,true);
+    watch207(20707,3,12289);
+    w.request("C 20707");
+    w.request("D+ 20708 262144 3 1 0 1 42 trailing");
+    clear();
+    std::fprintf(stderr,"207 fresh, extension, legacy, deferred, cancelled and malformed PASS\n");
     return 0;

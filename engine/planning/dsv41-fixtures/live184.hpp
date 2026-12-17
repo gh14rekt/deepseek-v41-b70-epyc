@@ -1,5 +1,6 @@
 #pragma once
 #include <cerrno>
+#include <chrono>
 #include <algorithm>
 #include <sstream>
 #include <poll.h>
@@ -24,6 +25,8 @@ struct Live86 {
 #ifdef OWN_LAB_PARK198
         typename Model::Store198 host198;
         uint64_t stamp198=0;
+        bool progress207=false;
+        std::chrono::steady_clock::time_point next207{};
 #endif
     } slots[4];
     Model &be;
@@ -40,6 +43,34 @@ struct Live86 {
     int lane184[4]={0,1,2,3};
     std::vector<std::pair<long,std::string>> deferred184;
 #ifdef OWN_LAB_PARK198
+    // A cold fast prompt must start with an exclusive arena. Do not feed
+    // its entire history through the eight-row verifier under contention.
+    // Once queued, an admission keeps its place across scheduler rounds.
+    bool wait203=false;
+    std::chrono::steady_clock::time_point since203{};
+    void release203(bool cancelled) {
+        if(!wait203)return;
+        wait203=false;
+        if(!checking195)
+            std::fprintf(stderr,"admit203 wait_ms=%lld cancelled=%d queued=%zu\n",
+                (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now()-since203).count(),
+                int(cancelled),deferred184.size());
+    }
+    void queue203(long rid,const std::string &line) {
+        // One active or pending call per adapter owner, four owners.
+        if(deferred184.size()>=4) {
+            if(!checking195)std::fprintf(stderr,"admit203 overflow\n");
+            send("@@END "+std::to_string(rid)+" error busy");
+            return;
+        }
+        deferred184.emplace_back(rid,line);
+    }
+    bool ready203() const {
+        if(!wait203)return true;
+        for(const auto &s:slots)if(s.rid)return false;
+        return true;
+    }
 #include "admit198.inc"
 #endif
     void interrupt184(Slot &s){
@@ -80,6 +111,9 @@ struct Live86 {
         if(!(in>>op>>rid) || rid<=0)throw std::runtime_error("invalid worker framing");
         if(op=="C") {
             for(auto it=deferred184.begin();it!=deferred184.end();++it)if(it->first==rid){
+#ifdef OWN_LAB_PARK198
+                if(it==deferred184.begin())release203(true);
+#endif
                 deferred184.erase(it);
                 send("@@END "+std::to_string(rid)+" cancelled");
                 return;
@@ -95,12 +129,23 @@ struct Live86 {
         Slot q;
         q.cap=limit;
         // The API only accepts ordinary work, never benchmark commands.
+#ifdef OWN_LAB_PARK198
+        // Explicit per-request opt-in. The original D/G response stream is unchanged.
+        if(op=="D+" && limit==524288){q.progress207=true;op="D";}
+#endif
         if(op!="D" && op!="G")return error("badreq");
+#ifdef OWN_LAB_PARK198
+        // Cancellations above always bypass the queue. A stream of later
+        // arrivals cannot keep an older cold request waiting indefinitely.
+        if(!deferred184.empty() || (slots[0].tail95 && slots[0].anchor<0))
+            return queue203(rid,line);
+#else
         if(slots[0].tail95 && slots[0].anchor<0){
             if(deferred184.size()>=4)return error("busy");
             deferred184.emplace_back(rid,line);
             return;
         }
+#endif
         if(limit==524288) {
             if(op=="G")q.cap=131072;
             else if(op=="D" && (in>>q.cap) && (q.cap==65536 || q.cap==131072 ||
@@ -131,14 +176,30 @@ struct Live86 {
             if(slots[i].client185==524288 || q.client185==524288)return error("context_busy");
             busy|=1u<<i;
         }
-        // On contention, drain and discard the borrowed cache before
-        // rebinding any tail. The committed KV lease stays in the pool.
-        if(slots[0].tail95)release184(slots[0]);
         // Exact extension only. Re-evaluate the pending last token, never
         // truncate compressed KV or trust a client-provided prefix length.
         auto &old=slots[u].held;
-        if(!lab93 && slots[u].client185==q.client185 && serve184::fits185(slots[u].cap,n,q.left) &&
-           !old.empty() && old.size()<q.input.size() && std::equal(old.begin(),old.end(),q.input.begin())) {
+        const bool extending=!lab93 && slots[u].client185==q.client185 &&
+            serve184::fits185(slots[u].cap,n,q.left) && !old.empty() &&
+            old.size()<q.input.size() && std::equal(old.begin(),old.end(),q.input.begin());
+#ifdef OWN_LAB_PARK198
+        if(busy && !extending && !lab93) {
+            const unsigned cap=serve184::physical185(q.client185,n,q.left,true);
+            if(serve184::Shape(n,q.left,cap,true,true).spans) {
+                // No changes to the prefix, lease or borrowed cache until
+                // admission. Revalidate the external lane on dequeue.
+                if(!checking195)
+                    std::fprintf(stderr,"admit203 defer cold=%d active=%u\n",n,unsigned(__builtin_popcount(busy)));
+                since203=std::chrono::steady_clock::now();
+                wait203=true;
+                return queue203(rid,line);
+            }
+        }
+#endif
+        // On contention, drain and discard the borrowed cache before
+        // rebinding any tail. The committed KV lease stays in the pool.
+        if(slots[0].tail95)release184(slots[0]);
+        if(extending) {
             q.cap=slots[u].cap;
             q.used=old.size();
 #ifdef OWN_LAB_PARK198
@@ -208,19 +269,30 @@ struct Live86 {
         }
         send("@@P "+std::to_string(rid)+" reused="+std::to_string(q.used)+" prefill="+std::to_string(n-q.used));
 #ifdef OWN_LAB_PARK198
+        if(!checking195 && n>=8192)
+            std::fprintf(stderr,"admit203 input=%d reused=%zu fast=%zu\n",
+                         n,size_t(q.used),q.aligned.size());
         q.stamp198=++clock198;
+        if(q.progress207)q.next207=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
 #endif
         slots[u]=std::move(q);
         policy.rate[u]=.84;
     }
+    bool admit_queued() {
+        if(deferred184.empty() || (slots[0].tail95 && slots[0].anchor<0))return false;
+#ifdef OWN_LAB_PARK198
+        if(!ready203())return false;
+        release203(false);
+#endif
+        // Replay in order. A new exclusive prefill or a cold prompt behind
+        // a running decoder sends the remaining entries back to the queue.
+        std::vector<std::pair<long,std::string>> work;
+        work.swap(deferred184);
+        for(const auto &entry:work)request(entry.second);
+        return true;
+    }
     bool receive(bool idle) {
-        // Drain queued admissions as soon as the prompt arena is retired.
-        if(!deferred184.empty() && (!slots[0].tail95 || slots[0].anchor>=0)){
-            std::vector<std::pair<long,std::string>> work;
-            work.swap(deferred184);
-            for(const auto &entry:work)request(entry.second);
-            idle=false;
-        }
+        if(admit_queued())idle=false;
         for(int k=0;k<32;++k) {
             auto pos=buf.find('\n');
             // Decimal token IDs use up to 7 bytes each, plus stops and framing.
@@ -341,6 +413,20 @@ struct Live86 {
 #endif
         }
         check(s.held.size()<s.used && s.used<=s.input.size(),"184 prefix extent");
+#ifdef OWN_LAB_PARK198
+        if(s.progress207){
+            const auto time=std::chrono::steady_clock::now();
+            if(s.used==s.input.size() || time>=s.next207){
+                // Only after the backend has joined and committed this slice.
+                // Includes the exact reused prefix from the admission frame.
+                send("@@J "+std::to_string(s.rid)+" "+std::to_string(s.used));
+                s.next207=time+std::chrono::milliseconds(250);
+            }
+        }
+        if(!checking195 && s.input.size()>=8192 &&
+           (s.held.size()/16384!=s.used/16384 || s.used==s.input.size()))
+            std::fprintf(stderr,"prefill203 done=%zu input=%zu\n",size_t(s.used),s.input.size());
+#endif
         s.held.insert(s.held.end(),s.input.begin()+s.held.size(),s.input.begin()+s.used);
         if(s.used==s.input.size()){
             if(s.wide98){
@@ -431,7 +517,11 @@ struct Live86 {
         proof198();
 #endif
 #endif
-        send("@@READY proto=1 slots=4 maxctx="+std::to_string(limit)+" eos="+std::to_string(eos));
+        std::string ready="@@READY proto=1 slots=4 maxctx="+std::to_string(limit)+" eos="+std::to_string(eos);
+#ifdef OWN_LAB_PARK198
+        if(limit==524288)ready+=" progress=1";
+#endif
+        send(ready);
         for(;;) {
             unsigned active=0;
             for(auto &s:slots)active+=s.rid!=0;
