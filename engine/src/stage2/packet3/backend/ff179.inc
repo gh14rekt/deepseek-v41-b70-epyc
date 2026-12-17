@@ -27,7 +27,11 @@ bool use179()const{return request115==1080 || request115==1040 || request115==10
 bool early179() const{return request115==1080 || request115==1050;}
 #endif
 bool live179() const {
+#ifdef OWN_LAB_CAP183
+    return use179() && active36 && width171()==16 && range36.pass==2 && ff179::resident(range36.begin);
+#else
     return use179() && active36 && range36.pass==2 && ff179::resident(range36.begin);
+#endif
 }
 // The prior X3 and the next X3 touch the same activation range.
 // Only the coordinator can retire it, after decode_block_tp returned:
@@ -43,7 +47,11 @@ void retire179(){
         const auto &q=copy115[c];
         const auto &a=xp8[c];
         if(v.retired || v.t.inside || v.t.pending!=range36.slot ||
+#ifdef OWN_LAB_CAP183
+           v.t.span!=int(ordinal184()) || v.t.l!=range36.begin || !v.stream ||
+#else
            v.t.span!=int(span120) || v.t.l!=range36.begin || !v.stream ||
+#endif
            v.t.next!=range36.slot+1 || v.skipped!=v.reused+1 ||
            pipe48[c].armed || pipe48[c].launched || ow146[c].armed ||
            q.issued!=q.joined || q.x4 || q.op.off!=xactM ||
@@ -70,7 +78,11 @@ void prior179(int c,unsigned off,unsigned stride,unsigned nslot,bool &protect){
 
 void proof179(int c,int l,int s,const act_t *ob){
     if((request115!=1070 && request115!=1080) || !active146() || !ff179::resident(l) ||
+#ifdef OWN_LAB_CAP183
+       span120!=serve184::sample186(request115) || (request115==1070 && c))return;
+#else
        span120!=2 || (request115==1070 && c))return;
+#endif
     // Full reference runs L3..14 in its prefix (pass zero). The
     // selected schedule reaches those same layers on union pass two.
     const int expected=request115==1070 && l<15?0:2;
@@ -116,7 +128,11 @@ void enter179(int c,int l,const Scratch &b,const float *mix) {
        mix!=xarena[c]+off146(true) || g.h!=5120 || g.mid!=2304 || sizeof(act_t)!=4 ||
        ow146[c].armed || v.shared || v.skipped!=v.t.holds || td0[c]!=640*c || td1[c]!=640*(c+1))
         throw std::runtime_error("179 shape or layer");
+#ifdef OWN_LAB_CAP183
+    v.t.enter(int(ordinal184()),l,s);
+#else
     v.t.enter(int(span120),l,s);
+#endif
     if(ff179::bring(s)){
         const auto &old=carry36[c][s==1?0:s-2];
         if(!v.stream || !v.pre || v.pre!=old.mix || v.stream!=old.stream ||
@@ -207,14 +223,22 @@ void delay179(int c,int l,const Scratch &b,float *mix,const std::string &p){
 void finish179(){
     for(int c=0;c<8;++c){
         auto &v=out179[c];
+#ifdef OWN_LAB_CAP183
+        v.t.done(use179()?completed184()*15:0);
+#else
         v.t.done(use179()?spans120()*15:0);
+#endif
         const unsigned expected=request115==1080 || (request115==1070 && !c)?240:0;
         if(v.retired || v.reused!=v.skipped || v.shared || v.early!=(early179()?v.t.holds:0) || v.stream || v.pre || v.mix || v.checked!=expected || v.skipped!=v.t.posts ||
            v.payload!=uint64_t(v.t.peers)*640*256*4)
             throw std::runtime_error("179 incomplete");
         std::fprintf(stderr,"ff179 arm=%ld card=%d groups=%u peers=%u skips=%u joined=%u posts=%u early=%u checked=%u bytes=%llu\n",
                     request115,c,v.t.groups,v.t.peers,v.skipped,v.t.copies,v.t.posts,v.early,v.checked,(unsigned long long)v.payload);
+#ifdef OWN_LAB_CAP183
+        v.ob.verify(use179()?completed184()*15:0);
+#else
         v.ob.verify(use179()?spans120()*15:0);
+#endif
         if(v.ob.reads)std::fprintf(stderr,"ob-ready phase=4 card=%d carried=%u waits=%u\n",c,v.ob.reads,v.ob.waits);
         v=Local179{};
     }

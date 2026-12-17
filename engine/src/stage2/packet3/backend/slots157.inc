@@ -14,7 +14,7 @@ std::vector<const void*> before157[TILES];
 uint8_t *base157(int c, int j) {
     if(j<1 || j>3 || c<0 || c>=8 || !pooled83 || max_seq!=526336 || g.hd!=512 ||
        !arena83.holds(span98) || span98.begin || span98.limit+kv83::Pool::page>prefix95 ||
-       !keys83[c][j] || count157(j)*stride98+2*page95>(max_seq-prefix95)*width157(j) ||
+       !keys83[c][j] || count157(j)*stride98+2*page95>(cap183::physical-prefix95)*width157(j) ||
        (j==3 && count157(j)*stride98+2*page95>=offset108))
         throw std::runtime_error("157 key tail extent");
     auto p=reinterpret_cast<uint8_t*>(keys83[c][j])+prefix95*width157(j)+page95;
@@ -67,7 +67,7 @@ std::vector<const void*> native157(int c){
     for(auto &t:scm[c])out.insert(out.end(),{t.cur_pre,t.xn,t.prob,t.post_f,t.pre_f,t.comb_f,t.ids,t.score,t.cand});
     for(int j=0;j<4;++j){
         auto start=reinterpret_cast<uintptr_t>(keys83[c][j])+prefix95*width157(j);
-        for(auto p:out)if(reinterpret_cast<uintptr_t>(p)-start < (max_seq-prefix95)*width157(j))
+        for(auto p:out)if(reinterpret_cast<uintptr_t>(p)-start < (cap183::physical-prefix95)*width157(j))
             throw std::runtime_error("157 native tail alias");
     }
     return out;

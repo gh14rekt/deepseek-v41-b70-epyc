@@ -989,7 +989,11 @@ public:
             if (!active[t]) continue;
             streams[t] = dalloc<act_t>(t, 4 * (size_t)g.h);
             for (int s = 0; s < 4; ++s) {
-                size_t rows = s == 3 ? rows_c1 : rows_c2; // layer 20 publishes at ratio 1
+                // The mirror extension is private to the pooled TP8 layout.
+                // Keep all non-mirror allocations and CPU mirrors unchanged.
+                size_t extra183=positions128==cap183::logical && max_seq==cap183::logical ?
+                    cap183::extra : 0;
+                size_t rows = s == 3 ? rows_c1+extra183 : rows_c2+extra183/2;
                 if (o.kv_shard != 1) ckv_mirror[t][s] = dalloc<uint16_t>(t, rows * g.hd); // (OWN_KV_SHARD=1: no full copy)
                 ik_mirror[t][s] = dalloc<uint16_t>(t, rows * 128);
             }
@@ -7388,6 +7392,12 @@ private:
 #include "pool83.inc"
 #include "borrow95.inc"
 #include "span98.inc"
+#ifdef OWN_LAB_PARK198
+#ifndef OWN_LAB_SUFFIX195
+#error "198 requires the serving extension profile"
+#endif
+#include "park198.inc"
+#endif
 #endif
     int32_t decode_step_tp(int32_t token) {
         if (!o.eng_spread || tp_th.empty() || tracing()) engram_prefetch();

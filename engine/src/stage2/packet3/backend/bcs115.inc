@@ -6,7 +6,7 @@
 static constexpr unsigned max119=4*26*15*2;
 #elif defined(OWN_LAB_PROFILE141)
 #ifdef OWN_LAB_X1173
-static constexpr unsigned max119=32*25*15*2+32*15*15;
+static constexpr unsigned max119=cap183::spans*25*15*2+cap183::spans*15*15;
 #else
 static constexpr unsigned max119=32*25*15*2;
 #endif
@@ -52,6 +52,19 @@ unsigned blocks171() const {return unsigned(grid171().blocks);}
 unsigned pre171(unsigned at) const {return unsigned(grid171().before(at));}
 unsigned omit171(unsigned at) const {return 36u*pre171(early167(at));}
 long start171(unsigned at) const {return long(pre171(at))*256;}
+#ifdef OWN_LAB_CAP183
+unsigned groups184() const {return serve184::active(request115).full();}
+unsigned completed184() const {
+    const unsigned off=serve184::active(request115).offset();
+    if(span120>spans120())throw std::runtime_error("184 excessive spans");
+    return span120>off?span120-off:0;
+}
+unsigned ordinal184() const {
+    const auto offset=serve184::active(request115).offset();
+    if(span120<offset || width171()!=16)throw std::runtime_error("184 partial span used as full");
+    return span120-offset;
+}
+#endif
 unsigned old171() const {return deep167()?blocks171()-16:0u;}
 #endif
 unsigned span120=0;

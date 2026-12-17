@@ -1,4 +1,5 @@
 #pragma once
+#include "limits183.hpp"
 #ifdef OWN_LAB_SPAN171
 #include "geometry171.hpp"
 #endif
@@ -8,6 +9,10 @@
 namespace tail170 {using std::size_t;}
 namespace tail170 {
 inline unsigned rows(long request) {
+#ifdef OWN_LAB_CAP183
+    auto &s=serve184::active(request);
+    return s.tokens-s.aligned;
+#else
 #ifdef OWN_LAB_TRACE180
     if(trace180::trial(request).enabled)return trace180::trial(request).valid;
 #endif
@@ -19,6 +24,7 @@ inline unsigned rows(long request) {
       case 1110:case 1120:return 255;
       default:throw std::runtime_error("170 unknown endpoint");
     }
+#endif
 }
 inline unsigned core(long request) {
 #ifdef OWN_LAB_SPAN171
@@ -33,26 +39,26 @@ inline unsigned core(long request) {
 }
 inline bool valid(long request,long n,long budget) {
     for (auto v:matrix165::table) if(v.request==request)
-        return n==long(core(request)+rows(request)) && n>0 && n<=131072 &&
-            budget==96 && n+budget<=132096;
+        return n==long(core(request)+rows(request)) && n>0 && n<=long(cap183::prompt) &&
+            budget==96 && n+budget<=long(cap183::lease);
     return false;
 }
 inline unsigned keeps(long split,long n) {
 #ifdef OWN_LAB_SPAN171
-    if(split<4096 || split%256 || split>n || n-split>=256 || n>131072)
+    if(split<4096 || split%256 || split>n || n-split>=256 || n>long(cap183::prompt))
 #else
-    if(split<4096 || split%4096 || split>n || n-split>=256 || n>131072)
+    if(split<4096 || split%4096 || split>n || n-split>=256 || n>long(cap183::prompt))
 #endif
         throw std::runtime_error("170 block boundary");
     return n-split<128 ? unsigned(128-(n-split)):0;
 }
 inline long published(int source,long n) {
-    if(source<0 || source>3 || n<1 || n>131072)throw std::runtime_error("170 publication");
+    if(source<0 || source>3 || n<1 || n>long(cap183::prompt))throw std::runtime_error("170 publication");
     return source==3 ? n:n/2;
 }
 }
 namespace tail170 {
-inline constexpr size_t ss=131072+64,page=4096;
+inline constexpr size_t ss=long(cap183::prompt)+64,page=4096;
 struct Space {size_t mid,total;};
 inline Space scratch(unsigned r) {
     if(!r || r>255)throw std::runtime_error("170 scratch rows");

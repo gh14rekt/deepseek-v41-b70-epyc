@@ -1,6 +1,9 @@
 // Exclusive TP8 profile. Score rows are scratch for one index invocation,
 // including a native verifier of up to eight rows. Ordered block lists
 // retain their 16 separate L20 slots all the way to L36.
+#ifdef OWN_LAB_SERVE184
+#include "packed187.inc"
+#endif
 static constexpr size_t native154=526336+64, short154=16384+64;
 static constexpr size_t bytes154=4096, guard154=4*bytes154;
 static constexpr size_t score154=std::max(32*row148,8*native154);

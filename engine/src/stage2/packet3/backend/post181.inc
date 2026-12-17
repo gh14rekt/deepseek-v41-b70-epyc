@@ -14,7 +14,11 @@ bool omit181()const{return request115==1040;}
 bool keep181()const{return request115==1050 || request115==1080;}
 #endif
 bool trial181(int l)const{
+#ifdef OWN_LAB_CAP183
+    return active36 && width171()==16 && (omit181() || keep181()) && post181::saves(l);
+#else
     return active36 && (omit181() || keep181()) && post181::saves(l);
+#endif
 }
 void ready181(int c,int l,int s,int phase)const{
     if(!on176() || !active146() || !split168() || first36()!=2 || !skip_head ||
@@ -70,7 +74,11 @@ act_t *send181(int c,int l,int s,bool &pp,act_t *x){
     ready181(c,l,s,2);
     if(!pp || !x)throw std::runtime_error("181 missing native collapse");
     auto &v=forward181[c];
+#ifdef OWN_LAB_CAP183
+    v.ledger.push(ordinal184(),l,s);
+#else
     v.ledger.push(span120,l,s);
+#endif
     if(omit181()){
         pp=false;
         ++v.skipped;
@@ -86,9 +94,15 @@ act_t *receive181(int c,int l,const Scratch &b){
     const int s=range36.slot;
     ready181(c,l,s,1);
     auto &v=forward181[c];
+#ifdef OWN_LAB_CAP183
+    if(mx_ready[c] || slot178(c)!=s || pos!=start171(span120)+s*256)
+        throw std::runtime_error("181 stale collapse");
+    v.ledger.pull(ordinal184(),l,s);
+#else
     if(mx_ready[c] || slot178(c)!=s || pos!=long(span120)*4096+s*256)
         throw std::runtime_error("181 stale collapse");
     v.ledger.pull(span120,l,s);
+#endif
     if(omit181())return b.x;
     auto *input=dst181(c,s);
     if(request115==1080){
@@ -112,7 +126,11 @@ act_t *receive181(int c,int l,const Scratch &b){
 void finish181(){
     for(int c=0;c<8;++c){
         auto &v=forward181[c];
+#ifdef OWN_LAB_CAP183
+        const unsigned n=omit181() || keep181()?completed184():0;
+#else
         const unsigned n=omit181() || keep181()?spans120():0;
+#endif
         v.ledger.check(n);
         if(v.skipped!=(omit181()?n*256:0) || v.guards!=(keep181()?n:0) ||
            v.proofs!=(keep181() && request115==1080?256*n:0))

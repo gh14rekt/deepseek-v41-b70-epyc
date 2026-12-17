@@ -1,4 +1,5 @@
 #pragma once
+#include "limits183.hpp"
 #include <array>
 #include <cstdint>
 #include <stdexcept>
@@ -56,7 +57,7 @@ public:
         if(owner>=4 || (busy & (1u<<owner)) ||
            (cap!=65536 && cap!=131072 && cap!=262144 && cap!=524288
 #ifdef OWN_LAB_PROFILE141
-             && cap!=132096
+             && cap!=cap183::lease
 #endif
            ))
             throw std::invalid_argument("invalid context reservation");

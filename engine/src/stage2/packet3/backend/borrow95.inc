@@ -1,7 +1,13 @@
 // Exclusive lab only. No holes, indexes or parked leases are borrowed.
+#ifdef OWN_LAB_CAP183
+// The reserved prefix positions include all four 512-position allowances.
+private:
+static constexpr size_t prefix95=cap183::prefix, page95=4096;
+#else
 // The first 133120 positions include all four 512-position allowances.
 private:
 static constexpr size_t prefix95=133120, page95=4096;
+#endif
 #ifdef OWN_LAB_CACHE163
 #include "memory163.inc"
 #endif
@@ -18,7 +24,7 @@ uint8_t *base95(int c,unsigned j) {
         throw std::runtime_error("cache95 stale lease");
     const size_t width=j==3?1024:512;
     auto *p=reinterpret_cast<uint8_t *>(keys83[c][j])+prefix95*width+page95;
-    if(reinterpret_cast<uintptr_t>(p)%16 || rows95(j)*cold_bytes+2*page95>(max_seq-prefix95)*width)
+    if(reinterpret_cast<uintptr_t>(p)%16 || rows95(j)*cold_bytes+2*page95>(cap183::physical-prefix95)*width)
         throw std::runtime_error("cache95 extent");
     return p;
 }
@@ -52,7 +58,11 @@ void borrow95(long rid) {
     const auto l=arena83.get(0);
     if(span98.limit || !safe76 || !cache93 || !fast_engram() || !o.cache63_on || !partial86 || borrowed95.limit ||
 #ifdef OWN_LAB_PROFILE141
+#ifdef OWN_LAB_CAP183
+       bound76 || l.begin || l.limit!=serve184::active(serve184::fast).capacity+kv83::Pool::page || l.owner)
+#else
        bound76 || l.begin || l.limit!=132096+kv83::Pool::page || l.owner)
+#endif
 #else
        bound76 || l.begin || l.limit!=131072+kv83::Pool::page || l.owner)
 #endif

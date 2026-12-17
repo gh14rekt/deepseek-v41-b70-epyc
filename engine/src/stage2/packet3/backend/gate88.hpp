@@ -15,6 +15,9 @@
 #endif
 #ifdef OWN_LAB_TAIL170
 #include "tail170_plan.hpp"
+#ifdef OWN_LAB_SUFFIX195
+#include "suffix195.hpp"
+#endif
 #endif
 #ifdef OWN_LAB_RETAINED168
 #include "retained168_plan.hpp"

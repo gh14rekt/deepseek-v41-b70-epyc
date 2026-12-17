@@ -3,8 +3,8 @@
 
 It is based on legacy85/server/server.py (serve-1). The changes from serve-1 are:
   * One held session per owner (0..slots-1). The owner comes from the API key (keys file). Each owner has at most one
-    active request at the worker; the rest wait in a per-owner queue (H3).
-  * Full ids go to the worker on every turn. The worker does longest-common-prefix reuse against that owner's KV and
+    active request at the worker and the rest wait in a per-owner queue (H3).
+  * Full IDs go to the worker on every turn. The live worker reuses only a strict extension of held KV and
     reports it in @@P (H4). The adapter keeps its own copy of the held ids only for the tokenizer seam and to log
     mismatches (M5).
   * Interrupted answers (cancel/length/stop) keep held = prompt + emitted ids, which is what the worker holds. Only an
@@ -433,7 +433,12 @@ def _calls_key(tcs):
                 a = json.loads(a)
             except ValueError:
                 pass
-        out.append((fn.get("name"), json.dumps(a, sort_keys=True, ensure_ascii=False)))
+        ident = tc.get("id")
+        # Anthropic Messages changes only the prefix of our generated call ID.
+        if isinstance(ident, str) and ident.startswith("toolu_"):
+            ident = "call_" + ident[6:]
+        out.append((ident, tc.get("type", "function"), fn.get("name"),
+                    json.dumps(a, sort_keys=True, ensure_ascii=False)))
     return out
 
 
@@ -461,24 +466,49 @@ def order_tool_results(msgs):
     return out
 
 
+class KnownAnswer:
+    """An answer issued by this adapter. Never built from client-provided metadata."""
+
+    __slots__ = ("rendered", "visible", "calls")
+
+    def __init__(self, fin):
+        self.rendered = {"role": "assistant", "content": fin["exact_c"], "reasoning_content": fin["exact_r"]}
+        self.visible = (fin["content"] or "").strip()
+        self.calls = _calls_key(fin["calls"])
+
+    def matches(self, m):
+        if m.get("role") != "assistant" or _text_of(m.get("content")).strip() != self.visible:
+            return False
+        # A caller may omit earlier reasoning. Never overwrite an explicit edit.
+        for key in ("reasoning_content", "thinking"):
+            if m.get(key) and m[key] != self.rendered["reasoning_content"]:
+                return False
+        if set(m) - {"role", "content", "reasoning_content", "thinking", "tool_calls"}:
+            return False
+        return _calls_key(m.get("tool_calls")) == self.calls
+
+
 def merge_known(sess, msgs, mode):
-    """The request's messages with our exact earlier answers put back (clients often drop the thinking, trim the
-    text, or re-encode tool calls), so the rendered conversation extends what the slot holds."""
+    """Render exact answers on the unchanged branch and retain their identities.
+
+    Keep the cache separate from the template's input. Saving only the rendered
+    dictionaries loses the matching information one request later, so a client
+    omitting reasoning previously forced a full prefill from the third step on.
+    A change anywhere in the prefix prevents restoration beyond that point.
+    """
     if sess.mode != mode or not sess.msgs:
-        return msgs
-    out = list(msgs)
-    for i, ours in enumerate(sess.msgs[:len(msgs)]):
-        if ours.get("role") != "assistant" or "visible" not in ours:
+        return msgs, msgs
+    view, known = list(msgs), list(msgs)
+    for i, (ours, echo) in enumerate(zip(sess.msgs, msgs)):
+        if not isinstance(ours, KnownAnswer):
+            if ours != echo:
+                break
             continue
-        m = msgs[i]
-        if m.get("role") != "assistant":
-            return msgs
-        if _text_of(m.get("content")).strip() != (ours["visible"] or "").strip():
-            continue
-        if _calls_key(m.get("tool_calls")) != _calls_key(ours.get("exact_calls")):
-            continue
-        out[i] = {k: v for k, v in ours.items() if k not in ("visible", "exact_calls")}
-    return out
+        if not ours.matches(echo):
+            break
+        view[i] = ours.rendered
+        known[i] = ours
+    return view, known
 
 
 def norm_messages(msgs):
@@ -814,8 +844,9 @@ class Req:
 
     def __init__(self, owner, msgs, thinking, effort, tools, response_format, max_new, stops, stream):
         self.owner, self.thinking, self.effort, self.tools = owner, thinking, effort, tools
-        self.mode = ("thinking" if thinking else "chat", str(effort), json.dumps(tools, sort_keys=True))
-        self.msgs = merge_known(owner.session, msgs, self.mode)
+        self.mode = ("thinking" if thinking else "chat", str(effort), json.dumps(tools, sort_keys=True),
+                     json.dumps(response_format, sort_keys=True))
+        self.msgs, self.known = merge_known(owner.session, msgs, self.mode)
         try:
             self.prompt = render(self.msgs, thinking, effort, tools, response_format).encode()
         except jinja2.exceptions.TemplateError as e:
@@ -934,8 +965,7 @@ async def drive(request, req: Req, emit):
     # when the client was shown all of it; after a stop-string cut the client re-renders and the worker's LCP reuses.
     sess = req.owner.session
     if ans.stop_hit is None and sess.epoch is not None:
-        sess.msgs = list(req.msgs) + [{"role": "assistant", "content": fin["exact_c"], "reasoning_content": fin["exact_r"],
-                                       "visible": fin["content"], "exact_calls": fin["calls"]}]
+        sess.msgs = req.known + [KnownAnswer(fin)]
     tm["context_used"] = len(ids) + len(gen)
     usage = {"prompt": len(ids), "reused": tm.get("reused", 0), "output": len(gen)}
     return await emit.finish(fin, ans, usage, tm)

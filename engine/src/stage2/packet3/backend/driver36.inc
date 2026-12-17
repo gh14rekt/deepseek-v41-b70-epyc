@@ -78,7 +78,11 @@ int32_t chunk36(const std::vector<int> &tokens, const std::vector<int32_t> &map,
 #endif
 #endif
 #ifdef OWN_LAB_X1173
+#ifdef OWN_LAB_CAP183
+            if(span==16 && use173() && r.pass==1 && x1_173::selected(r.begin)) {
+#else
             if(use173() && r.pass==1 && x1_173::selected(r.begin)) {
+#endif
                 if(r.end!=r.begin+1 || !skip_head || span!=16 || phase173.half ||
                    !grouped || width!=256 || first36()!=2)
                     throw std::runtime_error("173 half plan");
@@ -183,7 +187,13 @@ int32_t chunk36(const std::vector<int> &tokens, const std::vector<int32_t> &map,
         std::fprintf(stderr,"E1 error %.320s\n",error.what());
         std::fprintf(stderr,"E1 aborted base=%ld visit=%d slot=%d layers=[%d,%d)\n",
                      base,count,range36.slot,range36.begin,range36.end);
+#ifdef OWN_LAB_CAP183
+        // Fail closed without writing a core with private prompts or weights.
+        std::fflush(stderr);
+        std::_Exit(183);
+#else
         std::abort();
+#endif
     }
 #ifdef OWN_LAB_BCS115
 #ifdef OWN_LAB_PROFILE141

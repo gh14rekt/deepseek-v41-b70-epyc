@@ -51,7 +51,11 @@ void setup161(long rid) {
         if(s39_xn[c] || s39_kv[c] || s39_kvn[c] || s39_ring[c] || s39_bad[c] ||
            !qs[c].is_in_order() || !xarena[c] || size_t(off)+span>direct.words)
             throw std::runtime_error("161 live shadow");
+#ifdef OWN_LAB_CAP183
+        if(!Shape161::shadow(rid,spans120()))continue;
+#else
         if(!Shape161::prove(rid))continue;
+#endif
         float *a=xarena[c]+off;
         s39_xn[c]=a;
         s39_kv[c]=a+pad*H;
@@ -168,6 +172,13 @@ void end161(long rid) {
 #endif
                )
             throw std::runtime_error("161 coverage");
+#ifdef OWN_LAB_CAP183
+        const bool armed=proof!=0;
+        if(armed!=Shape161::shadow(rid,spans120()) || armed!=bool(s39_xn[c]) ||
+           armed!=bool(s39_kv[c]) || armed!=bool(s39_kvn[c]) ||
+           armed!=bool(s39_ring[c]) || armed!=bool(s39_bad[c]))
+            throw std::runtime_error("161 shadow lifetime");
+#endif
         if(proof) {
             uint32_t bad[16];
             qs[c].memcpy(bad,s39_bad[c],sizeof bad).wait_and_throw();

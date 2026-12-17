@@ -1811,6 +1811,15 @@ void tpm_publish(int L, int c, int si, bool yarn) {
 // tokens ix_split only, then its lists pushed / published to every peer; ix_wait gathers the others: idxsplit-1 below)
 void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
     const int M = mt_n;
+#if defined(OWN_LAB_SERVE184) && defined(OWN_LAB_SCRATCH154)
+    const unsigned end187=packed78 ? Packed187::end(packed78,mt_n.v,stride79,MtN::half,px_tok,M) : 0;
+    if (packed78 && (!end187 || end187>scm[c].size() || !mt_heads || !mt_small ||
+                     split || ixr_on || dr_step || active36 || borrowed95.limit || span98.limit ||
+                     o.px || o.idx_split || o.idx_dsplit || o.idx_cand!=1 || o.dev_index_check || o.mt_dsplit))
+        throw std::runtime_error("187 packed index state");
+#elif defined(OWN_LAB_SCRATCH154)
+    constexpr unsigned end187=0;
+#endif
     const long pos = bpos(); // (OWN_PX: the half's first position; else the member pos)
     const Scratch &b = scm[c][px_tok];
     // (OWN_PX: the half's tokens' lists and layer-20 block lists; px_tok 0: the block's)
@@ -1847,7 +1856,7 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
 #ifdef OWN_LAB_INDEX147
     if(active146()) {
 #ifdef OWN_LAB_CARRY148
-        constexpr long max_input=131072;
+        constexpr long max_input=cap183::prompt;
 #else
         constexpr long max_input=16384;
 #endif
@@ -1865,25 +1874,52 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
     const bool nativeTail=partial170;
     if(nativeTail) {
         auto &v=space170[c];
+#ifdef OWN_LAB_CAP183
+        const bool geometry170=
+#ifdef OWN_LAB_SUFFIX195
+            lane195.limit ? valid195(unsigned(M)) :
+#endif
+            span98.limit && M==int(serve184::active(request115).tail(unsigned(pos)).count);
+        if(!geometry170 || borrowed95.limit || carry || active36 || packed78 ||
+           mt_heads || dr_step || px_tok || ixr_on || split || sx || !blh || !v.scores ||
+           !v.marks || !qs[c].is_in_order() || M<1 || M>255 || pos<4096 ||
+           pos+M>long(cap183::prompt) || nlong!=M || nshort || slot!=int(v.seen) || v.seen>=8)
+#else
         if(!span98.limit || borrowed95.limit || carry || active36 || packed78 ||
            mt_heads || dr_step || px_tok || ixr_on || split || sx || !blh || !v.scores ||
            !v.marks || !qs[c].is_in_order() || M<1 || M>255 || pos<4096 ||
            M!=int(tail170::rows(request115)) || pos!=long(tail170::core(request115)) ||
            pos+M>131072 || nlong!=M || nshort || slot!=int(v.seen) || v.seen>=8)
+#endif
             throw std::runtime_error("170 native index geometry");
         ++v.seen;
     }
 #else
     constexpr bool nativeTail=false;
 #endif
+#ifdef OWN_LAB_CAP183
+    // A nonzero offset may also mean an OWN_PX half, which remains forbidden.
+    // Only native packed owners own disjoint score, mask and L20 list rows.
+    if(end187 && (carry || nativeTail || !blh || !qs[c].is_in_order() ||
+                  !scm[c][0].score || !scm[c][0].cand ||
+                  b.score!=scm[c][0].score+size_t(px_tok)*native154 ||
+                  b.cand!=scm[c][0].cand+size_t(px_tok)*native154))
+        throw std::runtime_error("187 packed scratch layout");
+    if((px_tok && !end187) || split || (!nativeTail && !carry && (M<1 || M>8 || active36)) ||
+#else
     if(px_tok || split || (!nativeTail && !carry && (M<1 || M>8 || active36)) ||
+#endif
        lmax>((carry || nativeTail) ? long(row148)-64 : long(native154)-64))
         throw std::runtime_error("154 needs bounded scratch");
     const bool wide154=carry && pos>=16384;
     const size_t SS=(carry || nativeTail) ? row148 : native154;
     const size_t cs154=carry ? (wide154 ? row148 : short154) : SS;
     const size_t offset154=(carry && !wide154) ? 32u*unsigned(range36.slot)*cs154 : 0;
+#ifdef OWN_LAB_CAP183
+    const size_t active154=carry ? 32 : (end187 ? end187 : unsigned(M));
+#else
     const size_t active154=carry ? 32 : unsigned(M);
+#endif
     if((!nativeTail && (active154*SS>score154 || offset154+active154*cs154>marks154)) ||
        lmax+64>long(cs154))throw std::runtime_error("154 invalid extent");
 #else
@@ -2170,7 +2206,7 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
             auto &state=stats156[c];
             const unsigned run156=(unsigned(ln[31])+255u)&~255u;
             if(un!=32 || !o.idx_bc || (o.idx_r!=2 && rp!=2) || rp==4 || o.idx_r==4 || rmj || ff || dk || split || ms || ccm ||
-               !ik_mirror[c][si] || !run156 || run156>131072 || (proof148() && run156>proofN156) ||
+               !ik_mirror[c][si] || !run156 || run156>cap183::prompt || (proof148() && run156>proofN156) ||
                ln[0]<4096 || size_t(ln[31])+64>CS || run156>SS || slot<0 || slot>=8)
                 throw std::runtime_error("156 shape or native reference");
             for(unsigned t=0;t<32;t++){
@@ -5211,7 +5247,11 @@ void tpm_card_step(int c) {
                     if(!use173() || !active146() || !x1_173::selected(L) || !u.bound || u.live ||
                        range36.pass!=1 || range36.slot!=phase173.slot || group_run[c].raw ||
                        copy115[c].issued!=copy115[c].joined || ow146[c].armed || z.send!=-1 ||
+#ifdef OWN_LAB_CAP183
+                       !skip_head || pos!=start171(span120)+phase173.slot*256 || o.idx_split ||
+#else
                        !skip_head || pos!=long(span120)*4096+phase173.slot*256 || o.idx_split ||
+#endif
                        o.mt_dsplit || o.prt || px_tok || packed78 || virtual81>=0 || !qs[c].is_in_order())
                         throw std::runtime_error("173 layer state");
 #ifdef OWN_LAB_X2178
@@ -5219,14 +5259,22 @@ void tpm_card_step(int c) {
                     else
 #endif
                     {
+#ifdef OWN_LAB_CAP183
+                    z.count.enter(phase173,ordinal184(),L,u.next);
+#else
                     z.count.enter(phase173,span120,L,u.next);
+#endif
                     if(phase173.half==x1_173::phaseA){
                         if(phase173.copy()>=0)start173(c,L);
                         tpm_layer(L,c,PX_P0A|PX_P0B|PX_P1|PX_P1B);
                         if(phase173.copy()>=0)join173(c);
                     }else{
                         if(phase173.direct()) {
+#ifdef OWN_LAB_CAP183
+                            z.count.last(ordinal184(),L);
+#else
                             z.count.last(span120,L);
+#endif
                             const auto &h=lay_m(256);
                             arm146(c,false);
                             xsite(c,PX_X1,which173(15),g.ototal,256,h.oa0[c],h.oa1[c],xp_oa_m(256));

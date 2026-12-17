@@ -1,4 +1,5 @@
 #pragma once
+#include "limits183.hpp"
 #include <stdexcept>
 #include <cstdint>
 
@@ -18,7 +19,7 @@ struct Plan {
     bool inside=false,joined=false;
     static void need(bool ok){ if(!ok)throw std::runtime_error("179 slot order"); }
     void enter(int block,int layer,int slot){
-        need(block>=0 && block<32 && resident(layer) && !inside && slot==next && slot>=0 && slot<16);
+        need(block>=0 && block<int(cap183::spans) && resident(layer) && !inside && slot==next && slot>=0 && slot<16);
         need(!mask && !seq && !joined && holds==posts+unsigned(bring(slot)) && copies==posts);
         if(!slot){
             need(pending==-1 && l==-1 && span==-1);

@@ -1,7 +1,7 @@
 // L20 owns a separate mask and block list for every 256-token visit.
 // Shard 32 queries per device. The smaller scratch pool can cover all
 // 16 visits while leaving score rows reusable between visits.
-static constexpr size_t row148=131072+64, block148=2048+64;
+static constexpr size_t row148=cap183::prompt+64, block148=2048+64;
 struct alignas(64) Carry148 {
     long tag[16]{};
     unsigned writes=0, reads=0, limited=0, proofs=0;
@@ -35,7 +35,7 @@ void setup148() {
 static constexpr unsigned use148rows=32;
 bool active_context148() const {
     // Enough native rows for the verifier. All measured prompts fit row148.
-    return max_seq>=131072 && size_t(max_seq)+64<=16*row148 && spans120()<=32;
+    return max_seq>=131072 && size_t(max_seq)+64<=16*row148 && spans120()<=cap183::spans;
 }
 // A layer index, position and slot check, independent of the score kernel.
 void track148(int c,int L,long pos,const int *ln,bool ccm){
@@ -127,7 +127,11 @@ void end148(long rid) {
 #endif
 #ifdef OWN_LAB_PUBLISH167
 #ifdef OWN_LAB_SPAN171
+#ifdef OWN_LAB_CAP183
+    const unsigned count=deep167()?16u-serve184::fills186(blocks171()):blocks171()-2;
+#else
     const unsigned count=deep167()?16u:blocks171()-2;
+#endif
 #else
     const unsigned count=deep167()?16u:16*spans120()-2;
 #endif

@@ -16,6 +16,9 @@ static_assert(region(14).lo>=48u*row && stride%guard==0 && region(14).lo%guard==
 #ifdef OWN_LAB_CONFIRM169
 constexpr int chosen169=2;
 constexpr bool selected169(long rid) {
+#ifdef OWN_LAB_CAP183
+    if(rid==1090)return false; // reference retains the entire S15 prefix
+#endif
 #ifdef OWN_LAB_UNION177
     if(rid==1030 || rid==1060 || rid==1090 || rid==1120)return true;
 #endif

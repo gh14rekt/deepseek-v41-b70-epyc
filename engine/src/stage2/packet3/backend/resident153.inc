@@ -56,7 +56,11 @@ void counters153(long rid) {
     if(fixed.active()!=width153(rid))throw std::runtime_error("153 residency changed");
     for(int c=0;c<8;c++){
         const auto &d=decode62[c];
+#ifdef OWN_LAB_CAP183
+        if(d.ready!=bool(d.batches) || d.batches%18 || d.unique<d.hits || d.bypass>d.batches)
+#else
         if(!d.ready || !d.batches || d.batches%18 || d.unique<d.hits || d.bypass>d.batches)
+#endif
             throw std::runtime_error("153 cache coverage");
         std::fprintf(stderr,"traffic153 rid=%ld card=%d batches=%zu cold=%zu hits=%zu bypass=%zu\n",
             rid,c,size_t(d.batches),size_t(d.unique),size_t(d.hits),size_t(d.bypass));

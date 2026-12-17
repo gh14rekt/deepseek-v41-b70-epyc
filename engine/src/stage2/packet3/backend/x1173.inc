@@ -10,15 +10,24 @@ struct alignas(64) Exchange173 {
     unsigned checked=0;
     uint64_t payload=0,submit=0,sync=0;
 } ex173[TILES];
+#ifdef OWN_LAB_CAP183
+// Rank zero saves one full span in each reference pass. Compare all
+// eight ranks at the same consumer boundary in the paired pass.
+#else
 // References are stored only by rank zero in the full 32K proof. Compare
 // all eight ranks in the alternate 32K pass at the same consumer boundary.
+#endif
 std::vector<uint32_t> reference173[15*16];
 #ifdef OWN_LAB_UNION177
 bool use173()const{return matrix165::candidate177(request115);}
 #else
 bool use173()const{return request115==1080 || request115==1040;}
 #endif
+#ifdef OWN_LAB_CAP183
+unsigned events173()const{return count119()+(use173()?groups184()*15*15:0);}
+#else
 unsigned events173()const{return count119()+(use173()?spans120()*15*15:0);}
+#endif
 unsigned which173(int slot)const{
     if(slot<0 || slot>=16 || !base146 || xactM+256u*g.ototal>xengM ||
        xoaM+256u*g.ototal>xobM || xobM+256u*5120>xactM)
@@ -32,16 +41,28 @@ unsigned mix173(int slot)const{return base146+x1_173::ao(slot)*plane146;}
 #endif
 void compare173(int c,int l,const float *oa,const float *mix) {
     if((request115!=1070 && request115!=1080) || !active146() || !x1_173::selected(l) ||
+#ifdef OWN_LAB_CAP183
+       span120!=serve184::sample186(request115) || (request115==1070 && c))return;
+#else
        span120!=2 || (request115==1070 && c))return;
+#endif
 #ifdef OWN_LAB_X2178
     const int slot=slot178(c);
+#ifdef OWN_LAB_CAP183
+    if(mt_n!=256 || !oa || !mix || pos178(c)!=start171(span120)+256*slot ||
+#else
     if(mt_n!=256 || !oa || !mix || pos178(c)!=8192+256*slot ||
+#endif
        (request115==1080 && (slot!=(phase173.direct()?15:phase173.slot-1) ||
           oa!=xarena[c]+which173(slot) || mix!=xarena[c]+mix173(slot))))
         throw std::runtime_error("178 OA comparison");
     auto &ref=reference173[x1_173::layer_index(l)*16+slot];
 #else
+#ifdef OWN_LAB_CAP183
+    if(mt_n!=256 || !oa || !mix || pos!=start171(span120)+256*range36.slot ||
+#else
     if(mt_n!=256 || !oa || !mix || pos!=8192+256*range36.slot ||
+#endif
        (request115==1080 && (phase173.half!=x1_173::phaseB || phase173.slot!=range36.slot ||
         oa!=xarena[c]+which173(range36.slot) || mix!=xarena[c]+mix173(range36.slot))))
         throw std::runtime_error("173 comparison phase");
@@ -84,10 +105,17 @@ void finish173() {
     if(phase173.half)throw std::runtime_error("173 half did not close");
     for(unsigned c=0;c<8;++c){
         auto &z=ex173[c];
+#ifdef OWN_LAB_CAP183
+        z.count.finish(use173()?completed184():0);
+        const unsigned proof=request115==1080 || (request115==1070 && !c)?240:0;
+        if(z.send!=-1 || z.checked!=proof || z.payload!=uint64_t(z.count.sent)*7*(256*(g.ototal/8)+32*24)*4 ||
+           bool(z.submit)!=bool(use173() && completed184()) || bool(z.sync)!=bool(use173() && completed184()))
+#else
         z.count.finish(use173()?spans120():0);
         const unsigned proof=request115==1080 || (request115==1070 && !c)?240:0;
         if(z.send!=-1 || z.checked!=proof || z.payload!=uint64_t(z.count.sent)*7*(256*(g.ototal/8)+32*24)*4 ||
            bool(z.submit)!=use173() || bool(z.sync)!=use173())
+#endif
             throw std::runtime_error("173 payload coverage");
         std::fprintf(stderr,"x1173 arm=%ld card=%u halves=%u joined=%u direct=%u checks=%u width=%u bytes=%llu submit_ns=%llu sync_ns=%llu\n",
             request115,c,z.count.halves,z.count.joined,z.count.direct,z.checked,unsigned(g.ototal),
@@ -106,7 +134,11 @@ void start173(int c,int l) {
        z.send!=-1 || !active146() || !owned146(false) || un37[c].live || range36.pass!=1 ||
        pipe48[c].armed || group_run[c].raw || copy115[c].issued!=copy115[c].joined)
         throw std::runtime_error("173 transfer order");
+#ifdef OWN_LAB_CAP183
+    z.count.push(ordinal184(),l,j);
+#else
     z.count.push(span120,l,j);
+#endif
     z.send=j;
     ow146[c].armed=mix173(j);
     const auto &h=lay_m(256);

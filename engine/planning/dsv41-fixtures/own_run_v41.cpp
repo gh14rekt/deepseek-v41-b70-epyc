@@ -213,7 +213,11 @@ static std::map<TraceKey, std::vector<float>> read_trace(const char *path) {
 #include "packed78.hpp"
 #include "spec79.hpp"
 #include "batch86.hpp"
+#ifdef OWN_LAB_SERVE184
+#include "live184.hpp"
+#else
 #include "live86.hpp"
+#endif
 #endif
 int main(int argc, char **argv) {
     if (argc < 4) {

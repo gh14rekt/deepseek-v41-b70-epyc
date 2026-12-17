@@ -3,7 +3,7 @@
 #endif
 #include "token159_plan.inc"
 Token159 tokens159[TILES]{};
-static constexpr size_t maskWords159=133120/4, badWords159=4096;
+static constexpr size_t maskWords159=cap183::prefix/4, badWords159=4096;
 static_assert(maskWords159+block148+badWords159<=words147);
 static_assert(8*512<=words147);
 // The prompt releases both 147 planes before borrow95. The first is for
@@ -35,7 +35,7 @@ void lists159(int c, unsigned m, int L, int32_t *dst, const uint8_t *refMarks,
     auto &v=tokens159[c];
     if(!a.end || (base147<a.end && a.begin<base147+words147) ||
        xseq[c]==UINT32_MAX || pipe48[c].armed || ow146[c].armed || !dst ||
-       !m || m>8 || !rows || rows>132096)
+       !m || m>8 || !rows || rows>cap183::lease)
         throw std::runtime_error("159 list fence");
     const bool owner=unsigned(c)<m;
     // Inactive ranks enter the very same rendezvous with zero rows,
@@ -77,9 +77,15 @@ void end159(long rid) {
             measured+=v.rounds[j]*(2*j+2);
             if(unsigned(c)<2*j+2)local+=v.rounds[j];
         }
+#ifdef OWN_LAB_CAP183
+        if((count && !Token159::selected(rid)) || v.lists!=8*count || v.next ||
+           v.owned!=8*local || v.writes!=local || v.reads!=4*local ||
+           v.limited>v.reads || (serve184::current.tokens>=16384 && v.limited!=v.reads) ||
+#else
         if((count!=0)!=Token159::selected(rid) || v.lists!=8*count || v.next ||
            v.owned!=8*local || v.writes!=local || v.reads!=4*local ||
            v.limited!=(rid==1010 ? 0u : v.reads) ||
+#endif
            v.checked!=(Token159::proof(rid) ? 8*measured : 0))
             throw std::runtime_error("159 coverage");
         if(Token159::proof(rid)) {

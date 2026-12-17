@@ -1,4 +1,8 @@
 #pragma once
+#ifdef OWN_LAB_CAP183
+#include "shape184.hpp"
+#include "limits183.hpp"
+#endif
 #include <stdexcept>
 #ifdef OWN_LAB_EDGE175
 #include "edge175.hpp"
@@ -11,7 +15,11 @@ struct Geometry {
     int blocks,spans,k;
     bool divided;
     explicit constexpr Geometry(int b,int split=0):blocks(b),spans(0),k(0),divided(split!=0) {
+#ifdef OWN_LAB_CAP183
+        if(b<16 || b>int(cap183::prompt/256) || (divided && (b%16 || b<32 || b>496 || split<1 || split>15)))
+#else
         if(b<16 || b>512 || (divided && (b%16 || b<32 || b>496 || split<1 || split>15)))
+#endif
             throw std::runtime_error("171 block count");
         spans=(b+15)/16+int(divided);
         k=divided ? split:1+(b-1)%16;
@@ -52,6 +60,10 @@ struct Geometry {
 #endif
     }
 };
+#ifdef OWN_LAB_CAP183
+inline Geometry fixture(long request){
+    return Geometry(serve184::active(request).aligned/256);
+#else
 constexpr Geometry fixture(long request){
 #ifdef OWN_LAB_EDGE175
     return Geometry(edge175::fixture(request).physical/256);
@@ -67,5 +79,6 @@ constexpr Geometry fixture(long request){
       case 1110:case 1120:return Geometry(64+7);
       default:throw std::runtime_error("171 fixture");
     }
+#endif
 }
 }

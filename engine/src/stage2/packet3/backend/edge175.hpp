@@ -1,4 +1,5 @@
 #pragma once
+#include "limits183.hpp"
 #ifdef OWN_LAB_TRACE180
 #include "plan180.hpp"
 #endif
@@ -13,7 +14,7 @@ struct Plan {
     int physical;
     unsigned valid;
     constexpr Plan(int width, unsigned r):physical(width),valid(r) {
-        if(width<4096 || width>131072 || width%256 || r==0 || r>256)
+        if(width<4096 || width>long(cap183::prompt) || width%256 || r==0 || r>256)
             throw std::invalid_argument("175 terminal tile shape");
     }
     constexpr unsigned inactive() const {return 256-valid;}

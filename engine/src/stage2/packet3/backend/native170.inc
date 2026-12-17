@@ -10,10 +10,22 @@ struct alignas(64) Space170 {
     unsigned seen=0;
 } space170[TILES]{};
 bool partial170=false;
+#ifdef OWN_LAB_SUFFIX195
+#include "extend195.inc"
+#endif
 void bind170(int c,unsigned r,bool begin) {
     auto &u=un37[c];
     auto &s=space170[c];
+#ifdef OWN_LAB_CAP183
+    const bool own=
+#ifdef OWN_LAB_SUFFIX195
+        lane195.limit ? valid195(r,!begin) :
+#endif
+        span98.limit!=0;
+    if(!safe76 || !own || borrowed95.limit || active36 || mt_heads ||
+#else
     if(!safe76 || !span98.limit || borrowed95.limit || active36 || mt_heads ||
+#endif
        decode62[c].ready || u.bound || u.next || u.live ||
        !u.pool[1] || !u.pool[2] || u.pool[0]!=mx_stage[c] ||
        u.pool[1]==u.pool[0] || u.pool[1]==u.pool[2] || !qs[c].is_in_order() ||
@@ -65,7 +77,14 @@ void verifyTail170(long rid,int c,unsigned n,unsigned r) {
 #ifdef OWN_LAB_EDGE175
     const unsigned old=0;(void)r;
 #else
+#ifdef OWN_LAB_CAP183
+    // The second tail launch overwrites [0,r-128) of the first launch.
+    // The oldest retained features are still in [r-128,128) in that case.
+    const auto slice=serve184::features186(r);
+    const unsigned old=slice.count;
+#else
     const unsigned old=tail170::keeps(n-r,n);
+#endif
 #endif
     TailRef170 v;
     v.rings.resize((40+DR_STAGES)*words);
@@ -76,11 +95,21 @@ void verifyTail170(long rid,int c,unsigned n,unsigned r) {
     for(unsigned l=0;l<40;l++)qs[c].memcpy(v.rings.data()+l*words,ring[c][l],words*2);
     for(unsigned s=0;s<DR_STAGES;s++)
         qs[c].memcpy(v.rings.data()+(40+s)*words,dring[c][s],words*2);
+#ifndef OWN_LAB_CAP183
     if(old)qs[c].memcpy(v.features.data(),dfeat[c]+(256-old)*feat,old*feat*4);
+#endif
 #ifdef OWN_LAB_EDGE175
+#ifdef OWN_LAB_CAP183
+    (void)old;
+#endif
     qs[c].memcpy(v.features.data(),dfeat[c]+128*feat,128*feat*4);
 #else
+#ifdef OWN_LAB_CAP183
+    if(old)qs[c].memcpy(v.features.data(),dfeat[c]+slice.base*feat,old*feat*4);
+    if(old<128)qs[c].memcpy(v.features.data()+old*feat,dfeat[c],(128-old)*feat*4);
+#else
     qs[c].memcpy(v.features.data()+old*feat,dfeat[c]+(r+old-128)*feat,(128-old)*feat*4);
+#endif
 #endif
     size_t off=0;
     for(int si=0;si<4;si++) {
@@ -121,6 +150,7 @@ int32_t native170(long rid,const std::vector<int> &input,
        o.tp!=8 || g.h!=5120 || g.hd!=512 || prompt_q4::rows(o.q4_block)<234)
         throw std::runtime_error("170 aligned core contract");
     finishCore170(rid);
+#ifndef OWN_LAB_CAP183
     auto v=logits76();
     if(v.size()!=129280)throw std::runtime_error("170 aligned core logits");
     auto name=std::string("/out/core-")+std::to_string(rid)+".f32";
@@ -128,6 +158,7 @@ int32_t native170(long rid,const std::vector<int> &input,
     out.write(reinterpret_cast<const char*>(v.data()),v.size()*sizeof(float));
     out.close();
     if(!out)throw std::runtime_error("170 core logits write failed");
+#endif
     for(int c=0;c<8;++c){
         if(decode62[c].ready || un37[c].bound || un37[c].live || un37[c].next ||
            !qs[c].is_in_order())throw std::runtime_error("170 layout handoff");
@@ -135,6 +166,20 @@ int32_t native170(long rid,const std::vector<int> &input,
             throw std::runtime_error("170 core publication");
     }
     const auto t=std::chrono::steady_clock::now();
+#ifdef OWN_LAB_CAP183
+    for(unsigned at=b;at<n;) {
+        const auto batch=serve184::active(rid).tail(at);
+        for(int c=0;c<8;++c)bind170(c,batch.count,true);
+        partial170=true;
+        safe76=false;
+        for(auto i=at;i<batch.end();++i)comp_ids.push_back(map.at(input[i]));
+        dr_keep_from=n-128;
+        prior=decode_block_tp(input.data()+at,int(batch.count));
+        drain76();
+        partial170=false;
+        for(int c=0;c<8;++c)bind170(c,batch.count,false);
+        at=batch.end();
+#else
     if(r) {
         for(int c=0;c<8;++c)bind170(c,r,true);
         partial170=true;
@@ -145,6 +190,7 @@ int32_t native170(long rid,const std::vector<int> &input,
         drain76();
         partial170=false;
         for(int c=0;c<8;++c)bind170(c,r,false);
+#endif
     }
     const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now()-t).count();

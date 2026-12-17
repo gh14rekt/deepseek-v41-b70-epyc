@@ -52,6 +52,20 @@ void assign83(unsigned u,unsigned input,unsigned output) {
 public:
 // Single scheduler thread, always between drained GPU steps. Pointer
 // rebinding happens on fresh bind, including after a cancelled prefill.
+#ifdef OWN_LAB_CAP183
+void discard184(){
+    if(!safe76 || !pooled83 || max_seq!=526336 || span98.limit || borrowed95.limit ||
+       active36 || packed78 || mt_n || mt_heads || pend_state)
+        throw std::runtime_error("184 discard outside safe boundary");
+    for(unsigned u=0;u<4;++u){
+        const auto lease=arena83.get(u);
+        if(lease.limit){
+            guard83(lease,false);
+            if(!arena83.release(lease))throw std::runtime_error("184 stale lease");
+        }
+    }
+}
+#endif
 int book87(unsigned owner,unsigned cap,unsigned busy) {
     if(span98.limit || borrowed95.limit || !safe76 || !pooled83 || max_seq!=526336)throw std::runtime_error("bad admission state");
     auto next=arena83;

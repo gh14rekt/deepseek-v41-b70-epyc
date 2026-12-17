@@ -19,7 +19,11 @@ void start176(long rid) {
     if(rid!=request115)throw std::runtime_error("176 setup order");
     for(int k=0;k<3;++k) {
         auto &v=ref176[k];
+#ifdef OWN_LAB_CAP183
+        const size_t n=size_t(grid171().end())*(k?20480u:25600u);
+#else
         const size_t n=size_t(32768)*(k?20480u:25600u);
+#endif
         if(v.size()!=(rid==1080?n:0u))throw std::runtime_error("176 reference continuity");
         if(rid==1070)v.resize(n);
     }
@@ -33,7 +37,11 @@ void start176(long rid) {
 void proof176(int c,int l,const float *operand,size_t stride,bool post) {
     if(!active146())return;
     if(request115!=1080 && (request115!=1070 || c))return;
+#ifdef OWN_LAB_CAP183
+    if(!active146() || !operand || l<0 || l>1 || pos<0 || pos%256 || pos+256>grid171().end() ||
+#else
     if(!active146() || !operand || l<0 || l>1 || pos<0 || pos%256 || pos+256>32768 ||
+#endif
        mt_n!=256 || stride!=(post?20480u:l && split168()?25600u:51200u))
         throw std::runtime_error("176 invalid gate proof");
     auto &v=owners176[c];
@@ -49,7 +57,11 @@ void proof176(int c,int l,const float *operand,size_t stride,bool post) {
     const size_t cols=post?20480:25600;
     auto &stored=ref176[post?l+1:0];
     const unsigned begin=!post && on176()?c*32u:0u,n=!post && on176()?32u:256u;
+#ifdef OWN_LAB_CAP183
+    if(stored.size()!=size_t(grid171().end())*cols)throw std::runtime_error("176 missing reference");
+#else
     if(stored.size()!=32768*cols)throw std::runtime_error("176 missing reference");
+#endif
     const size_t count=size_t(n)*stride;
     if(v.check.size()<count)throw std::runtime_error("176 proof scratch capacity");
     qs[c].memcpy(v.check.data(),operand+begin*stride,count*4).wait_and_throw();
@@ -68,8 +80,13 @@ void end176(long rid) {
 #endif
     for(int c=0;c<8;++c){
         auto &v=owners176[c];
+#ifdef OWN_LAB_CAP183
+        unsigned proofs=rid==1080 || (!c && rid==1070)?blocks171():0u;
+        v.n.end(alternate?pre171(spans120()):0,proofs,alternate?serve184::active(rid).aligned/256:0,serve184::active(rid).aligned/256);
+#else
         unsigned proofs=rid==1080 || (!c && rid==1070)?128u:0u;
         v.n.end(alternate?spans120()*16:0,proofs);
+#endif
         if(bool(proofs)==v.check.empty())throw std::runtime_error("176 host proof lifetime");
         std::fprintf(stderr,"owner176 rid=%ld card=%d routed=%u left=%u right=%u rows=%u post=%u routebytes=%llu gatebytes=%llu\n",
             rid,c,v.n.route,v.n.left,v.n.right,proofs*(alternate?32:256)*2,proofs*256*2,
@@ -99,7 +116,11 @@ uint32_t exchange176(int c,int l) {
        base146<xengM+owner176::slab || base147<xengM+owner176::slab ||
        ((l==14)?(range36.pass!=1 || range36.begin!=14 || range36.end!=15):!range36.prefix()))
         throw std::runtime_error("176 exchange overlap");
+#ifdef OWN_LAB_CAP183
+    owners176[c].n.visit(pos,l,pre171(span120+1));
+#else
     owners176[c].n.visit(pos,l);
+#endif
     const uint32_t seq=++xseq[c];
     if(route){
         const tp8::XchgP8 x{unsigned(c),off,owner176::w,owner176::pieces*owner176::m,

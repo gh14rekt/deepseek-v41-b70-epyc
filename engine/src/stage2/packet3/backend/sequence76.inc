@@ -134,11 +134,19 @@ void bind76(unsigned user,bool fresh,bool prefill,unsigned quantum,unsigned inpu
     }
     if(fresh) reset_sequence();
 #ifdef OWN_LAB_CONE164
+#ifdef OWN_LAB_CAP183
+    if(prefill && span98.limit)fresh164(fresh);
+#else
     if(prefill)fresh164(fresh);
+#endif
 #endif
 
 #ifdef OWN_LAB_SPAN171
+#ifdef OWN_LAB_CAP183
+    if(comp_ids.size()!=size_t(pos) || (prefill && span98.limit && (quantum!=4096 || pos%256 || grid171().cursor(pos)!=int(span120))))
+#else
     if(comp_ids.size()!=size_t(pos) || (prefill && (quantum!=4096 || pos%256 || grid171().cursor(pos)!=int(span120))))
+#endif
 #else
     if(comp_ids.size()!=size_t(pos) || (prefill && pos%quantum))
 #endif
@@ -146,7 +154,11 @@ void bind76(unsigned user,bool fresh,bool prefill,unsigned quantum,unsigned inpu
     o.q4_span46=quantum/256; // full eight-slot scratch was allocated at load
     for(int c=0;c<8;++c) {
         if(decode62[c].ready==prefill) switch62(c,!prefill);
+#ifdef OWN_LAB_CAP183
+        if(prefill && span98.limit) {
+#else
         if(prefill) {
+#endif
             // Visit-order invariants are relative to the bound sequence.
             auto &u=un37[c];
 #ifdef OWN_LAB_SPAN171

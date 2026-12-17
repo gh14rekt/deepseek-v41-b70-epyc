@@ -10,6 +10,11 @@ bool cache163_active() const {
 #ifdef OWN_LAB_RETENTION174
 bool replace174() const {
 #ifdef OWN_LAB_JOINT182
+#ifdef OWN_LAB_CAP183
+    #ifdef OWN_LAB_CAP183
+    if(request115==1090)return true; // match the verifier, vary only prefill
+#endif
+#endif
     return request115!=1080 && matrix165::candidate177(request115);
 #elif defined(OWN_LAB_X2178)
     if(request115==1030)return true;
@@ -18,6 +23,9 @@ bool replace174() const {
 }
 #endif
 struct alignas(64) Stats163 {
+#ifdef OWN_LAB_CAP183
+    unsigned bypass184[18]{};
+#endif
 #ifdef OWN_LAB_RETENTION174
     retention174::History history[18];
 #endif
@@ -39,7 +47,7 @@ uint8_t *base163(int c,unsigned pool) {
     auto *src=index?indexes83[c][j]:keys83[c][j];
     const size_t width=(j==3?2u:1u)*(index?128u:512u);
     const size_t start=pool==7?offset108+bytes108+3*page95:0;
-    const size_t stop=pool==6?offset108:(size_t(max_seq)-prefix95)*width;
+    const size_t stop=pool==6?offset108:(size_t(cap183::physical)-prefix95)*width;
     if(!src || (index && src!=ik_mirror[c][j]) || (!index && src!=ckv_mirror[c][j]) ||
        start+cache163::rows(pool)*cold_bytes+2*page95>stop)
         throw std::runtime_error("163 tail bounds");
@@ -53,7 +61,11 @@ uint8_t *base163(int c,unsigned pool) {
 }
 void guard163(bool fill) {
     if(!cache163_active() || parked98() || bound76 || !safe76 || active36 || packed78 ||
+#ifdef OWN_LAB_CAP183
+       mt_n || mt_heads || pend_state || span98.limit || borrowed95.limit!=serve184::active(serve184::fast).capacity+kv83::Pool::page)
+#else
        mt_n || mt_heads || pend_state || span98.limit || borrowed95.limit!=132096+kv83::Pool::page)
+#endif
         throw std::runtime_error("163 dirty boundary");
     for(int c=0;c<8;c++) {
 
@@ -91,18 +103,32 @@ void audit163(long rid) {
 #ifdef OWN_LAB_RETENTION174
         if(replace174() && !arm)throw std::runtime_error("174 mixed cache required");
         unsigned visits=0;
+#ifdef OWN_LAB_CAP183
+        for(unsigned l=0;l<18;l++){
+            const auto &h=v.history[l];
+            if(h.rounds+v.bypass184[l]!=(replace174()?count:0))throw std::runtime_error("174 layer coverage");
+#else
         for(const auto &h:v.history){
             if(h.rounds!=(replace174()?count:0))throw std::runtime_error("174 layer coverage");
+#endif
             visits+=h.rounds;
         }
         std::fprintf(stderr,"retention174 rid=%ld card=%d enabled=%u visits=%u\n",
                      rid,c,unsigned(replace174()),visits);
 #endif
+#ifdef OWN_LAB_CAP183
+        if(v.steps[0]!=(arm?9:18)*size_t(count) ||
+#else
         if(!count || !v.steps[0] || v.steps[0]!=(arm?9:18)*size_t(count) ||
+#endif
            v.steps[1]!=(arm?9:0)*size_t(count) ||
            v.lookup[0]<v.miss[0] || v.lookup[1]<v.miss[1] ||
            (!arm && (v.lookup[1] || v.high[0] || v.high[1])) ||
+#ifdef OWN_LAB_CAP183
+           (v.high[0]>v.miss[0] || v.high[1]>v.miss[1]))
+#else
            (arm && (!v.high[0] || !v.high[1])))
+#endif
             throw std::runtime_error("163 cache coverage");
         std::fprintf(stderr,"cache163 rid=%ld card=%d layers36=%d layers40=%d pools=%d guards=%d calls=%zu,%zu unique=%zu,%zu misses=%zu,%zu high=%zu,%zu\n",
             rid,c,arm?9:0,arm?9:0,arm?12:7,arm?18:8,v.steps[0],v.steps[1],

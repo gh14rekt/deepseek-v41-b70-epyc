@@ -1,6 +1,6 @@
 // Isolated 1214 TP8 timing. No verifier indexing changes. The proof arm
 // shadows the two selectors and compares every active score to its envelope.
-static constexpr size_t retry156=32*131072, proofN156=32768, pad156=4096;
+static constexpr size_t retry156=32*cap183::prompt, proofN156=32768, pad156=4096;
 struct alignas(64) Guard156 {
     uint8_t *pool=nullptr;
     unsigned *totals=nullptr;

@@ -971,7 +971,12 @@ void target_mx(int c,const std::string &name,const float *x,size_t xtok,
             batch=state.layers[layer-22].plan(*dp.bank,layer,host,nsl,mx_map_host[c],cache_capacity(layer));
 #ifdef OWN_LAB_CACHE163
             if(borrowed95.limit) {
+#ifdef OWN_LAB_CAP183
+                if(batch.cached!=(batch.unique<=cache_capacity(layer)) ||
+                   batch.uploads>cache_capacity(layer) || batch.uploads>batch.unique || (!batch.cached && batch.uploads))
+#else
                 if(!batch.cached || batch.uploads>cache_capacity(layer) || batch.unique>cache_capacity(layer))
+#endif
                     throw std::runtime_error("163 fixture bypass");
                 auto &v=count163[c];
 #ifdef OWN_LAB_RETENTION174
@@ -980,7 +985,12 @@ void target_mx(int c,const std::string &name,const float *x,size_t xtok,
                     // Only touch replacement priorities after the real plan has
                     // pinned every requested row. DMA, cache offsets and consumers retain
                     // this plan. No row in the active set can be evicted until a later call.
+#ifdef OWN_LAB_CAP183
+                    if(!batch.cached)++v.bypass184[layer-22];
+                    else v.history[layer-22].update(state.layers[layer-22],batch,cache_capacity(layer),
+#else
                     v.history[layer-22].update(state.layers[layer-22],batch,cache_capacity(layer),
+#endif
                                                dp.bank->active(),nsl,mx_map_host[c]);
                 }
 #endif

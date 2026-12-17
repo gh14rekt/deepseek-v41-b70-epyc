@@ -1,4 +1,5 @@
 #pragma once
+#include "limits183.hpp"
 #include <stdexcept>
 namespace x1_173 {
 constexpr int N=16,blocks=15,activeLayers=15;
@@ -33,7 +34,7 @@ template<class F> void visit(int slot,F run) {
     }
 }
 constexpr unsigned ordinal(unsigned span,int l) {
-    if(span>=32 || !selected(l))throw std::runtime_error("173 layer");
+    if(span>=cap183::spans || !selected(l))throw std::runtime_error("173 layer");
     return span*activeLayers+unsigned(layer_index(l));
 }
 struct Count {

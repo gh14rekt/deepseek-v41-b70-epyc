@@ -11,6 +11,12 @@ void attention_rows78(int c,Fn fn) {
         return;
     }
     if (px_tok || MtN::half || mt_n!=packed78) throw std::runtime_error("nested packed attention");
+#if defined(OWN_LAB_SERVE184) && defined(OWN_LAB_SCRATCH154)
+    // Reject malformed shapes before touching parked state or a row pointer.
+    if (!Packed187::end(packed78,mt_n.v,stride79,stride79,0,stride79) ||
+        scm[c].size()<size_t(packed78))
+        throw std::runtime_error("187 packed attention shape");
+#endif
     auto exchange=[&](unsigned i) {
         if(i==bound76)return;
         auto &s=parked76[i];

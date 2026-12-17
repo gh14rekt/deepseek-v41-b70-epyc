@@ -1,0 +1,194 @@
+// Exercise the actual 195 lease, scratch guards and proof readback on the
+// host. The only doubles here are queues and the surrounding TP runtime.
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <cmath>
+#include <cassert>
+#include <vector>
+#include <array>
+#include <stdexcept>
+#include <memory>
+#include <algorithm>
+#include <sys/mman.h>
+#include "kv83.hpp"
+#include "shape184.hpp"
+#include "tail170_plan.hpp"
+#include "suffix195.hpp"
+namespace union36 {constexpr size_t cold=240;}
+static constexpr size_t cold_bytes=783360,bytes=union36::cold*cold_bytes;
+struct Scratch {
+    uint8_t *base=static_cast<uint8_t*>(mmap(nullptr,bytes,PROT_READ|PROT_WRITE,
+                              MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0));
+    Scratch(){assert(base!=MAP_FAILED);}
+    ~Scratch(){assert(munmap(base,bytes)==0);}
+};
+struct Host {
+    static constexpr int TILES=8,DR_STAGES=3;
+    static constexpr unsigned use148rows=32;
+    static constexpr size_t row148=tail170::ss;
+    struct Queue {
+        bool order=true;
+        bool is_in_order()const{return order;}
+        Queue& memset(void *d,int v,size_t n){std::memset(d,v,n);return *this;}
+        Queue& memcpy(void *d,const void *s,size_t n){std::memcpy(d,s,n);return *this;}
+        void wait_and_throw(){}
+    } qs[TILES];
+    Scratch scratch[TILES];
+    kv83::Pool arena83{cap183::logical};
+    kv83::Lease span98{},borrowed95{};
+    bool safe76=true,pooled83=true,active36=false,mt_heads=false,dr_step=false,
+         skip_head=false,pend_state=false,ixr_on=false,ck1=false,blm[TILES]{};
+    unsigned bound76=0,max_seq=cap183::logical;
+    long pos=4096,request115=0,dr_keep_from=-1,vpos0=-1;
+    int packed78=0,mt_n=0;
+    struct { bool dr_last=true,dspark=true,px=false,q4_host_bank=true;
+        int q4_block=256,tp=8;bool cache62_on=true,head=true; }o;
+    struct { int h=5120,hd=512,vocab=129280; }g;
+    std::vector<int> comp_ids,eng_ahead;
+    struct {bool ready=true;} decode62[TILES];
+    struct {bool live=false,bound=false,next=false;uint8_t *pool[3]{};} un37[TILES];
+    long tlen[TILES][4]{};
+    uint8_t *mx_stage[TILES]{},dummy[16]{};
+    uint16_t *ring[TILES][40]{},*dring[TILES][DR_STAGES]{};
+    uint16_t *ckv_mirror[TILES][4]{},*ik_mirror[TILES][4]{};
+    struct {float *kv_state=nullptr,*score_state=nullptr;}sc[TILES];
+    int tv0[TILES]{},tv1[TILES]{};
+    float *tlogm[TILES]{};
+    unsigned checked=0;
+    void guard83(kv83::Lease l,bool fill){assert(arena83.holds(l) && !fill);++checked;}
+    void bind76(unsigned user,bool fresh,bool prompt,unsigned q){
+        assert(safe76 && !fresh && prompt && q==2048);
+        bound76=user;safe76=false;
+        for(auto &v:decode62)v.ready=false;
+    }
+    void drain76(){assert(!safe76);safe76=true;dr_keep_from=-1;}
+    enum Fault{none,lost_owner,short_rank,bad_guard,skip_visit,overrun,cache_taken,failed_head,late_position} fault=none;
+    unsigned decodes=0;
+    void lengths(unsigned n){
+        for(auto &v:tlen)for(int j=0;j<4;++j)v[j]=tail170::published(j,n);
+    }
+    int decode_block_tp(const int *first,int rows) {
+        ++decodes;
+        assert(!safe76 && partial170 && valid195(rows) && rows==128 && dr_keep_from==4472);
+        assert(comp_ids.size()==size_t(pos+rows) && first[0]==pos);
+        for(int c=0;c<8;++c){
+            auto &s=space170[c];
+            assert(s.scores && s.marks && !s.seen);
+            for(unsigned j=0;j<8;++j){
+                assert(valid195(rows) && s.seen==j);
+                ++s.seen;
+            }
+            s.scores[0]=1;s.scores[row148*rows-1]=2;
+            s.marks[0]=42;s.marks[row148*rows-1]=24;
+        }
+        pos+=rows;lengths(pos);
+        switch(fault){
+        case lost_owner:assert(arena83.release(lane195));break;
+        case short_rank:--tlen[5][3];break;
+        case bad_guard:space170[4].guard[1][39]^=1;break;
+        case skip_visit:--space170[7].seen;break;
+        case overrun:space170[3].guard[2][4095]^=1;break;
+        case cache_taken:decode62[1].ready=true;break;
+        case failed_head:return -1;
+        case late_position:++pos;break;
+        default:break;
+        }
+        return 0;
+    }
+#include "native-head195.inc"
+    Host(){
+        serve184::booted=true;
+        assert(arena83.admit(0,65536,0)==0 && arena83.admit(2,131072,1)==0);
+        lengths(pos);
+        comp_ids.resize(pos);
+        for(int i=0;i<8;++i){
+            blm[i]=true;
+            mx_stage[i]=un37[i].pool[0]=dummy+i;
+            un37[i].pool[1]=scratch[i].base;
+            un37[i].pool[2]=dummy+8+i;
+        }
+    }
+};
+template<class F> void reject(F f){
+    bool caught=false;
+    try{f();}catch(const std::runtime_error&){caught=true;}
+    assert(caught);
+}
+int main(){
+    std::vector<int> input(4600),map(input.size());
+    for(size_t j=0;j<input.size();++j){input[j]=j;map[j]=j+3;}
+    auto tile=[&](Host &h,unsigned at=4096){h.extend195(2,131072,at,input,map);};
+    {
+        Host h;
+        const auto initial=h.layout195();
+        tile(h);tile(h,4224);tile(h,4352);
+        assert(h.safe76 && h.bound76==2 && !h.lane195.limit && !h.begin195 && !h.partial170);
+        assert(h.pos==4480 && h.comp_ids.size()==4480 && h.comp_ids.back()==4482);
+        assert(h.layout195()==initial && h.decodes==3);
+        for(auto &s:h.space170)assert(!s.marks && !s.scores && !s.seen);
+    }
+    for(auto fault:{Host::lost_owner,Host::short_rank,Host::bad_guard,Host::skip_visit,
+                    Host::overrun,Host::cache_taken,Host::failed_head,Host::late_position}){
+        Host h;h.fault=fault;
+        reject([&]{tile(h);});
+        assert(h.decodes==1);
+        reject([&]{tile(h,4224);});
+        assert(h.decodes==1);
+    }
+    for(int t=0;t<17;++t){
+        Host h;
+        switch(t){
+        case 0:h.active36=true;break;
+        case 1:h.span98=h.arena83.get(2);break;
+        case 2:h.borrowed95=h.arena83.get(2);break;
+        case 3:h.pos=4097;break;
+        case 4:h.mt_heads=true;break;
+        case 5:h.packed78=2;break;
+        case 6:h.qs[4].order=false;break;
+        case 7:h.un37[5].pool[1]=h.mx_stage[5];break;
+        case 8:h.tlen[7][2]--;break;
+        case 9:h.request115=1100;break;
+        case 10:h.safe76=false;break;
+        case 11:h.eng_ahead.push_back(1);break;
+        case 12:h.comp_ids.pop_back();break;
+        case 13:h.un37[6].bound=true;break;
+        case 14:h.space170[0].seen=1;break;
+        case 15:h.arena83.release(h.arena83.get(2));break;
+        case 16:serve184::booted=false;break;
+        }
+        reject([&]{tile(h);});
+        assert(!h.decodes);
+    }
+    {
+        Host h;
+        for(unsigned n:{4097u,4352u}){
+            h.pos=n;h.comp_ids.resize(n);h.lengths(n);
+            std::vector<uint16_t> memory(n*512,22);
+            std::vector<float> state(3072,33.f),results(8*16160);
+            for(unsigned k=0;k<8;++k)std::fill_n(results.begin()+k*16160,16160,float(k+1));
+            for(int c=0;c<8;++c){
+                for(auto &v:h.ring[c])v=memory.data();
+                for(auto &v:h.dring[c])v=memory.data();
+                for(auto &v:h.ckv_mirror[c])v=memory.data();
+                for(auto &v:h.ik_mirror[c])v=memory.data();
+                h.tv0[c]=16160*c;h.tv1[c]=16160*(c+1);
+                h.tlogm[c]=results.data();h.sc[c]={state.data(),state.data()};
+            }
+            for(unsigned k:{1u,5u,8u}){
+                const auto w=h.witness195(n,k);
+                assert(w.logits.size()==129280 && w.logits.front()==float(k) && w.logits.back()==float(k));
+                assert(w.state.size()==(n%2?8*3*1024:0));
+                assert(w.mirrors.size()==8ull*(n+3*(n/2))*640);
+                assert(w.rings.size()==8*40*128*512 && w.draft.size()==8*3*128*512);
+            }
+            results.back()=NAN;
+            reject([&]{h.witness195(n,8);});
+            reject([&]{h.witness195(n,9);});
+            h.tv0[6]=0;
+            reject([&]{h.witness195(n,1);});
+        }
+        assert(h.checked==20);
+    }
+    std::fprintf(stderr,"195 native lease, scratch boundaries, 25 failure paths, all-rank readback and guard failures OK\n");
+}

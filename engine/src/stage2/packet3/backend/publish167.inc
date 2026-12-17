@@ -106,7 +106,11 @@ void finish167(long rid) {
         for(int t=0;t<256;t++)if(mlen[c][3][t]!=pos-4096+t+1)
             throw std::runtime_error("167 final slot-zero mirror");
         if(save || compare) {
+#ifdef OWN_LAB_CAP183
+            if(pos!=grid171().end() || save!=v.gold.empty())throw std::runtime_error("167 proof order");
+#else
             if(pos!=32768 || save!=v.gold.empty())throw std::runtime_error("167 proof order");
+#endif
             std::vector<uint16_t> words(size_t(pos)*640);
             qs[c].memcpy(words.data(),ckv_mirror[c][3],size_t(pos)*512*2);
             qs[c].memcpy(words.data()+size_t(pos)*512,ik_mirror[c][3],size_t(pos)*128*2).wait_and_throw();

@@ -44,8 +44,13 @@ unsigned offset178(int c,bool ff)const {
 }
 void proof178(int c,int l,const float *ob) {
     if((request115!=1070 && request115!=1080) || !active146() || !x1_173::selected(l) ||
+#ifdef OWN_LAB_CAP183
+       span120!=serve184::sample186(request115) || (request115==1070 && c))return;
+    if(mt_n!=256 || ob!=xarena[c]+xobM || pos178(c)!=start171(span120)+256*slot178(c) ||
+#else
        span120!=2 || (request115==1070 && c))return;
     if(mt_n!=256 || ob!=xarena[c]+xobM || pos178(c)!=8192+256*slot178(c) ||
+#endif
        (request115==1080 && (!phase173.half || ex178[c].t.pending!=-1)))
         throw std::runtime_error("178 OB comparison phase");
     auto &ref=ref178[x1_173::layer_index(l)*16+slot178(c)];
@@ -130,7 +135,11 @@ void visit178(int c,int l) {
     auto &z=ex178[c];
     auto &x=ex173[c].count;
     auto &u=un37[c];
+#ifdef OWN_LAB_CAP183
+    const unsigned ord=x1_173::ordinal(ordinal184(),l);
+#else
     const unsigned ord=x1_173::ordinal(span120,l);
+#endif
     const int visit=phase173.direct()?16:phase173.slot;
     const bool dual=dual178();
     const auto plan=x2_178::at(visit,dual);
@@ -166,7 +175,11 @@ void visit178(int c,int l) {
     if(plan.b>=0){
         half(plan.b,x1_173::phaseB);
         if(plan.direct1) {
+#ifdef OWN_LAB_CAP183
+            x.last(ordinal184(),l);
+#else
             x.last(span120,l);
+#endif
             const auto &h=lay_m(256);
             arm146(c,false);
             xsite(c,PX_X1,which173(15),g.ototal,256,h.oa0[c],h.oa1[c],xp_oa_m(256));
@@ -187,7 +200,11 @@ void visit178(int c,int l) {
 void finish178(){
     for(int c=0;c<8;++c){
         auto &z=ex178[c];
+#ifdef OWN_LAB_CAP183
+        const unsigned n=joined178()?completed184()*15:0;
+#else
         const unsigned n=joined178()?spans120()*15:0;
+#endif
         const unsigned proof=request115==1080 || (request115==1070 && !c)?240:0;
         if(z.groups!=n || z.visits!=17*n || z.rebinds!=(dual178()?29:15)*n ||
            z.copies!=z.joined || z.joined!=(dual178()?14:0)*n || z.checks!=proof ||

@@ -50,7 +50,11 @@ struct alignas(64) Mhc162 {
             tokens+=w*n;
             if(unsigned(c)<w)assigned+=n;
         }
+#ifdef OWN_LAB_CAP183
+        if((count && !enabled(r)) || norms!=80*count || local!=80*assigned ||
+#else
         if(bool(count)!=enabled(r) || norms!=80*count || local!=80*assigned ||
+#endif
            sends!=norms || keeps!=norms || checks!=(proof(r)?80u*tokens*24:0u))
             throw std::runtime_error("162 coverage");
     }

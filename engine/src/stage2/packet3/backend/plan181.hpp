@@ -1,4 +1,5 @@
 #pragma once
+#include "limits183.hpp"
 #include "retained168_plan.hpp"
 #include <cstddef>
 #include <stdexcept>
@@ -29,20 +30,20 @@ constexpr Slice slice(unsigned s){
 struct Ledger {
     unsigned pending=0,sent=0,used=0;
     unsigned push(unsigned span,int l,unsigned slot){
-        if(slot>=slots || span>=32 || (pending&(1u<<slot)) ||
+        if(slot>=slots || span>=cap183::spans || (pending&(1u<<slot)) ||
            (span*phases+order(l))*slots+slot!=sent || used!=sent-slot)
             throw std::runtime_error("181 bad post");
         ++sent;pending|=1u<<slot;
         return sent;
     }
     void pull(unsigned span,int next,unsigned slot){
-        if(slot>=slots || span>=32 || !(pending&(1u<<slot)) ||
+        if(slot>=slots || span>=cap183::spans || !(pending&(1u<<slot)) ||
            (span*phases+order(next-1))*slots+slot!=used || sent!=used+slots-slot)
             throw std::runtime_error("181 bad consumption");
         ++used;pending^=1u<<slot;
     }
     void check(unsigned spans)const{
-        if(spans>32 || pending || used!=sent || sent!=spans*phases*slots)
+        if(spans>cap183::spans || pending || used!=sent || sent!=spans*phases*slots)
             throw std::runtime_error("181 incomplete sequence");
     }
 };

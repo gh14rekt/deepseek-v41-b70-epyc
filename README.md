@@ -2,6 +2,10 @@
 
 This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://github.com/steveseguin/deepseek-v4.1-flash-b70/tree/3c50ad6e724853d9bca567157d480b8fe6054ac7). It targets two AMD EPYC processors, eight 32 GB B70 cards and the [Unsloth 1214 UD-Q4_K_XL GGUF](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF) with Q8_0 DSpark. The model exceeds aggregate VRAM. A fixed subset of experts stays on the GPUs while the rest stream from host memory.
 
+## Continuing a conversation
+
+The optional [multi-owner worker](port/LIVE.md) can save idle KV state in host RAM before another prompt reuses the GPU arena. In a four-owner test, returning to a 47.6K-token conversation reused 47,631 rows and processed 15 new rows in 0.916 s through the first token. The guide covers the cost of saving and restoring state, the separate tool-result benchmarks and the RAM budget.
+
 ## Fresh prompts on a loaded eight-card worker
 
 The largest prefill gain came from identifying which earlier layer outputs can affect the first answer and subsequent decode. Every input token contributes to long-range memory. For older groups of 4,096 tokens, computation can stop once layer 20 publishes the last compressed source. Upper layers need only a suffix of the final group. This avoids most of the trips to host RAM for late expert weights.

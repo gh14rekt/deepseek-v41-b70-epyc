@@ -19,13 +19,21 @@ void arm108(long rid) {
     auto l=arena83.get(0);
     if(!lab108() || !enabled98() || !pooled83 || !safe76 || !arena83.holds(l) ||
 #ifdef OWN_LAB_PROFILE141
+#ifdef OWN_LAB_CAP183
+       max_seq!=526336 || g.hd!=512 || l.begin || l.limit!=serve184::active(serve184::fast).capacity+kv83::Pool::page ||
+#else
        max_seq!=526336 || g.hd!=512 || l.begin || l.limit!=132096+kv83::Pool::page ||
+#endif
 #else
        max_seq!=526336 || g.hd!=512 || l.begin || l.limit!=131072+kv83::Pool::page ||
 #endif
        l.limit+kv83::Pool::page>prefix95 || parked98() || span98.limit || borrowed95.limit ||
        size98+2*page95>=offset108 || rows95(3)*cold_bytes+2*page95>=offset108 ||
+#ifdef OWN_LAB_CAP183
+       offset108+bytes108+3*page95>(cap183::physical-prefix95)*1024ull)
+#else
        offset108+bytes108+3*page95>(max_seq-prefix95)*1024ull)
+#endif
         throw std::runtime_error("108 exclusive scratch geometry");
     const char *path=std::getenv("OWN_EXACT108");
     if(!path || std::string(path).size()!=1 || *path<'0' || *path>'2')
@@ -161,6 +169,95 @@ void finishCore170(long rid) {
 #ifdef OWN_LAB_TAIL170
 #include "native170.inc"
 #endif
+#ifdef OWN_LAB_CAP183
+// Only at a drained span boundary, before the final span. No prefix
+// can be reused after this path. Retire the same device handles as
+// normal completion, with checks on the actual prefix of submissions.
+void cancel184(){
+    if(!serve184::booted || request115!=serve184::fast || !safe76 || !use115 ||
+       borrowed95.limit || packed78 || mt_heads || mt_n || bound76 || active36 ||
+       phase173.half || span120>=spans120() || cone164.spans!=span120 ||
+       bool(span98.limit)!=bool(span120) || cone164.started!=bool(span120) ||
+       pos!=start171(span120) || dead167!=3*pre171(span120) || removed166 ||
+       cone164.absent!=omit171(span120))
+        throw std::runtime_error("184 unsafe abort");
+    const unsigned blocks=pre171(span120);
+    const unsigned expected=2*grid171().totalLinks(span120,first36(),deep167());
+    const unsigned allocated=events173();
+    for(auto &t:look152)t.drain();
+    for(auto *queues:{&qs,&upqs,&xqs,&cqs,&pfq})
+        for(auto &q:*queues)q.wait_and_throw();
+    for(int c=0;c<8;c++) {
+        auto &v=copy115[c];
+        if(!v.copy || !v.pool || v.issued!=v.joined ||
+           v.issued+out179[c].skipped!=expected || ow146[c].armed || pub167[c].blocks!=blocks ||
+           hold168[c].gates!=blocks || hold168[c].words || !pub167[c].gold.empty())
+            throw std::runtime_error("184 outstanding copy or publisher");
+        check115(zeCommandListHostSynchronize(v.copy,5000000000ull),"184 abort drain");
+        hold168[c].t.check171(blocks);
+        owners176[c].n.end(blocks,0,blocks);
+    }
+    finish178();finish173();finish179();finish181();
+#ifdef OWN_LAB_GUARD156
+    end156(request115,false);
+#endif
+    guard_scratch154(request115,false);
+    end98(request115);
+    for(int c=0;c<8;c++){
+        auto &v=copy115[c];
+        check115(zeCommandListDestroy(v.copy),"184 abort list");
+        for(unsigned j=0;j<allocated;j++)
+            check115(zeEventDestroy(v.produced[j]),"184 abort event");
+        check115(zeEventPoolDestroy(v.pool),"184 abort pool");
+        v=Copy115{};
+        hold168[c]=Hold168{};
+        owners176[c]=OwnerState176{};
+        pub167[c]=Publish167{};
+        edges166[c]=Edges166{};
+    }
+    dead167=removed166=0;
+    cone164.absent=cone164.spans=0;
+    cone164.started=false;
+    use115=false;
+    snapshot108(request115,"end");
+    discard184();
+    std::fprintf(stderr,"184 early cancellation checked and drained at span %u\n",span120);
+    clean184();
+}
+void clean184(){
+    if(!safe76 || span98.limit || borrowed95.limit || use115 || active36 || packed78 ||
+       !cone164.passed || cone164.started || cone164.ready)
+        throw std::runtime_error("184 incomplete core release");
+    for(int c=0;c<8;c++)if(scratch42[c] || error42[c] || copy115[c].pool || copy115[c].copy ||
+            decode62[c].ready || !hold168[c].lower.empty() || !hold168[c].list.empty() ||
+            !owners176[c].check.empty() || out179[c].stream || ex178[c].t.pending!=-1 ||
+            !check170[c].rings.empty() || !cone164.kv[c].empty() || !cone164.features[c].empty())
+        throw std::runtime_error("184 unretired state");
+    if(!reference168.empty())throw std::runtime_error("184 stale proof data");
+    for(auto &v:ref178)if(!v.empty())throw std::runtime_error("184 stale attention proof");
+    for(auto &v:ref179)if(!v.empty())throw std::runtime_error("184 stale FFN proof");
+    if(!serve184::booted){
+        if(request115!=1080 || complete170!=1080 || !serve184::proof186(serve184::current.tokens))
+            throw std::runtime_error("186 unfinished boot proof");
+        // clean184 has checked every ownership boundary. Re-arm only
+        // inside boot, retaining the final long proof for live requests.
+        if(serve184::current.tokens!=32768){
+            cone164.passed=false;
+            complete170=0;
+        }
+    }
+    request115=0;
+    serve184::current={1,1,65536,false,false};
+}
+void check184(){
+    if(request115!=serve184::fast || !borrowed95.limit || !safe76 || span98.limit ||
+       !use173() || !matrix165::candidate177(request115) || !joined178() || !dual178() ||
+       !use179() || !early179() || !replace174() || !cache163_active() ||
+       keep181()!=(OWN_LAB_COLLAPSE182==2) || omit181()!=(OWN_LAB_COLLAPSE182==1))
+        throw std::runtime_error("184 schedule mismatch");
+    std::fprintf(stderr,"184 x1=1 owners=1 joined=1 dual=1 ff=1 early=1 post=%d weighted=1 cache=1\n",OWN_LAB_COLLAPSE182);
+}
+#endif
 void snapshot108(long rid,const char *phase) {
     if(!std::strcmp(phase,"start"))return;
     bool end=!std::strcmp(phase,"end");
@@ -172,6 +269,7 @@ void snapshot108(long rid,const char *phase) {
 #else
         finishCore170(rid);
 #endif
+#ifndef OWN_LAB_CAP183
         auto v=logits76();
 #ifdef OWN_LAB_EARLY143
         for(int c=0;c<8;++c){
@@ -201,6 +299,7 @@ void snapshot108(long rid,const char *phase) {
         out.write(reinterpret_cast<const char*>(v.data()),v.size()*sizeof(float));
         out.close();
         if(!out)throw std::runtime_error("108 prompt logits write failed");
+#endif
     }
     for(int c=0;c<8;++c){
         auto p=reinterpret_cast<uint8_t*>(scratch42[c]);

@@ -11,7 +11,11 @@ struct Plan164 {
     static bool enabled(long rid) {return rid==1080 || rid==1040;}
 #endif
     static unsigned old(long rid,unsigned n) {
+#ifdef OWN_LAB_CAP183
+        if(!n || n>cap183::spans)throw std::runtime_error("164 spans");
+#else
         if(!n || n>32 || (enabled(rid) && n<2))throw std::runtime_error("164 spans");
+#endif
         return enabled(rid)?n-1:0;
     }
     static unsigned prior(long rid,unsigned n,unsigned now) {
@@ -20,7 +24,11 @@ struct Plan164 {
         return depth*(now<omit?now:omit);
     }
     static void block(unsigned now,unsigned n,long pos,long length,long keep,bool fresh) {
+#ifdef OWN_LAB_CAP183
+        if(!n || n>cap183::spans || now>=n || pos!=long(now)*span || length!=long(n)*span ||
+#else
         if(!n || n>32 || now>=n || pos!=long(now)*span || length!=long(n)*span ||
+#endif
            keep!=length-win || fresh!=(now==0))throw std::runtime_error("164 range or reuse");
     }
     static void gap(unsigned sequence,int layer,int end,int pass,int slot,long at,

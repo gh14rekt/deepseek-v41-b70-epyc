@@ -24,17 +24,30 @@ inline void geometry(unsigned me,unsigned off,unsigned stride,unsigned n,unsigne
 }
 struct Counts {
     unsigned route=0,left=0,right=0,compared[2]{},before[2]{};
+#ifdef OWN_LAB_CAP183
+    void visit(int p,int l,unsigned spanEnd=0) {
+#else
     void visit(int p,int l) {
+#endif
         if(p<0 || p%int(m) || (l!=-1 && l!=1 && l!=14))
             throw std::logic_error("176 wrong phase");
         auto &count=l==-1?route:(l==1?left:right);
         if(unsigned(p)/m!=count || (l<0 && (left!=route || right>left || left-right>=16)) ||
+#ifdef OWN_LAB_CAP183
+           (l==1 && route!=left+1) || (l==14 && (route!=left || left<=right || (spanEnd ? left!=spanEnd : left%16))))
+#else
            (l==1 && route!=left+1) || (l==14 && (route!=left || left<=right || left%16)))
+#endif
             throw std::logic_error("176 schedule");
         ++count;
     }
+#ifdef OWN_LAB_CAP183
+    void end(unsigned blocks,unsigned proof,unsigned expected=0,unsigned proofBlocks=128)const {
+        if((expected ? blocks!=expected : blocks%16) || (proof && (proofBlocks<16 || proofBlocks>128 || proof!=proofBlocks)) || route!=blocks || left!=blocks || right!=blocks ||
+#else
     void end(unsigned blocks,unsigned proof)const {
         if(blocks%16 || (proof && proof!=128) || route!=blocks || left!=blocks || right!=blocks ||
+#endif
            compared[0]!=proof || compared[1]!=proof || before[0]!=proof || before[1]!=proof)
             throw std::logic_error("176 proof coverage");
     }

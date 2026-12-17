@@ -73,9 +73,15 @@ void proof168(int c,const float *operand,size_t step) {
     // All ranks read the same gathered native operand. Rank zero records
     // it once during the full reference. Check every retained rank against it.
     if(request115!=1080 && (request115!=1070 || c))return;
+#ifdef OWN_LAB_CAP183
+    if(!active146() || pos<0 || pos+256>grid171().end() || !operand ||
+       step!=(split168()?1u:2u)*retained168::cols ||
+       reference168.size()!=size_t(grid171().end())*retained168::cols)
+#else
     if(!active146() || pos<0 || pos+256>32768 || !operand ||
        step!=(split168()?1u:2u)*retained168::cols ||
        reference168.size()!=size_t(32768)*retained168::cols)
+#endif
         throw std::runtime_error("168 diagnostic gate range");
     auto &v=hold168[c];
 #ifdef OWN_LAB_OWNERS176
@@ -178,7 +184,11 @@ const float *eng168(int c,int layer,const float *native,size_t &stride) {
 void view168(int c,int layer,int si) {
     if(!active146() || layer<2 || layer>=20 || (request115!=1070 && request115!=1080))return;
     if(!mt_small || !active36 || o.dev_index_check || o.kv_shard || o.idx_split ||
+#ifdef OWN_LAB_CAP183
+       pos<0 || pos+256>grid171().end() || px_tok || px_run[c] || mt_n!=256 ||
+#else
        pos<0 || pos+256>32768 || px_tok || px_run[c] || mt_n!=256 ||
+#endif
        si!=(layer-2)/6 || isrc_for(layer)!=si || cr_of(layer)!=2 || !cidxm[c][si] ||
        tlen[c][si]<(pos+256)/2 || src_len[si])
         throw std::runtime_error("168 uncontrolled list reader");
@@ -189,7 +199,11 @@ void view168(int c,int layer,int si) {
         throw std::runtime_error("168 per-row visibility");
     const bool create=is_kv_source(layer);
     if(!create && layer!=7 && layer!=13 && layer!=19)return;
+#ifdef OWN_LAB_CAP183
+    const size_t n=size_t(256)*512, off=(size_t(grid171().end())*si+pos)*512;
+#else
     const size_t n=size_t(256)*512, off=(32768*si+pos)*512;
+#endif
     if(off+n>v.list.size())throw std::runtime_error("168 lower list span");
     auto *dst=v.list.data()+off;
     if(create && request115==1070) {
@@ -209,7 +223,11 @@ void start168(long rid) {
        (split168() && (!deep167() || !band166())) ||
        (!reference168.empty())!=(rid==1080))
         throw std::runtime_error("168 start");
+#ifdef OWN_LAB_CAP183
+    if(rid==1070)reference168.resize(size_t(grid171().end())*retained168::cols);
+#else
     if(rid==1070)reference168.resize(size_t(32768)*retained168::cols);
+#endif
     for(int c=0;c<8;c++) {
         auto &v=hold168[c];
         v.t.check(0);
@@ -217,7 +235,11 @@ void start168(long rid) {
             throw std::runtime_error("168 stale data");
         if(v.samples || (!v.list.empty())!=(rid==1080))
             throw std::runtime_error("168 lower list lifetime");
+#ifdef OWN_LAB_CAP183
+        if(rid==1070)v.list.resize(size_t(3)*grid171().end()*512);
+#else
         if(rid==1070)v.list.resize(size_t(3)*32768*512);
+#endif
         std::memset(v.len,0,sizeof v.len);
     }
 }
@@ -232,12 +254,24 @@ void end168(long rid) {
         v.t.check(split168()?n:0u);
 #endif
 #ifdef OWN_LAB_SPAN171
+#ifdef OWN_LAB_CAP183
+        if(v.gates!=blocks171() || v.words!=size_t(compare || (save && !c))*grid171().end()*retained168::cols/(compare?8u:1u))
+#else
         if(v.gates!=blocks171() || v.words!=size_t(compare || (save && !c))*32768*retained168::cols)
+#endif
 #else
 #ifdef OWN_LAB_OWNERS176
+#ifdef OWN_LAB_CAP183
+        if(v.gates!=16*n || v.words!=size_t(compare || (save && !c))*grid171().end()*retained168::cols/(compare?8u:1u))
+#else
         if(v.gates!=16*n || v.words!=size_t(compare || (save && !c))*32768*retained168::cols/(compare?8u:1u))
+#endif
+#else
+#ifdef OWN_LAB_CAP183
+        if(v.gates!=16*n || v.words!=size_t(compare || (save && !c))*grid171().end()*retained168::cols)
 #else
         if(v.gates!=16*n || v.words!=size_t(compare || (save && !c))*32768*retained168::cols)
+#endif
 #endif
 #endif
             throw std::runtime_error("168 incomplete gate");
@@ -250,7 +284,11 @@ void end168(long rid) {
                 throw std::runtime_error("168 final lengths");
         }
         if(save || compare) {
+#ifdef OWN_LAB_CAP183
+            if(pos!=grid171().end())throw std::runtime_error("168 proof length");
+#else
             if(pos!=32768)throw std::runtime_error("168 proof length");
+#endif
             const size_t rows=size_t(pos)/2;
             std::vector<uint16_t> data(3*rows*640);
             for(int s=0;s<3;s++) {
@@ -265,7 +303,11 @@ void end168(long rid) {
                 std::vector<uint16_t>().swap(v.lower);
             }
         }
+#ifdef OWN_LAB_CAP183
+        const unsigned expected=(save || compare)?blocks171():0u;
+#else
         const unsigned expected=(save || compare)?128:0;
+#endif
         for(auto &k:v.visit) {
             if(k!=expected)throw std::runtime_error("168 lower extent");
             k=0;
@@ -277,7 +319,11 @@ void end168(long rid) {
         v.samples=0;
         std::fprintf(stderr,"retained168 rid=%ld card=%d start=%d packs=%u reads=%u pages=%u gates=%u refs=%zu source=%zu\n",
             rid,c,first36(),v.t.sent,v.t.used,v.t.guards,v.gates,v.words,
+#ifdef OWN_LAB_CAP183
+            size_t(compare)*3*(pos/2)*640);
+#else
             size_t(compare)*3*16384*640);
+#endif
         std::vector<uint32_t>().swap(v.host);
         v.t=retained168::Track{};
         v.gates=0;v.words=0;

@@ -30,7 +30,7 @@ static constexpr int firstSlot98=8;
 uint8_t *base98(int c) {
     if(!pooled83 || max_seq!=526336 || g.hd!=512 || c<0 || c>=8 || !keys83[c][3] ||
        !arena83.holds(span98) || span98.begin || span98.limit+kv83::Pool::page>prefix95 ||
-       size98+2*page95>(max_seq-prefix95)*1024ull)
+       size98+2*page95>(cap183::physical-prefix95)*1024ull)
         throw std::runtime_error("span98 extent");
     auto p=reinterpret_cast<uint8_t*>(keys83[c][3])+prefix95*1024+page95;
     if(reinterpret_cast<uintptr_t>(p)%page95)throw std::runtime_error("span98 alignment");
@@ -69,7 +69,11 @@ void begin98(long rid) {
     auto l=arena83.get(0);
     if(!o.pipe48 || !o.pipe49 || !o.start70 || !o.mixed72 || !enabled98() || !safe76 || !cache93 || !fast_engram() || !o.cache63_on || !partial86 ||
 #ifdef OWN_LAB_PROFILE141
+#ifdef OWN_LAB_CAP183
+       bound76 || l.begin || l.limit!=serve184::active(serve184::fast).capacity+kv83::Pool::page || l.owner || span98.limit ||
+#else
        bound76 || l.begin || l.limit!=132096+kv83::Pool::page || l.owner || span98.limit ||
+#endif
 #else
        bound76 || l.begin || l.limit!=131072+kv83::Pool::page || l.owner || span98.limit ||
 #endif
