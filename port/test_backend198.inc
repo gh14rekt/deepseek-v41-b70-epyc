@@ -1,6 +1,7 @@
     struct Store198{
         std::vector<int> copy;
-        unsigned ext=9;
+        unsigned ext=9,owner=9,cap=0;
+        std::vector<char> data;
         uint64_t generation=0;
         size_t mocked=0;
         size_t size198() const {return mocked?mocked:copy.size()*4;}
@@ -24,15 +25,47 @@
         assert(bool(s)==load && lease.limit==cap+256 && !held.empty());
         auto &data=u==owner?comp_ids:saved[u];
         if(load){
-            assert(ext==s.ext && s.copy==held && lease.generation>s.generation);
+            if(lease.generation<=s.generation)throw std::runtime_error("198 stale snapshot");
+            assert(ext==s.ext && s.copy==held && s.cap==cap);
             data=std::move(s.copy);
             s=Store198{};
             ++loaded198;
         }else{
             assert(data==held);
             s.copy=data;s.ext=ext;s.generation=lease.generation;
+            s.owner=ext;s.cap=cap;s.data.resize(data.size());
             data.assign(data.size(),-1);
             ++saved198;
         }
         return true;
     }
+#ifdef OWN_LAB_BORROW217
+    unsigned resumed217=0,starts217=0,ends217=0;
+    bool can217(unsigned cap)const{
+        assert(safe && !active && !core && !borrowed && !resumed217);
+        for(unsigned j=1;j<4;++j)if(pool.get(j).limit)return false;
+        return owner==0 && !pool.get(0).begin && pool.get(0).limit==cap+kv83::Pool::page;
+    }
+    void resume217(unsigned cap,unsigned mode){
+        assert(can217(cap) && mode && mode<=2);
+        resumed217=mode;
+        starts217++;
+        borrowed=(mode==2);
+    }
+    void release217(unsigned mode){
+        assert(safe && owner==0 && resumed217 && mode==resumed217 && (mode==2)==borrowed);
+        resumed217=0;
+        ends217++;
+        borrowed=false;
+    }
+#endif
+#ifdef OWN_LAB_PROMOTE234
+    bool retarget198(Store198 &s,unsigned cap){
+        if(!s || s.data.size()!=s.copy.size() || cap!=cap183::whole || cap<=s.cap)return false;
+        s.cap=cap;return true;
+    }
+    void spoil239(unsigned u,unsigned n){
+        assert(u==1 && safe && comp_ids.size()==n && owner==u);
+        std::fill(comp_ids.begin(),comp_ids.end(),-1);
+    }
+#endif

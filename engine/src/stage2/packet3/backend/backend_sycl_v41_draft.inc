@@ -327,6 +327,9 @@ void dr_stage(int s, int c) {
 // every card's best (DraftBest -> exchange -> DraftPick), the next row's bias from it
 void dr_head(int c) {
     const int M = dr_rows*count86; // the head for the rows whose guesses are used (the stages ran all mt_n block rows)
+#ifdef OWN_LAB_HEAD236
+    rows236(M); draft236[c]=std::max(draft236[c],M);
+#endif
     const Scratch &b = scm[c][0];
     const size_t H = g.h;
     if (!mx_ready[c]) throw std::runtime_error("draft head: no collapse");

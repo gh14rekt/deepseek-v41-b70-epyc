@@ -12,22 +12,54 @@ inline constexpr unsigned solo_floor186=4096;
 // A 512K client owns the whole pool, but the live prefix plus its complete
 // answer budget may fit below the mirror scratch. Never place the canary for
 // a full 512K allocation inside those borrowed slabs. The logical contract
-// stays in the slot. A growing continuation that outgrows this reservation
-// must rebook and prefill from scratch before appending.
+// stays in the slot. Growth requires a fresh reservation. Only a verified
+// in-place promotion may retain the committed prefix across that change.
+#if defined(OWN_LAB_CARRY216) && (!defined(OWN_LAB_LONG215) || !defined(OWN_LAB_PARK198) || !defined(OWN_LAB_SUFFIX195))
+#error 216 needs full-window scratch, joined lease validation and prefix extensions
+#endif
 constexpr unsigned physical185(unsigned client,unsigned tokens,unsigned output,bool exclusive) {
-    return client==524288 && exclusive && tokens>=solo_floor186 && tokens<=cap183::prompt &&
+    return client==524288 && exclusive && tokens>=solo_floor186 && tokens<=cap183::short_prompt &&
            output && output<=cap183::lease-tokens ? cap183::lease : client;
 }
+#ifdef OWN_LAB_ELASTIC234
+#if !defined(OWN_LAB_PARK198) || !defined(OWN_LAB_LONG215) || !defined(OWN_LAB_CARRY216)
+#error 234 needs 198, 215 and 216
+#endif
+static_assert(cap183::lease==263168 && cap183::logical==526336);
+constexpr unsigned booked234(unsigned cap) {
+    // All supported caps are page aligned. One page contains the
+    // speculative margin, then one page separates adjacent owners.
+    return cap+512;
+}
+static_assert(booked234(cap183::lease)+booked234(262144)==cap183::logical);
+// Two independently primed 512K clients must still fit together when they
+// return. Reserve the smallest validated class that covers every promised
+// output token. Keep the 263168 class for requests just above that boundary.
+constexpr unsigned shared234=262144;
+constexpr unsigned physical234(unsigned client,unsigned tokens,unsigned output,bool exclusive) {
+    if(client==524288 && tokens && tokens<shared234 && output && output<=shared234-tokens)
+        return shared234;
+    if(client==524288 && exclusive && tokens && tokens<solo_floor186 && output && output<=cap183::lease-tokens)
+        return cap183::lease;
+    return physical185(client,tokens,output,exclusive);
+}
+static_assert(booked234(shared234)*2<=cap183::logical);
+static_assert(physical234(524288,128,1,true)==shared234);
+static_assert(physical234(524288,4096,shared234-4096,true)==shared234);
+static_assert(physical234(524288,shared234,1,true)==cap183::lease);
+static_assert(physical234(524288,shared234,1025,true)==524288);
+static_assert(physical234(524288,shared234,1,false)==524288);
+#endif
 constexpr bool fits185(unsigned cap,unsigned tokens,unsigned output){
     return tokens>0 && tokens<cap && output>0 && output<=cap-tokens;
 }
 // Position points at the pending anchor. An active reply always has at
 // least that row and one output left. DSpark may propose more rows than
 // the final block permits. Keep the existing verifier position fence.
-constexpr int bounded185(int width,long position) {
-    if(width<2 || width>8 || width%2 || position<0 || position>long(cap183::lease)-2)
+constexpr int bounded185(int width,long position,unsigned cap=cap183::lease) {
+    if((cap!=cap183::lease && !(cap183::long_enabled && cap==cap183::whole)) || width<2 || width>8 || width%2 || position<0 || position>long(cap)-2)
         throw std::invalid_argument("185 verifier extent");
-    const auto room=long(cap183::lease)-position;
+    const auto room=long(cap)-position;
     return room>=width ? width : int(room/2)*2;
 }
 struct Slice {
@@ -50,7 +82,8 @@ struct Shape {
         if(!n || !budget || n>cap || budget>cap-n ||
            (cap!=65536 && cap!=131072 && cap!=262144 && cap!=cap183::lease && cap!=524288))
             throw std::invalid_argument("184 request shape");
-        if(exclusive && fresh && n>=solo_floor186 && n<=cap183::prompt && cap<=cap183::lease){
+        if(exclusive && fresh && n>=solo_floor186 && ((n<=cap183::short_prompt && cap<=cap183::lease) ||
+            (cap183::long_enabled && cap==cap183::whole && n<=cap183::prompt))){
             aligned=n/256*256;spans=(aligned+4095)/4096;
         }
     }
@@ -67,8 +100,8 @@ struct Shape {
         return {at,std::min(128u,tokens-at)};
     }
 };
-static_assert(cap183::prompt==262144);
-static_assert(3*4096ull+5ull*(cap183::prompt+64)*128<=240ull*783360);
+static_assert(cap183::short_prompt==262144 && cap183::whole==524288);
+static_assert(3*4096ull+5ull*(cap183::prompt+64)*128<=cap183::tail_pools*240ull*783360);
 }
 
 namespace serve184 {

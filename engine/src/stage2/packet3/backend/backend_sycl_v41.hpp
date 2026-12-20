@@ -132,6 +132,12 @@
 #include "stage2/packet3/kernels/wa156.hpp"
 #include "stage2/packet3/kernels/band156.hpp"
 #endif
+#ifdef OWN_LAB_SAMPLE231
+#include "sample231.hpp"
+#endif
+#ifdef OWN_LAB_CONE235
+#include "cone235.hpp"
+#endif
 namespace own41 {
 
 // the pull exchange pinned to 128 registers (OWN_XPULL_GRF=128). The build's auto mode gives the lambda form 256,
@@ -993,8 +999,9 @@ public:
                 // Keep all non-mirror allocations and CPU mirrors unchanged.
                 size_t extra183=positions128==cap183::logical && max_seq==cap183::logical ?
                     cap183::extra : 0;
-                size_t rows = s == 3 ? rows_c1+extra183 : rows_c2+extra183/2;
-                if (o.kv_shard != 1) ckv_mirror[t][s] = dalloc<uint16_t>(t, rows * g.hd); // (OWN_KV_SHARD=1: no full copy)
+                size_t keys = s == 3 ? rows_c1+extra183+(extra183?cap183::k3_rows:0u) : rows_c2+extra183/2;
+                size_t rows = s == 3 ? rows_c1+extra183 : rows_c2+(cap183::long_enabled?0u:extra183/2);
+                if (o.kv_shard != 1) ckv_mirror[t][s] = dalloc<uint16_t>(t, keys * g.hd); // (OWN_KV_SHARD=1: no full copy)
                 ik_mirror[t][s] = dalloc<uint16_t>(t, rows * 128);
             }
             if (o.kv_shard) kvs_alloc(t); // kvshard-1: the card's chunks, tails, staging rows

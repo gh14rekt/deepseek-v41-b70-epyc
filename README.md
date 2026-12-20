@@ -4,7 +4,9 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 
 ## Continuing a conversation
 
-The optional [multi-owner worker](port/LIVE.md) can save idle KV state in host RAM before another prompt reuses the GPU arena. In a four-owner test, returning to a 47.6K-token conversation reused 47,631 rows and processed 15 new rows in 0.916 s through the first token. The worker also queues large cold prompts behind active decoders to preserve wide prefill. The guide covers the [queueing trade-off](port/LIVE.md#cold-prompts-during-decode), [per-request progress](port/LIVE.md#optional-progress), tool-result benchmarks and RAM budget.
+The [live TP8 worker](port/LIVE.md) defaults to profile **250**. It supports four owners, exact prefix reuse across turns, idle KV snapshots in host RAM, a shared 512K context pool and optional temperature and top-p sampling. Short requests can share the pool even when both clients select 512K. A request that grows to the full budget needs the pool to itself.
+
+In a [paired workload](port/evidence/live250/README.md), appending 4,097 tokens to a 16K prefix during another answer took 18.08 s to the first token, down from 82.46 s. The other stream's largest gap between frames rose from 0.20 s to 1.01 s. The [live guide](port/LIVE.md) explains when requests queue, how to observe [progress](port/LIVE.md#optional-progress) and how much RAM to reserve. The offline measurements below use their own executables and inputs.
 
 ## Fresh prompts on a loaded eight-card worker
 

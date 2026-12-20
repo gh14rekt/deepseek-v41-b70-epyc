@@ -12,7 +12,13 @@ unsigned owner198(unsigned lane) const {
     return owner;
 }
 uint64_t clock198=0;
+#ifdef OWN_LAB_ELASTIC234
+// Up to four idle snapshots, each bounded by budget198. This is a ceiling
+// for host storage on the 512 GiB host. There is no advance allocation.
+static constexpr size_t total198=4ull*(14ull<<30);
+#else
 static constexpr size_t total198=32ull<<30;
+#endif
 bool room198(size_t need,unsigned protect){
     // Retire cold records first. The exact prefix being restored is pinned
     // while book87 makes room for it. Never displace an active lane.

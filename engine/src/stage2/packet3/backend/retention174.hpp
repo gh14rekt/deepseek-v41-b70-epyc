@@ -22,7 +22,7 @@ struct History {
                 unsigned cap,unsigned hot,unsigned n,const uint32_t *map) {
         static_assert(cache62::max_capacity<=64 && cache62::Plan::total==384);
         if(!batch.cached || !n || n>cache62::max_slots || !map || hot!=150 ||
-           (cap!=36 && cap!=40) || batch.unique>cap || batch.uploads>batch.unique ||
+           (cap!=36 && cap!=40 && !(cap183::long_enabled && cap==cache215::capacity(batch.layer))) || batch.unique>cap || batch.uploads>batch.unique ||
            state.clock>0xffffffffu || rounds>=131072)
             throw std::runtime_error("174 metadata bounds");
         unsigned phase=rounds++%32;

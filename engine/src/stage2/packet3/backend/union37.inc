@@ -51,7 +51,12 @@ void alloc37(int c) {
     u.host_ids=transfer_buffer<uint32_t>(c,metadata98*1536);
     u.host_map=transfer_buffer<uint32_t>(c,metadata98*1536);
     u.pool[0]=mx_stage[c];
-    for(int k=1;k<3;++k)u.pool[k]=dalloc<uint8_t>(c,union36::cold*cold_bytes);
+    // After draining the union the native tail gets one contiguous
+    // scores/marks window. No peer can access this private allocation.
+    if constexpr(cap183::long_enabled){
+        u.pool[1]=dalloc<uint8_t>(c,2*union36::cold*cold_bytes);
+        u.pool[2]=u.pool[1]+union36::cold*cold_bytes;
+    }else for(int k=1;k<3;++k)u.pool[k]=dalloc<uint8_t>(c,union36::cold*cold_bytes);
 }
 
 // Main thread only, after joining all workers. The original slot zero

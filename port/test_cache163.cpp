@@ -15,33 +15,53 @@ int main() {
     using namespace cache163;
     static_assert(cache62::max_capacity==40 && valid());
     constexpr size_t B=783360, guard=4096, offset=256ULL<<20, dpas=528*8*5120*4;
+    constexpr size_t stripe=29ull<<20, offset215=234ull<<20;
     for(unsigned pool=3;pool<12;pool++) {
-        const size_t width=pool==7||pool==6 ? 1024 : pool<=5 ? 512 : pool==11 ? 256 : 128;
+        const bool index=pool>=8;
+        const unsigned j=index?pool-8:pool==7?3:pool-3;
+        const size_t width=(j==3?2u:1u)*(index?128u:512u);
         const size_t start=pool==7?offset+dpas+3*guard:0;
-        const size_t end=pool==6?offset:width*(526336-133120);
-        assert(start+2*guard+rows(pool)*B<=end);
-        assert((B*rows(pool))%guard==0);
+        const size_t end=pool==6?offset:width*(cap183::mirror_end(j,index)-cap183::prefix);
+        assert(start+2*guard+cache163::rows(pool)*B<=end);
+        assert((B*cache163::rows(pool))%guard==0);
     }
-    reject([]{(void)at(54);});
-    reject([]{(void)capacity(21);});
-    reject([]{(void)capacity(40);});
-    reject([]{(void)rows(12);});
+    if constexpr(cap183::long_enabled) {
+        for(unsigned j=0;j<4;j++){
+            const size_t extent=(cap183::mirror_end(j,false)-cap183::logical)*(j==3?1024u:512u);
+            const size_t end=j==3?offset215:extent;
+            assert(j!=3 || offset215+dpas+3*guard<=extent);
+            assert((j==3?8:2)*stripe+2*guard<=end);
+            assert(cache215::rows(j+3)*B+2*guard<=end);
+            assert(cache215::rows(j+3)*B%guard==0);
+        }
+        assert(stripe+2*guard<=(cap183::mirror_end(3,true)-cap183::logical)*256);
+        assert(cache215::valid());
+        reject([]{(void)cache215::at(54);});
+        reject([]{(void)cache215::capacity(21);});
+        reject([]{(void)cache215::capacity(40);});
+        reject([]{(void)cache215::rows(7);});
+    }
     std::mt19937 rnd{163};
     q4fixed::Plan::Bank bank{};
     bank.limit=150;
     for(unsigned i=0;i<384;++i)bank.local[i]=i<150?int(i):-1;
     unsigned generated=0,bypassed=0;
+    for(unsigned large=0;large<=unsigned(cap183::long_enabled);++large)
     for(unsigned l=22;l<40;++l) {
-        const unsigned cap=capacity(l);
+        const unsigned cap=large?cache215::capacity(l):capacity(l);
         for(unsigned j=0;j<3;++j) {
             unsigned i=cache62::region(l,j);
-            auto loc=cache62::location(i,tag);
+            auto loc=cache62::location(i,large?cache215::tag:tag);
+            if(large) {
+                const auto p=cache215::at(i);
+                assert(loc.pool==p.pool && loc.row==p.row && loc.row+cap<=cache215::rows(p.pool));
+            }else
             assert(loc.pool==at(i).pool && loc.row==at(i).row && loc.row+cap<=rows(loc.pool));
             assert(loc.pool || loc.row>=48);
         }
         cache62::Layer plan;
         uint32_t ids[48]{},map[48]{};
-        reject([&]{(void)plan.plan(bank,l,ids,48,map,cap==36?40:36);});
+        reject([&]{(void)plan.plan(bank,l,ids,48,map,large?(cap==20?24:20):(cap==36?40:36));});
         std::vector<unsigned> recent;
         int memory[40];
         std::fill_n(memory,40,-1);
@@ -85,5 +105,5 @@ int main() {
         }
     }
     assert(bypassed>=18);
-    std::printf("PASS 163 all 54 locations, 9 guarded tails, %u batches, %u fallbacks\n",generated,bypassed);
+    std::printf("PASS 163/215 all 54 locations per layout, guarded tails, %u batches, %u fallbacks\n",generated,bypassed);
 }

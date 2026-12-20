@@ -12,13 +12,36 @@ struct Live86 {
     int limit;
     struct Slot {
         long rid=0;
+#ifdef OWN_LAB_SAMPLE231
+        sample231::Stream sampling231;
+#endif
         int left=0, anchor=-1, cap=0, client185=0;
         bool fixed88=false,tail95=false,wide98=false;
         unsigned five=0,seven=0,multi=0;
+#ifdef OWN_LAB_BORROW217
+        bool eligible217=false;
+        unsigned verifier217=0;
+#ifdef OWN_LAB_PROBE217
+        unsigned bins217[4]{},count217=0;
+        uint64_t bytes217=0,skip217=0;
+        bool measured217=false;
+#endif
+#endif
         size_t used=0;
 #ifdef OWN_LAB_SUFFIX195
         suffix195::Plan window195{};
         unsigned visits195=0,steps195=0,last195=0;
+#ifdef OWN_LAB_SHARE233
+        // The window was planned for an exact extension at or above the
+        // 4096 floor and may keep its native tiles while other owners run.
+        bool shared233=false;
+#ifdef OWN_LAB_RAGGED245
+        // This request may finish its prefill with one ragged native tile. Set at admission with the same
+        // conditions as a native window; rshared245 says whether it survives contention.
+        bool ragged245=false,rshared245=false;
+        unsigned tails245=0;
+#endif
+#endif
         uint64_t native_ns195=0;
 #endif
         std::vector<int> input,stops,held,aligned;
@@ -47,10 +70,18 @@ struct Live86 {
     // its entire history through the eight-row verifier under contention.
     // Once queued, an admission keeps its place across scheduler rounds.
     bool wait203=false;
+#ifdef OWN_LAB_ELASTIC234
+    // Zero denotes a cold span that needs all decoders to leave. Otherwise
+    // retry the FIFO head as soon as the remaining active leases leave room.
+    unsigned need234=0;
+#endif
     std::chrono::steady_clock::time_point since203{};
     void release203(bool cancelled) {
         if(!wait203)return;
         wait203=false;
+#ifdef OWN_LAB_ELASTIC234
+        need234=0;
+#endif
         if(!checking195)
             std::fprintf(stderr,"admit203 wait_ms=%lld cancelled=%d queued=%zu\n",
                 (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -68,6 +99,13 @@ struct Live86 {
     }
     bool ready203() const {
         if(!wait203)return true;
+#ifdef OWN_LAB_ELASTIC234
+        if(need234){
+            unsigned total=need234;
+            for(const auto &s:slots)if(s.rid)total+=serve184::booked234(s.cap);
+            return total<=cap183::logical;
+        }
+#endif
         for(const auto &s:slots)if(s.rid)return false;
         return true;
     }
@@ -79,7 +117,50 @@ struct Live86 {
         s.tail95=s.wide98=false;
         s.held.clear();
     }
+#ifdef OWN_LAB_BORROW217
+#ifdef OWN_LAB_PROBE217
+    unsigned test217=0;
+#endif
+    void resume217(Slot &s) {
+        if(!be.can217(s.cap) || !be.candidate198(0,s.cap,s.held,map))return;
+#ifdef OWN_LAB_PROBE217
+        // Isolated fixture driver only. A-B-C-C-B-A, no API knob.
+        constexpr unsigned order[]={0,1,2,2,1,0};
+        const unsigned mode=order[test217++%6];
+        s.measured217=true;
+        const auto start=std::chrono::steady_clock::now();
+#else
+        constexpr unsigned mode=2;
+#endif
+        if(mode) {
+            be.resume217(s.cap,mode);
+            s.verifier217=mode;
+            s.tail95=true;
+        }
+#ifdef OWN_LAB_PROBE217
+        const auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();
+        std::fprintf(stderr,"resume217 mode=%u cap=%d setup_us=%lld\n",mode,s.cap,(long long)us);
+#endif
+    }
+#endif
     void release184(Slot &s) {
+#ifdef OWN_LAB_BORROW217
+#ifdef OWN_LAB_PROBE217
+        if(s.measured217) {
+            std::fprintf(stderr,"audit217 mode=%u rounds=%u,%u,%u,%u emitted=%u bytes=%llu bypass=%llu\n",
+                         s.verifier217,s.bins217[0],s.bins217[1],s.bins217[2],s.bins217[3],
+                         s.count217,(unsigned long long)s.bytes217,(unsigned long long)s.skip217);
+            s.measured217=false;
+        }
+#endif
+        if(s.verifier217){
+            check(&s==&slots[0] && s.tail95 && !s.wide98 && s.used==s.input.size(),"217 early release");
+            be.release217(s.verifier217);
+            s.tail95=false;
+            s.verifier217=0;
+            return;
+        }
+#endif
         if(!s.tail95)return;
         check(&s==&slots[0] && s.wide98 && s.used==s.input.size(),"184 premature release");
         be.retire95(serve184::fast);
@@ -89,6 +170,114 @@ struct Live86 {
     }
 #ifdef OWN_LAB_SUFFIX195
     bool enabled195=false,checking195=false;
+#ifdef OWN_LAB_PROMOTE234
+    unsigned promoted234=0;
+    bool proofing239=false;
+    long long promoted_us239=0;
+#endif
+#ifdef OWN_LAB_SHARE233
+    // Native suffix tiles under contention. A tile takes far longer than a
+    // verifier group, so decoding owners are repaid in wall time before the
+    // next contended tile. Verifier groups keep the one-for-one alternation.
+    struct Share233 {
+        static constexpr long long limit_ns=2000000000ll; // never owe more than two seconds
+        static constexpr unsigned repay_num=1,repay_den=1; // decode time owed per unit of tile time
+        long long owed_ns=0;
+        unsigned tiles=0,deferred=0;
+        unsigned beneficiaries=0;
+        uint64_t tile_ns=0,repaid_ns=0;
+    } share233;
+    // Contended suffixes stay disabled until all preflight comparisons pass.
+#ifdef OWN_LAB_C16_236
+    bool allow240=false;
+#endif
+    bool on233=false,tile233=false,proofing233=false;
+#ifdef OWN_LAB_SHORT241
+    // Only an explicit local test or a proved profile may opt in.
+    bool on241=false;
+#endif
+#ifdef OWN_LAB_RAGGED245
+#if !defined(OWN_LAB_SHARE233) || !defined(OWN_LAB_CONE235) || !defined(OWN_LAB_TILE220) || !defined(OWN_LAB_SAMPLE231)
+#error 245 needs the grouped suffix contract and shared accounting
+#endif
+    // Only an explicit local test or a proved profile may opt in.
+    bool on245=false,proofing245=false;
+    static unsigned ready245(const Slot &s) {
+        if(!s.ragged245 || s.wide98 || s.tail95 || s.anchor>=0 || !s.aligned.empty() ||
+           s.held.size()!=s.used || s.window195.contains(s.used))return 0;
+        return suffix195::ragged245(s.used,s.input.size(),unsigned(s.cap));
+    }
+#endif
+#ifdef OWN_LAB_CONE235
+    bool narrow235=false;
+#ifdef OWN_LAB_BLEND242
+    bool blend242=false;
+#endif
+#endif
+#ifdef OWN_LAB_TUNE233
+    int repay_quarters233=4;
+    bool trace233=false;
+    // Private read-only mount for lab arms. No control from an HTTP client.
+    void mode233() {
+        auto f=std::fopen("/lab233/mode","r");
+        if(!f)throw std::runtime_error("233 missing private selector");
+        int a=0,b=0;
+        int n=std::fscanf(f,"%d %d",&a,&b);
+#ifdef OWN_LAB_CONE235
+        int use=0,narrow=0;
+        int n235=std::fscanf(f,"%d %d",&use,&narrow);
+#ifdef OWN_LAB_BLEND242
+        check(n235==2 && (use==0 || use==1) && (narrow==0 || narrow==1 || (narrow==2 && use)),"242 selector");
+        blend242=narrow==2;
+#else
+        check(n235==2 && (use==0 || use==1) && (narrow==0 || narrow==1),"235 selector");
+#endif
+        narrow235=narrow==1;
+        be.rule235=use==1;
+        be.log235=b==1;
+        std::fprintf(stderr,"config235 enabled=%d narrow=%d\n",use,narrow);
+#endif
+#ifdef OWN_LAB_C16_236
+        int extra=0;
+        check(std::fscanf(f,"%d",&extra)==1 && (extra==0 || extra==1),"240 selector");
+        allow240=extra;
+        std::fprintf(stderr,"config240 allowed=%d guards=%llu\n",extra,(unsigned long long)be.cycles240());
+#endif
+#ifdef OWN_LAB_SHORT241
+        int early241=0;
+        check(std::fscanf(f,"%d",&early241)==1 && (early241==0 || early241==1),"241 selector");
+        on241=early241;
+        std::fprintf(stderr,"config241 short=%d\n",early241);
+#endif
+#ifdef OWN_LAB_RAGGED245
+        int tail=0;
+        check(std::fscanf(f,"%d",&tail)==1 && (tail==0 || tail==1),"245 selector");
+        on245=tail;
+        std::fprintf(stderr,"config245 enabled=%d\n",tail);
+#endif
+        std::fclose(f);
+        check(n==2 && a>=0 && a<=12 && b>=0 && b<=1,"233 wrong private selector");
+        repay_quarters233=a;
+        on233=a>0;
+        trace233=b!=0;
+#ifdef OWN_LAB_HEAD236
+        if(trace233)be.check236();
+#endif
+        std::fprintf(stderr,"config233 share=%d quarters=%d trace=%d\n",int(on233),a,b);
+    }
+#endif
+    long long (*clock233)()=+[]()->long long {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
+    bool decoding233() const {
+        for(const auto &s:slots)if(s.rid && s.anchor>=0)return true;
+        return false;
+    }
+#endif
+#ifdef OWN_LAB_SMALL228
+    unsigned first228=0;
+#endif
     void send(const std::string &line) {
         if(checking195)return;
 #else
@@ -99,9 +288,37 @@ struct Live86 {
     }
     void end(Slot &s,const char *reason) {
         release184(s);
+#ifdef OWN_LAB_SAMPLE231
+        if(s.sampling231.enabled()) {
+            const auto &c=s.sampling231.counts;
+            std::fprintf(stderr,"sample231 certified=%u dense=%u uncertain=%u\n",
+                         c.certified,c.dense,c.uncertain);
+        }
+#endif
+#ifdef OWN_LAB_ROWS250
+        if(!checking195)be.usage250();
+#endif
         send("@@END "+std::to_string(s.rid)+" "+reason);
+#ifdef OWN_LAB_SHARE233
+        // Generation boundary. A replacement in this lane did not pay for the tile.
+        if(share233.beneficiaries){
+            share233.beneficiaries&=~(1u<<unsigned(&s-slots));
+            if(!share233.beneficiaries)share233.owed_ns=0;
+        }
+#endif
         s.rid=0;
-        if(s.anchor<0)s.held.clear(); // interrupted prefill may lack draft features
+#ifdef OWN_LAB_C16_236
+        unsigned alive240=0;
+        for(auto &owner:slots)alive240+=unsigned(owner.rid!=0);
+        if(alive240<2)be.policy240(false,!alive240);
+#endif
+        if(s.anchor<0){
+#ifdef OWN_LAB_ELASTIC234
+            if(!checking195 && !s.held.empty())
+                std::fprintf(stderr,"elastic234 interrupted_prefill=1 discarded_prefix=1\n");
+#endif
+            s.held.clear(); // interrupted prefill may lack draft features
+        }
         s.input.clear();s.aligned.clear();
     }
     void request(const std::string &line) {
@@ -131,6 +348,25 @@ struct Live86 {
         // The API only accepts ordinary work, never benchmark commands.
 #ifdef OWN_LAB_PARK198
         // Explicit per-request opt-in. The original D/G response stream is unchanged.
+        // An internal retry is useful only as a cheap continuation.
+        // Take no lease, queue or parking action on a failed condition.
+        int required223=0;
+#ifdef OWN_LAB_SAMPLE231
+        // S, S+ and S! carry two numbers on this private channel. The
+        // adapter never forwards a seed. D frames keep their exact layout.
+        float temperature231=0.f, top_p231=1.f;
+        if(op=="S" || op=="S+" || op=="S!") {
+            if(limit!=524288 || !(in>>temperature231>>top_p231) ||
+               !sample231::valid(temperature231,top_p231) || !temperature231)
+                return error("badreq");
+            op[0]='D';
+        }
+#endif
+        if(op=="D!" && limit==524288){
+            if(!(in>>required223) || required223<1 || required223>=limit)return error("badreq");
+            if(!deferred184.empty() || slots[0].tail95)return error("continuation_unavailable");
+            op="D";
+        }
         if(op=="D+" && limit==524288){q.progress207=true;op="D";}
 #endif
         if(op!="D" && op!="G")return error("badreq");
@@ -172,19 +408,61 @@ struct Live86 {
         unsigned busy=0;
         for(unsigned i=0;i<4;++i)if(slots[i].rid){
             if(slots[i].rid==rid)return error("badreq");
+#ifndef OWN_LAB_ELASTIC234
             // Keep the 512K owner exclusive even when its physical lease is smaller.
             if(slots[i].client185==524288 || q.client185==524288)return error("context_busy");
+#endif
             busy|=1u<<i;
         }
+#ifdef OWN_LAB_SAMPLE231
+        // Entropy acquisition can throw. Leave existing KV and leases
+        // untouched if a fresh request cannot obtain a private stream.
+        if(temperature231>0.f) {
+            try { q.sampling231.start(temperature231,top_p231); }
+            catch(const std::exception&) { return error("sampling_unavailable"); }
+        }
+#endif
         // Exact extension only. Re-evaluate the pending last token, never
         // truncate compressed KV or trust a client-provided prefix length.
         auto &old=slots[u].held;
-        const bool extending=!lab93 && slots[u].client185==q.client185 &&
-            serve184::fits185(slots[u].cap,n,q.left) && !old.empty() &&
+#ifdef OWN_LAB_TUNE233
+        if(!busy && !checking195)mode233();
+#endif
+        const bool same=!lab93 && slots[u].client185==q.client185 && !old.empty() &&
             old.size()<q.input.size() && std::equal(old.begin(),old.end(),q.input.begin());
+        bool extending=same && serve184::fits185(slots[u].cap,n,q.left);
 #ifdef OWN_LAB_PARK198
+        if(required223 && (busy || !extending || old.size()!=size_t(required223) ||
+           slots[u].host198 || !be.candidate198(u,slots[u].cap,old,map)))
+            return error("continuation_unavailable");
+#ifdef OWN_LAB_ELASTIC234
+        // No resident prefix, borrowed cache or active lease changes before
+        // enqueue. Re-evaluate the exact input and physical cap on replay.
+        if(busy && !lab93) {
+            static_assert(kv83::Pool::page==256);
+            const unsigned candidate=extending?unsigned(slots[u].cap):
+                serve184::physical234(q.client185,n,q.left,false);
+            unsigned need=serve184::booked234(candidate);
+            bool elastic=q.client185==524288;
+            for(unsigned i=0;i<4;i++)if(busy&(1u<<i)){
+                need+=serve184::booked234(slots[i].cap);
+                elastic=elastic || slots[i].client185==524288;
+            }
+            if(elastic && need>cap183::logical){
+                since203=std::chrono::steady_clock::now();
+                wait203=true;
+                need234=serve184::booked234(candidate);
+                if(!checking195)std::fprintf(stderr,"elastic234 wait capacity=1\n");
+                return queue203(rid,line);
+            }
+        }
+#endif
         if(busy && !extending && !lab93) {
+#ifdef OWN_LAB_ELASTIC234
+            const unsigned cap=serve184::physical234(q.client185,n,q.left,true);
+#else
             const unsigned cap=serve184::physical185(q.client185,n,q.left,true);
+#endif
             if(serve184::Shape(n,q.left,cap,true,true).spans) {
                 // No changes to the prefix, lease or borrowed cache until
                 // admission. Revalidate the external lane on dequeue.
@@ -199,6 +477,85 @@ struct Live86 {
         // On contention, drain and discard the borrowed cache before
         // rebinding any tail. The committed KV lease stays in the pool.
         if(slots[0].tail95)release184(slots[0]);
+#ifdef OWN_LAB_CARRY216
+        // Grow only a sole, joined, resident 512K client at offset zero. An
+        // exact short suffix can keep its committed rows, rings and anchors.
+        // Large additions retain the much faster full cold span path.
+        if(same && !extending && !busy && q.client185==int(cap183::whole) &&
+           (slots[u].cap==int(cap183::lease)
+#ifdef OWN_LAB_ELASTIC234
+            || slots[u].cap==int(serve184::shared234)
+#endif
+           ) && !slots[u].host198 &&
+           deferred184.empty() && size_t(n)-old.size()<=old.size()/16){
+            const auto prior=be.layout195();
+            const auto lease=prior[u];
+            if(!lease.begin && lease.limit==unsigned(slots[u].cap)+kv83::Pool::page &&
+               be.candidate198(u,slots[u].cap,old,map) &&
+               be.preview198(u,cap183::whole,0)==0){
+                // book87 validates the old guard, bumps the generation and
+                // installs a new guard. No other lease can fit next to whole.
+                check(!be.book87(u,cap183::whole,0),"216 promotion changed");
+                const auto grown=be.layout195()[u];
+                check(grown.owner==unsigned(u) && !grown.begin &&
+                      grown.limit==cap183::whole+kv83::Pool::page &&
+                      grown.generation>lease.generation,"216 unsafe growth");
+                slots[u].cap=cap183::whole;
+                extending=true;
+                if(!checking195)
+                    std::fprintf(stderr,"carry216 held=%zu append=%zu\n",
+                                 old.size(),size_t(n)-old.size());
+            }
+        }
+#endif
+#ifdef OWN_LAB_PROMOTE234
+        std::chrono::steady_clock::time_point start239{};
+        bool promotion239=false;
+        // Promotion through the host. A 512K client on a short lease that is alone again and outgrows it keeps
+        // its prefix at any offset and beside other warm leases: snapshot, then the ordinary restore below
+        // reserves the whole pool (parking every other idle owner) and loads the snapshot into it.
+        // carry216 above stays the cheaper path when the lease is at offset zero and alone.
+        if(same && !extending && !busy && !lab93 && (!checking195 || proofing239) && q.client185==int(cap183::whole) &&
+           slots[u].cap<int(cap183::whole) && deferred184.empty() && !old.empty() &&
+           size_t(n)-old.size()<=old.size()/16 && serve184::fits185(cap183::whole,n,q.left) &&
+           be.preview198(u,cap183::whole,0)>=0){
+            auto &s=slots[u];
+            const bool parked239=bool(s.host198);
+            start239=std::chrono::steady_clock::now();
+            promoted_us239=0;
+            // save198 drops the slot when a snapshot is missed, so only call it when it must succeed.
+            if(!s.host198){
+                const size_t need=be.candidate198(u,s.cap,old,map);
+                if(need && room198(need,u))save198(u,u);
+            }
+            if(proofing239) {
+                promoted_us239=std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now()-start239).count();
+                auto &snap=s.host198;
+                check(snap && !snap.data.empty(),"239 test snapshot");
+                const auto saved=snap.data.back();
+                snap.data.pop_back();
+                check(!be.retarget198(snap,cap183::whole),"239 accepted incomplete record");
+                snap.data.push_back(saved);
+                if(!parked239){
+                    bool stale=false;
+                    try { (void)be.transfer198(snap,ext,u,s.cap,s.held,map,true); }
+                    catch(const std::runtime_error &ex){stale=std::string(ex.what())=="198 stale snapshot";}
+                    check(stale && snap && s.cap==int(snap.cap),"239 stale generation accepted");
+                    be.spoil239(u,unsigned(old.size()));
+                }
+                start239=std::chrono::steady_clock::now();
+            }
+            if(s.host198 && !s.rid && s.host198.owner==unsigned(ext) && int(s.host198.cap)==s.cap &&
+               be.retarget198(s.host198,cap183::whole)){
+                s.cap=cap183::whole;
+                extending=true;
+                ++promoted234;
+                promotion239=true;
+                if(!checking195)std::fprintf(stderr,"promote234 held=%zu append=%zu\n",old.size(),size_t(n)-old.size());
+            }
+        }
+#endif
         if(extending) {
             q.cap=slots[u].cap;
             q.used=old.size();
@@ -208,19 +565,65 @@ struct Live86 {
                 check(owner198(u)==unsigned(ext),"198 restore owner");
                 check(be.transfer198(slots[u].host198,ext,u,q.cap,old,map,true) &&
                       !slots[u].host198,"198 restore failed");
+#ifdef OWN_LAB_PROMOTE234
+                if(promotion239){
+                    promoted_us239+=std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now()-start239).count();
+                    if(!proofing239)std::fprintf(stderr,"promote239 io_us=%lld\n",promoted_us239);
+                }
+#endif
             }
 #endif
             q.held=std::move(old);
+#ifdef OWN_LAB_BORROW217
+            q.eligible217=!u && !busy && !lab93 && !checking195 && solo57 &&
+                q.left>=128 && q.used>=4096 && deferred184.empty();
+#endif
         } else {
+#ifdef OWN_LAB_ELASTIC234
+            q.cap=serve184::physical234(q.client185,n,q.left,!busy);
+#else
             q.cap=serve184::physical185(q.client185,n,q.left,!busy);
+#endif
         }
         check(serve184::fits185(q.cap,n,q.left),"185 physical allocation exceeded");
         if(q.cap!=q.client185)
             std::fprintf(stderr,"lease185 client=%d physical=%d reuse=%d\n",q.client185,q.cap,int(q.used!=0));
 #ifdef OWN_LAB_SUFFIX195
         // Only a server-verified exact extension has a nonzero used count.
-        q.window195=suffix195::plan(q.used,n,q.cap,enabled195 && !busy &&
-                                    !lab93 && deferred184.empty());
+        const bool exclusive195=enabled195 && !busy && !lab93 && deferred184.empty();
+#ifdef OWN_LAB_SHARE233
+        // The engine contract of extend195 is per owner at a drained
+        // boundary. Only the scheduler restricted it to a sole client.
+        const bool shared233=on233 && enabled195 && !lab93 && (!checking195 || proofing233) && q.used>=suffix195::floor;
+        q.window195=suffix195::plan(q.used,n,q.cap,exclusive195 || shared233);
+        q.shared233=shared233 && bool(q.window195);
+#else
+        q.window195=suffix195::plan(q.used,n,q.cap,exclusive195);
+#endif
+#ifdef OWN_LAB_RAGGED245
+        // An exact extension at or above the floor, admitted under the conditions that allow native tiles.
+        // The geometry itself is decided per step by suffix195::ragged245.
+        q.ragged245=on245 && enabled195 && !lab93 && (!checking195 || proofing245) && q.used>=suffix195::floor &&
+                    (exclusive195 || shared233);
+        q.rshared245=q.ragged245 && shared233;
+#endif
+#ifdef OWN_LAB_SMALL228
+#ifdef OWN_LAB_SHORT241
+        // Short windows under contention: the same per-owner tile contract as SHARE233, on the grid proved by
+        // the 228 gate. plan228 keeps every exclusion: first228 must come from that gate, a fresh prompt of
+        // 4096 or more belongs to the span planner, and the tile at 1024 is never native.
+        if(q.used<suffix195::floor){
+            const bool short241=on241 && on233 && enabled195 && solo57 && !lab93 && first228 &&
+                (!checking195 || proofing233);
+            q.window195=suffix195::plan228(q.used,n,q.cap,(exclusive195 && solo57) || short241,first228);
+            q.shared233=short241 && bool(q.window195);
+        }
+#else
+        if(q.used<suffix195::floor)
+            q.window195=suffix195::plan228(q.used,n,q.cap,exclusive195 && solo57,first228);
+#endif
+#endif
 #endif
         const serve184::Shape plan(n,q.left,q.cap,!busy,!q.used);
         if(plan.spans){
@@ -267,13 +670,24 @@ struct Live86 {
             be.arm106(serve184::fast,true);
             be.snapshot93(serve184::fast,"start");
         }
+#ifdef OWN_LAB_ELASTIC234
+        check(q.cap<=q.client185 && serve184::fits185(q.cap,n,q.left),"234 promise");
+        send("@@P "+std::to_string(rid)+" reused="+std::to_string(q.used)+" prefill="+std::to_string(n-q.used)
+             +" physical="+std::to_string(q.cap));
+        if(!checking195)std::fprintf(stderr,"elastic234 logical=%d physical=%d active=%u\n",
+            q.client185,q.cap,unsigned(__builtin_popcount(busy))+1u);
+#else
         send("@@P "+std::to_string(rid)+" reused="+std::to_string(q.used)+" prefill="+std::to_string(n-q.used));
+#endif
 #ifdef OWN_LAB_PARK198
         if(!checking195 && n>=8192)
             std::fprintf(stderr,"admit203 input=%d reused=%zu fast=%zu\n",
                          n,size_t(q.used),q.aligned.size());
         q.stamp198=++clock198;
         if(q.progress207)q.next207=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
+#endif
+#ifdef OWN_LAB_C16_236
+        be.policy240(busy && (checking195 ? (proofing233 && on233) : allow240),false);
 #endif
         slots[u]=std::move(q);
         policy.rate[u]=.84;
@@ -339,6 +753,9 @@ struct Live86 {
     void prefill(int u,bool solo) {
         auto &s=slots[u];
         int32_t next=-1;
+#ifdef OWN_LAB_SAMPLE231
+        int verifier231=0;
+#endif
         const bool block=s.used%256==0 && s.used<s.aligned.size();
         const int quantum=s.wide98 ? 4096 : block && solo && s.used%2048==0 && s.aligned.size()-s.used>=2048?2048:256;
 #ifdef OWN_LAB_SPAN171
@@ -382,24 +799,81 @@ struct Live86 {
 #ifdef OWN_LAB_SUFFIX195
         // One quantum per scheduler iteration. Once contended, finish
         // through the existing verifier even if the second client exits.
+#ifdef OWN_LAB_BORROW217
+        if(!solo || !deferred184.empty())s.eligible217=false;
+#endif
+#ifdef OWN_LAB_RAGGED245
+        if((!solo || !deferred184.empty()) && !s.rshared245)s.ragged245=false;
+#endif
+#ifdef OWN_LAB_SHARE233
+        if((!solo || !deferred184.empty()) && !s.shared233)s.window195={};
+#else
         if(!solo || !deferred184.empty())s.window195={};
+#endif
         if(s.window195.contains(s.used)) {
+#ifdef OWN_LAB_CONE235
+#ifdef OWN_LAB_BLEND242
+            const bool small235=cone235::split242(!solo && s.shared233,narrow235,blend242,
+                suffix195::width(s.used,s.input.size()),s.used,s.input.size(),s.window195.end);
+#else
+            const bool small235=narrow235 && !solo && s.shared233;
+#endif
+            const unsigned rows195=small235?suffix195::block:suffix195::width(s.used,s.input.size());
+#else
+            const unsigned rows195=suffix195::width(s.used,s.input.size());
+#endif
             check(!block && !s.wide98 && !s.tail95 && s.anchor<0 && s.aligned.empty() &&
-                  s.held.size()==s.used && s.used+suffix195::block<s.input.size(),
+                  s.held.size()==s.used && s.used+rows195<=s.window195.end && s.used+rows195<s.input.size(),
                   "195 invalid extension");
             const auto t=std::chrono::steady_clock::now();
-            be.extend195(unsigned(u),unsigned(s.cap),unsigned(s.used),s.input,map);
+            be.extend195(unsigned(u),unsigned(s.cap),unsigned(s.used),s.input,map
+#ifdef OWN_LAB_CONE235
+                        ,small235
+#endif
+                        );
             s.native_ns195+=std::chrono::duration_cast<std::chrono::nanoseconds>(
                 std::chrono::steady_clock::now()-t).count();
             ++s.visits195;
-            s.used+=suffix195::block;
+            s.used+=rows195;
+#ifdef OWN_LAB_CONE235
+            // The intermediate head of a native tile is discarded. Only
+            // the verifier committing the last prompt row may emit it.
+            check(s.used<s.input.size() && s.anchor<0 && next<0,"235 nonfinal head");
+#endif
+#ifdef OWN_LAB_SHARE233
+            tile233=true;
+#endif
         }else
+#ifdef OWN_LAB_RAGGED245
+        if(const unsigned rows245=block?0u:ready245(s)) {
+            // Leave the exact last verifier group of one to eight rows. It goes through
+            // the verifier below in the next turn, which commits the last prompt row and emits the first token.
+            check(s.used%suffix195::block==0 && rows245%8==0 && rows245<suffix195::block &&
+                  s.used+rows245<s.input.size() && s.input.size()-(s.used+rows245)<=suffix195::keep245 &&
+                  !s.window195.contains(s.used),"245 invalid ragged tile");
+            const auto t=std::chrono::steady_clock::now();
+            be.extend195(unsigned(u),unsigned(s.cap),unsigned(s.used),s.input,map,false,rows245);
+            s.native_ns195+=std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now()-t).count();
+            ++s.tails245;
+            s.used+=rows245;
+            s.ragged245=false;                       // at most one per request
+            check(s.used<s.input.size() && s.anchor<0 && next<0,"245 nonfinal head");
+#ifdef OWN_LAB_SHARE233
+            tile233=true;
+#endif
+        }else
+#endif
 #endif
         if(!block) {
             // Teacher force arbitrary tails with the same target path used
             // by the verifier. Never pad with a synthetic token.
             be.bind76(u,false,false,2048);
             int k=std::min<size_t>({8,s.input.size()-s.used,256-s.used%256});
+#ifdef OWN_LAB_TILE220
+            if(s.window195 && s.used<s.window195.begin)
+                k=std::min(k,int(s.window195.begin-s.used));
+#endif
             for(int j=0;j<k;++j)be.comp_ids.push_back(map.at(s.input[s.used+j]));
             int32_t pred[8];
             be.decode_verify_tp(s.input.data()+s.used,k,pred);
@@ -407,6 +881,9 @@ struct Live86 {
             be.drain76();
             s.used+=k;
             next=pred[k-1];
+#ifdef OWN_LAB_SAMPLE231
+            verifier231=k;
+#endif
 #ifdef OWN_LAB_SUFFIX195
             ++s.steps195;
             s.last195=unsigned(k);
@@ -429,6 +906,9 @@ struct Live86 {
 #endif
         s.held.insert(s.held.end(),s.input.begin()+s.held.size(),s.input.begin()+s.used);
         if(s.used==s.input.size()){
+#ifdef OWN_LAB_SAMPLE231
+            if(s.sampling231.enabled())next=be.prompt231(s.sampling231,verifier231,next);
+#endif
             if(s.wide98){
                 be.end98(serve184::fast);
                 be.borrow95(serve184::fast);
@@ -436,9 +916,18 @@ struct Live86 {
                 be.snapshot93(serve184::fast,"prompt");
             }
 #ifdef OWN_LAB_SUFFIX195
+#ifdef OWN_LAB_RAGGED245
+            if(s.tails245 && !checking195)
+                std::fprintf(stderr,"tail245 visits=%u verify=%u last=%u ns=%lld\n",s.tails245,s.steps195,
+                        s.last195,(long long)s.native_ns195);
+#endif
             if(s.visits195 && !checking195)
                 std::fprintf(stderr,"suffix195 tiles=%u verify=%u native_ns=%llu\n",
                        s.visits195,s.steps195,(unsigned long long)s.native_ns195);
+#endif
+#ifdef OWN_LAB_BORROW217
+            if(s.eligible217 && !s.fixed88 && !s.wide98 && !s.tail95 && !u &&
+               solo && !checking195 && deferred184.empty())resume217(s);
 #endif
             emit(s,&next,1);
         }
@@ -495,11 +984,169 @@ struct Live86 {
 #include "proof198.inc"
 #endif
 #endif
+#ifdef OWN_LAB_SHARE233
+#include "proof233.inc"
+#ifdef OWN_LAB_CONE235
+#include "proof235.inc"
+#include "proof250.inc"
+#ifdef OWN_LAB_RAGGED245
+#include "proof245.inc"
+#endif
+#include "proof239.inc"
+#endif
+#endif
     void boot184(){
         check(!serve184::booted,"186 duplicate boot");
         for(unsigned n:serve184::proofs186)proof186(n);
         serve184::booted=true;
         std::fprintf(stderr,"184 preflight full and poisoned 32K logits equal across all eight ranks\n");
+    }
+    // One scheduler iteration is one prefill quantum followed by one decode
+    // round. Both halves end at a drained boundary.
+    void prefill_turn86(unsigned active) {
+#ifdef OWN_LAB_SHARE233
+        // A debt exists only while both sides are present.
+        bool waiting=false;
+        for(const auto &s:slots)waiting=waiting || (s.rid && s.anchor<0);
+        if(!waiting || !decoding233()){
+            share233.owed_ns=0;
+            share233.beneficiaries=0;
+        }
+        bool counted233=false;
+#endif
+        for(int j=0;j<4;++j) {
+            int u=(pcur+j)%4;
+            if(slots[u].rid && slots[u].anchor<0) {
+#ifdef OWN_LAB_SHARE233
+                // Only meter a native tile. Keep normal verifier progress even
+                // after a last tile or an unrelated owner cancellation.
+                if(share233.owed_ns>0 && ((slots[u].shared233 && slots[u].window195.contains(slots[u].used))
+#ifdef OWN_LAB_RAGGED245
+                   || (slots[u].rshared245 && ready245(slots[u]))
+#endif
+                )){
+                    if(!counted233)++share233.deferred;
+                    counted233=true;
+                    continue;
+                }
+                tile233=false;
+                const long long start=clock233();
+                unsigned decoding_mask233=0;
+                if(active>1)for(unsigned k=0;k<4;++k)
+                    if(slots[k].rid && slots[k].anchor>=0)decoding_mask233|=1u<<k;
+#endif
+#ifdef OWN_LAB_TUNE233
+                const auto before233=slots[u].used;
+#endif
+                prefill(u,active==1);
+#ifdef OWN_LAB_TUNE233
+                if(trace233)std::fprintf(stderr,
+                    "pref233 type=%c rows=%zu active=%u decoders=%d ns=%lld\n",
+                    tile233?'T':'V',slots[u].used-before233,active,
+                    __builtin_popcount(decoding_mask233),clock233()-start);
+#endif
+#ifdef OWN_LAB_SHARE233
+                if(tile233){
+                    const long long spent=std::max(0ll,clock233()-start);
+                    ++share233.tiles;
+                    share233.tile_ns+=uint64_t(spent);
+                    if(decoding_mask233){
+                        share233.beneficiaries=decoding_mask233;
+                        share233.owed_ns=std::min(Share233::limit_ns,
+                            #ifdef OWN_LAB_TUNE233
+                            share233.owed_ns+spent*repay_quarters233/4);
+#else
+                            share233.owed_ns+spent*Share233::repay_num/Share233::repay_den);
+#endif
+                    }
+                    tile233=false;
+                }
+#endif
+                pcur=(u+1)%4;
+                break;
+            }
+        }
+    }
+    void decode_turn86(const std::string &mode) {
+#ifdef OWN_LAB_SHARE233
+        const long long start233=clock233();
+        struct Repay233 {
+            Live86 &w; long long start;
+            ~Repay233(){
+                if(w.share233.owed_ns<=0)return;
+                const long long spent=std::max(0ll,w.clock233()-start);
+                w.share233.repaid_ns+=uint64_t(std::min(spent,w.share233.owed_ns));
+                w.share233.owed_ns=std::max(0ll,w.share233.owed_ns-spent);
+                if(!w.share233.owed_ns)w.share233.beneficiaries=0;
+            }
+        } repay233{*this,start233};
+#endif
+        unsigned owners[4]{};
+        int n=0,anchors[4]{},limits[4]{};
+        for(int j=0;j<4;++j) {
+            int u=(dcur+j)%4;
+            auto &s=slots[u];
+            if(!s.rid || s.anchor<0)continue;
+            anchors[n]=s.anchor;
+            limits[n]=s.left;
+            owners[n++]=u;
+        }
+        if(!n)return;
+        int w=mode=="auto"?policy.width(n,owners):n==1?6:n==2?4:2;
+        const bool gated=solo57 && n==1 && !slots[owners[0]].fixed88;
+        if(gated)w=8;
+        n=std::min(n,8/w);
+        dcur=(owners[n-1]+1)%4;
+#ifdef OWN_LAB_SAMPLE231
+        sample231::Stream *streams[4]{};
+        for(int j=0;j<n;++j) {
+            auto &sampling=slots[owners[j]].sampling231;
+            if(sampling.enabled())streams[j]=&sampling;
+        }
+        auto r=be.spec79(n,w,anchors,map,eos,owners,limits,gated,streams);
+#else
+        auto r=be.spec79(n,w,anchors,map,eos,owners,limits,gated);
+#endif
+        if(lab93){bytes93+=r.bytes;bypass93+=r.bypass;}
+        check(r.verified_width==w || (gated && r.verified_width==6)
+#ifdef OWN_LAB_DRAFT128
+              || (gated && r.verified_width==4)
+#ifdef OWN_LAB_SHORT138
+              || (gated && r.verified_width==2)
+#endif
+#endif
+              ,"bad verified width");
+        w=r.verified_width;
+#ifdef OWN_LAB_TUNE233
+        if(trace233){
+#ifdef OWN_LAB_C16_236
+            std::fprintf(stderr,"dec240 capacity=%u guards=%llu\n",be.capacity240(),(unsigned long long)be.cycles240());
+#endif
+            unsigned committed=0;
+            for(int j=0;j<n;++j)committed+=r.keep[j];
+            std::fprintf(stderr,"dec233 owners=%d width=%d keep=%u ns=%lld bytes=%llu bypass=%llu\n",
+                n,w,committed,clock233()-start233,(unsigned long long)r.bytes,(unsigned long long)r.bypass);
+        }
+#endif
+#ifdef OWN_LAB_FFN103
+        if (lab93 && gated)traceWidths.push_back(w==8 ? '7' : w==4 ? '3' : w==2 ? '1' : '5');
+#endif
+        for(int j=0;j<n;++j) {
+            auto &slot=slots[owners[j]];
+#ifdef OWN_LAB_PROBE217
+            if(slot.measured217 && n==1){
+                ++slot.bins217[w/2-1];
+                slot.count217+=r.keep[j];
+                slot.bytes217+=r.bytes;
+                slot.skip217+=r.bypass;
+            }
+#endif
+            if(n>1)++slot.multi;
+            else if(w==8)++slot.seven;
+            else if(w==6)++slot.five;
+            policy.update(owners[j],r.keep[j],w,limits[j]);
+            emit(slots[owners[j]],r.predictions+w*j,r.keep[j]);
+        }
     }
     int run(const std::string &mode) {
         solo57=mode=="solo57";
@@ -515,11 +1162,109 @@ struct Live86 {
         proof195();
 #ifdef OWN_LAB_PARK198
         proof198();
+#ifdef OWN_LAB_SHARE233
+        if(enabled195){
+            proofing233=true;
+            proof233();
+            proofing233=false;
+#ifdef OWN_LAB_CONE235
+#ifdef OWN_LAB_PROMOTE234
+            proof239();
 #endif
+            proof235();
+#ifdef OWN_LAB_RAGGED245
+            proof245();
+#endif
+            be.rule235=true;
+            proofing233=true;
+            proof233();
+            narrow235=true;
+            proof233();
+            narrow235=false;
+#ifdef OWN_LAB_SHORT241
+            if(first228==128){
+                proof233(0,385,{128,256,384},128);
+                narrow235=true;
+                proof233(0,1281,{1024,1152,1280},128);
+                narrow235=false;
+            }
+            if(first228){
+                proof233(0,1537,{1152,1280,1536},1152);
+                proof233(3000,5377,{3072,4096,5376},first228);
+            }
+#endif
+#ifdef OWN_LAB_BLEND242
+            blend242=true;
+            proof233(4096,8193,{6400,6528,8192});
+            blend242=false;
+#endif
+#ifdef OWN_LAB_RAGGED245
+            proofing245=true;
+            proof233(4096,4729,{4352,4608,4728},0,true);
+            proofing245=false;
+#endif
+            proofing233=false;
+            be.rule235=false;
+            std::fprintf(stderr,"proof235 shared=1 parity=1\n");
+#ifdef OWN_LAB_C16_236
+            check(be.cycles240()>=3 && be.capacity240()==12,"240 no tail coverage");
+            std::fprintf(stderr,"proof240 mixed=1 guards=%llu parity=1\n",(unsigned long long)be.cycles240());
+#endif
+#endif
+#if !defined(OWN_LAB_TUNE233) && !defined(OWN_LAB_SERVICE238)
+            on233=std::getenv("OWN_SHARE233") && std::string(std::getenv("OWN_SHARE233"))=="1";
+#endif
+        }
+#endif
+#endif
+#endif
+#ifdef OWN_LAB_HEAD236
+#ifdef OWN_LAB_ROWS250
+        proof250();
+#endif
+        be.check236();
+#ifdef OWN_LAB_ATTN246
+        be.check246();
+#endif
+#endif
+#ifdef OWN_LAB_SERVICE238
+#if defined(OWN_LAB_TUNE233) || defined(OWN_LAB_PROJ237) || !defined(OWN_LAB_SHARE233) || !defined(OWN_LAB_ELASTIC234) || !defined(OWN_LAB_HEAD236) || !defined(OWN_LAB_CONE235)
+#error 238 requires tested scheduling, lease checks and fixed arguments
+#endif
+        check(enabled195 && first228 && !on233 && !proofing233 && !be.probe235 &&
+              !be.log235 && !be.rule235 && !narrow235 && !share233.owed_ns,
+              "238 incomplete preflight");
+#if defined(OWN_LAB_DIRECT246) || !defined(OWN_LAB_PROMOTE234)
+#error Service needs fixed dispatch and validated promotion
+#endif
+#ifdef OWN_LAB_C16_236
+        check(!allow240 && be.capacity240()==12 && be.cycles240()>=3,"244 cache proof");
+        allow240=true;
+#endif
+#ifdef OWN_LAB_SHORT241
+        check(!on241 && (first228==128 || first228==1152),"244 short proof");
+        on241=true;
+#endif
+#ifdef OWN_LAB_BLEND242
+        check(!blend242,"244 width proof");
+        blend242=true;
+#endif
+#ifdef OWN_LAB_RAGGED245
+        check(!on245 && !proofing245,"244 tail proof");
+        on245=true;
+#endif
+        on233=true;
+        be.rule235=true;
+        narrow235=false;
+        std::fprintf(stderr,"service238 shared=1 cone=1 narrow=%d elastic=1 head=1\n",int(narrow235));
+        std::fprintf(stderr,"service244 cache=1 short=1 blend=0 tail=1 attention=1\n");
 #endif
         std::string ready="@@READY proto=1 slots=4 maxctx="+std::to_string(limit)+" eos="+std::to_string(eos);
 #ifdef OWN_LAB_PARK198
-        if(limit==524288)ready+=" progress=1";
+        if(limit==524288)ready+=" progress=1 conditional=1";
+#ifdef OWN_LAB_ELASTIC234
+        if(limit==524288)ready+=" elastic234=1";
+#endif
 #endif
         send(ready);
         for(;;) {
@@ -528,55 +1273,11 @@ struct Live86 {
             if(!receive(!active))break;
             active=0;
             for(auto &s:slots)active+=s.rid!=0;
-            for(int j=0;j<4;++j) {
-                int u=(pcur+j)%4;
-                if(slots[u].rid && slots[u].anchor<0) {
-                    prefill(u,active==1);
-                    pcur=(u+1)%4;
-                    break;
-                }
-            }
+            prefill_turn86(active);
             if(!receive(false))break;
-            unsigned owners[4]{};
-            int n=0,anchors[4]{},limits[4]{};
-            for(int j=0;j<4;++j) {
-                int u=(dcur+j)%4;
-                auto &s=slots[u];
-                if(!s.rid || s.anchor<0)continue;
-                anchors[n]=s.anchor;
-                limits[n]=s.left;
-                owners[n++]=u;
-            }
-            if(!n)continue;
-            int w=mode=="auto"?policy.width(n,owners):n==1?6:n==2?4:2;
-            const bool gated=solo57 && n==1 && !slots[owners[0]].fixed88;
-            if(gated)w=8;
-            n=std::min(n,8/w);
-            dcur=(owners[n-1]+1)%4;
-            auto r=be.spec79(n,w,anchors,map,eos,owners,limits,gated);
-            if(lab93){bytes93+=r.bytes;bypass93+=r.bypass;}
-            check(r.verified_width==w || (gated && r.verified_width==6)
-#ifdef OWN_LAB_DRAFT128
-                  || (gated && r.verified_width==4)
-#ifdef OWN_LAB_SHORT138
-                  || (gated && r.verified_width==2)
-#endif
-#endif
-                  ,"bad verified width");
-            w=r.verified_width;
-#ifdef OWN_LAB_FFN103
-            if (lab93 && gated)traceWidths.push_back(w==8 ? '7' : w==4 ? '3' : w==2 ? '1' : '5');
-#endif
-            for(int j=0;j<n;++j) {
-                auto &slot=slots[owners[j]];
-                if(n>1)++slot.multi;
-                else if(w==8)++slot.seven;
-                else if(w==6)++slot.five;
-                policy.update(owners[j],r.keep[j],w,limits[j]);
-                emit(slots[owners[j]],r.predictions+w*j,r.keep[j]);
-            }
+            decode_turn86(mode);
         }
-        if(slots[0].wide98){
+        if(slots[0].tail95){
             // A closed pipe must not abandon an in-flight exchange.
             if(slots[0].anchor<0)interrupt184(slots[0]);
             else release184(slots[0]);

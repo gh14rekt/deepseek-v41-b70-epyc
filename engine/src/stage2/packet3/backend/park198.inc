@@ -93,6 +93,36 @@ size_t candidate198(unsigned u,unsigned cap,const std::vector<int> &held,
     const size_t bytes=bytes198(n)+n*sizeof(int64_t);
     return bytes<=budget198 ? bytes : 0;
 }
+#ifdef OWN_LAB_PROMOTE234
+// A parked snapshot holds positions, rings, draft rings, stream and odd-row state: nothing in it depends on
+// the size or the offset of the lease it was taken from. Promotion restores it into the whole lease of the
+// same owner. Scheduler only, on an idle owner, at a joined boundary. The restore itself is transfer198.
+bool retarget198(Store198 &s,unsigned cap) const {
+    if(!joined198() || !s || s.owner>=4 || !s.cap || cap!=cap183::whole || s.cap>=cap || s.ids.empty() ||
+       s.ids.size()>s.cap || s.data.size()!=bytes198(unsigned(s.ids.size())))return false;
+    if(s.cap!=serve184::shared234 && s.cap!=cap183::lease)return false;
+    s.cap=cap;
+    return true;
+}
+// Only the synthetic boot proof may overwrite this captured, inactive lane.
+// Every copy is bounded by the committed row count and fenced on all ranks.
+void spoil239(unsigned u,unsigned n) {
+    boundary198();
+    const auto old=arena83.get(u);
+    if(u!=1 || !n || n>20001 || !old.begin ||
+       (old.limit!=serve184::shared234+kv83::Pool::page && old.limit!=cap183::lease+kv83::Pool::page) ||
+       bound76!=u || pos!=long(n))throw std::runtime_error("239 poison extent");
+    guard83(old,false);
+    for(int c=0;c<8;c++)for(unsigned j=0;j<4;j++) {
+        const auto count=rows198(n,j);
+        if(tlen[c][j]!=long(count))throw std::runtime_error("239 publication");
+        qs[c].memset(ckv_mirror[c][j],0xa6,count*512*sizeof(uint16_t));
+        qs[c].memset(ik_mirror[c][j],0x57,count*128*sizeof(uint16_t));
+    }
+    for(int c=0;c<8;c++)qs[c].wait_and_throw();
+    guard83(old,false);
+}
+#endif
 int preview198(unsigned u,unsigned cap,unsigned busy) const {
     boundary198();
     auto trial=arena83;

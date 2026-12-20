@@ -29,7 +29,7 @@ S <request> 131072 0 <output-budget> 0 <input-count> <tokens...>
 
 The [lab selector](../engine/src/stage2/packet3/backend/modes108.inc) accepts request numbers 19, 29, 39 and 49 for FP32 exchange, or 14, 24, 34 and 44 for FP16. These are control values in the experimental binary. Wait for the matching `@@END` before submitting another request. Discard warmups, time through the first `@@T` separately and check output quality against a reference.
 
-The [loopback adapter](live86/server.py) illustrates the separate multi-session protocol. It needs a compatible worker, a tokenizer helper, its libraries and local configuration including the model path and keys. The adapter is outside the single-request measurement path.
+For interactive use, follow the [live worker guide](LIVE.md). The default live build is profile 250 with elastic leases, optional sampling, shared prompt extensions and an updated [HTTP adapter](live86/server.py). It has a separate protocol and startup checks. The offline profiles below remain available for paired comparisons.
 
 ## STEVE-120 transport comparison
 

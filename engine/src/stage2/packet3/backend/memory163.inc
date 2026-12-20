@@ -34,24 +34,30 @@ struct alignas(64) Stats163 {
 #endif
     size_t steps[2]{},lookup[2]{},miss[2]{},high[2]{};
 } count163[TILES]{};
+bool long215() const { return cap183::large(borrowed95.limit); }
+unsigned rows215(unsigned pool) const {
+    return long215()?cache215::rows(pool):cache163::rows(pool);
+}
 uint8_t *base163(int c,unsigned pool) {
+    const auto start_pos=cap183::scratch_start(borrowed95.limit);
+    const auto dpas=offset215(borrowed95.limit);
     static_assert(cache62::max_capacity==40 && (cold_bytes*4)%page95==0);
     static_assert(150+cache62::max_slots+cache62::max_capacity<=q4fixed::Plan::total);
     static_assert(cold_bytes==783360);
-    if(!cache163_active() || c<0 || c>=8 || pool<3 || pool>=12 || g.hd!=512 || max_seq!=526336 ||
+    if(!cache163_active() || c<0 || c>=8 || pool<3 || pool>=(long215()?7:12) || g.hd!=512 || max_seq!=526336 ||
        !pooled83 || !arena83.holds(borrowed95) || borrowed95.owner || borrowed95.begin ||
-       borrowed95.limit+kv83::Pool::page>prefix95 || span98.limit || active36 || packed78)
+       borrowed95.limit+kv83::Pool::page>start_pos || span98.limit || active36 || packed78)
         throw std::runtime_error("163 stale lease");
     const bool index=pool>=8;
     const unsigned j=index?pool-8:pool==7?3:pool-3;
     auto *src=index?indexes83[c][j]:keys83[c][j];
     const size_t width=(j==3?2u:1u)*(index?128u:512u);
     const size_t start=pool==7?offset108+bytes108+3*page95:0;
-    const size_t stop=pool==6?offset108:(size_t(cap183::physical)-prefix95)*width;
+    const size_t stop=pool==6?dpas:(size_t(cap183::mirror_end(j,index))-start_pos)*width;
     if(!src || (index && src!=ik_mirror[c][j]) || (!index && src!=ckv_mirror[c][j]) ||
-       start+cache163::rows(pool)*cold_bytes+2*page95>stop)
+       start+rows215(pool)*cold_bytes+2*page95>stop)
         throw std::runtime_error("163 tail bounds");
-    auto *origin=reinterpret_cast<uint8_t*>(src)+prefix95*width;
+    auto *origin=reinterpret_cast<uint8_t*>(src)+start_pos*width;
     if(pool==7 && (origin+offset108+page95!=reinterpret_cast<uint8_t*>(scratch42[c]) ||
                     origin+start-page95!=reinterpret_cast<uint8_t*>(error42[c])))
         throw std::runtime_error("163 DPAS boundary");
@@ -62,17 +68,17 @@ uint8_t *base163(int c,unsigned pool) {
 void guard163(bool fill) {
     if(!cache163_active() || parked98() || bound76 || !safe76 || active36 || packed78 ||
 #ifdef OWN_LAB_CAP183
-       mt_n || mt_heads || pend_state || span98.limit || borrowed95.limit!=serve184::active(serve184::fast).capacity+kv83::Pool::page)
+       mt_n || mt_heads || pend_state || span98.limit || borrowed95.limit!=cache_lease95()+kv83::Pool::page)
 #else
        mt_n || mt_heads || pend_state || span98.limit || borrowed95.limit!=132096+kv83::Pool::page)
 #endif
         throw std::runtime_error("163 dirty boundary");
     for(int c=0;c<8;c++) {
 
-        for(unsigned pool=3;pool<12;pool++){
+        for(unsigned pool=3;pool<(long215()?7:12);pool++){
             auto *p=base163(c,pool);
             const uint8_t tag=uint8_t(107*borrowed95.generation+9*c+pool);
-            for(auto *q:{p-page95,p+cache163::rows(pool)*cold_bytes}){
+            for(auto *q:{p-page95,p+rows215(pool)*cold_bytes}){
                 if(fill)qs[c].memset(q,tag,page95).wait_and_throw();
                 else {
                     uint8_t bytes[page95];
@@ -130,8 +136,10 @@ void audit163(long rid) {
            (arm && (!v.high[0] || !v.high[1])))
 #endif
             throw std::runtime_error("163 cache coverage");
-        std::fprintf(stderr,"cache163 rid=%ld card=%d layers36=%d layers40=%d pools=%d guards=%d calls=%zu,%zu unique=%zu,%zu misses=%zu,%zu high=%zu,%zu\n",
-            rid,c,arm?9:0,arm?9:0,arm?12:7,arm?18:8,v.steps[0],v.steps[1],
+        std::fprintf(stderr,long215()?
+            "cache215 rid=%ld card=%d layers20=%d layers24=%d pools=%d guards=%d calls=%zu,%zu unique=%zu,%zu misses=%zu,%zu high=%zu,%zu\n":
+            "cache163 rid=%ld card=%d layers36=%d layers40=%d pools=%d guards=%d calls=%zu,%zu unique=%zu,%zu misses=%zu,%zu high=%zu,%zu\n",
+            rid,c,arm?9:0,arm?9:0,arm && !long215()?12:7,arm && !long215()?18:8,v.steps[0],v.steps[1],
             v.lookup[0],v.lookup[1],v.miss[0],v.miss[1],v.high[0],v.high[1]);
     }
 }

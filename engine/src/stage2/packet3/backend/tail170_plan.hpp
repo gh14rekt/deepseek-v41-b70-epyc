@@ -60,6 +60,13 @@ inline long published(int source,long n) {
 namespace tail170 {
 inline constexpr size_t ss=long(cap183::prompt)+64,page=4096;
 struct Space {size_t mid,total;};
+#ifdef OWN_LAB_SUFFIX218
+inline Space extra218(unsigned r,size_t stride) {
+    if(r!=256 || stride%64 || stride>ss || stride<=64)
+        throw std::runtime_error("218 extended scratch");
+    return {page+4*stride*r,3*page+5*stride*r};
+}
+#endif
 inline Space scratch(unsigned r) {
     if(!r || r>255)throw std::runtime_error("170 scratch rows");
     return {page+4*ss*r,3*page+5*ss*r};

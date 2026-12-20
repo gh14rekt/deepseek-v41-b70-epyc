@@ -2,7 +2,9 @@
 // Each writer publishes just its own 32 lists to a fixed arena. The next
 // attention exchange on the same in-order queues precedes plane reuse.
 static constexpr unsigned words147=256*512, slice147=32*512;
-static constexpr unsigned extra147=2*words147+32;
+// Do not change index exchange offsets, payload or proof lengths.
+static constexpr unsigned plane159=words147+(cap183::long_enabled?8192:0);
+static constexpr unsigned extra147=words147+plane159+32;
 unsigned base147=0;
 struct alignas(64) Index147 {
     unsigned used[8]{}, fills=0, checks=0, sent=0, query=0;

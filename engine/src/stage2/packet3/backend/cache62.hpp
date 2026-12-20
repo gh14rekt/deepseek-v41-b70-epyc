@@ -17,6 +17,47 @@ static_assert(2*per_pool==3*(Plan::layers-Plan::first));
 static_assert(per_pool*capacity<=Plan::total-Plan::keep);
 
 struct Location { unsigned pool, row; };
+#ifdef OWN_LAB_C16_236
+// Sixteen rows per region for the plain decode cache when no sole-client mode owns the key tails.
+// 39 regions stay in the union pools (9 behind the 48-row bypass in pool 0, 15 each in pools 1 and 2);
+// 15 regions use the k3 rows of the source-3 key slab, reported here as pool 3. A region never straddles pools.
+namespace cache236 {
+constexpr unsigned tag=16, capacity=16, regions=54, tail_regions=15, pool_rows=Plan::total-Plan::keep;
+constexpr Location at(unsigned i) {
+    if(i>=regions)throw std::invalid_argument("236 region");
+    return i<9 ? Location{0,max_slots+capacity*i} : i<24 ? Location{1,capacity*(i-9)} :
+           i<39 ? Location{2,capacity*(i-24)} : Location{3,capacity*(i-39)};
+}
+constexpr unsigned rows(unsigned p) {
+    if(p>3)throw std::invalid_argument("236 pool");
+    return p<3 ? pool_rows : tail_regions*capacity;
+}
+constexpr bool valid() {
+    unsigned used[4]={max_slots,0,0,0};
+    for(unsigned i=0;i<regions;++i) {
+        const auto a=at(i);
+        if(a.row+capacity>rows(a.pool) || (a.pool==0 && a.row<max_slots))return false;
+        used[a.pool]+=capacity;
+        for(unsigned j=0;j<i;++j) {
+            const auto b=at(j);
+            if(a.pool==b.pool && a.row<b.row+capacity && b.row<a.row+capacity)return false;
+        }
+    }
+    return used[0]<=pool_rows && used[1]==pool_rows && used[2]==pool_rows && used[3]==rows(3);
+}
+static_assert(valid() && capacity<=max_capacity && pool_rows==240);
+// Byte extent of the tail block inside the source-3 key slab (1024 bytes per position row), relative to the
+// slab's first byte: after the logical pool, the extension and the allocator's two padding rows, page aligned,
+// with one guard page on each side.
+constexpr unsigned long long cold=783360, page=4096, row_bytes=1024;
+constexpr unsigned long long first=((cap183::physical+2ull)*row_bytes+page+page-1)/page*page;
+constexpr unsigned long long bytes=1ull*tail_regions*capacity*cold;
+constexpr unsigned long long slab=(1ull*cap183::physical+cap183::k3_rows)*row_bytes;
+static_assert(cap183::long_enabled && cap183::k3_rows && first%page==0);
+static_assert(first-page>=(cap183::physical+2ull)*row_bytes && first+bytes+page<=slab);
+static_assert(cap183::mirror_end(3,false)==cap183::physical+cap183::k3_rows);
+}
+#endif
 // Mode 10 packs 39 regions of 10 and 15 of 9, in three existing pools.
 // Freeze the offline fit before any timing. No tuning during a request.
 inline unsigned mixed_capacity(unsigned layer) {
@@ -26,6 +67,10 @@ inline unsigned mixed_capacity(unsigned layer) {
 }
 inline Location location(unsigned i, unsigned cap) {
 #ifdef OWN_LAB_CACHE163
+    if(cap183::long_enabled && cap==cache215::tag) {
+        const auto p=cache215::at(i);
+        return {p.pool,p.row};
+    }
     if(cap==cache163::tag) {
         const auto p=cache163::at(i);
         return {p.pool,p.row};
@@ -39,6 +84,9 @@ inline Location location(unsigned i, unsigned cap) {
         if(i<44)return {3+(i-20)/8,32*((i-20)%8)};
         return {6,32*(i-44)};
     }
+#ifdef OWN_LAB_C16_236
+    if(cap==cache236::tag)return cache236::at(i);
+#endif
     if(i>=54 || (cap!=7 && cap!=9 && cap!=10 && cap!=12)) throw std::invalid_argument("cache region");
     if(cap==12) {
         // 54 regions of 12 rows, plus the 48-row serial fallback in pool 0.
@@ -80,7 +128,11 @@ struct Layer {
     Batch plan(const Plan::Bank &bank,unsigned layer,const uint32_t *ids,
                unsigned n,uint32_t *map, unsigned cap=capacity) {
 #ifdef OWN_LAB_CACHE163
-        if(cap!=7 && cap!=9 && cap!=10 && cap!=12 && cap!=32 && cap!=cache163::capacity(layer)) throw std::invalid_argument("cache size");
+        if(cap!=7 && cap!=9 && cap!=10 && cap!=12 && cap!=32 && cap!=cache163::capacity(layer) &&
+#ifdef OWN_LAB_C16_236
+           cap!=cache236::capacity &&
+#endif
+           !(cap183::long_enabled && cap==cache215::capacity(layer))) throw std::invalid_argument("cache size");
 #else
         if(cap!=7 && cap!=9 && cap!=10 && cap!=12 && cap!=32) throw std::invalid_argument("cache size");
 #endif

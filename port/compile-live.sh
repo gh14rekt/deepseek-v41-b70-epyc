@@ -3,10 +3,34 @@
 set -euo pipefail
 cd "$(dirname "$0")/../engine"
 mkdir -p ../build/bin
-case ${PARK_HOST_KV-1} in
-    1) profile=198; opts=(-DOWN_LAB_PARK198=1) ;;
-    0) profile=195; opts=() ;;
-    *) echo "PARK_HOST_KV must be 0 or 1" >&2; exit 2 ;;
+# Preserve explicit PARK_HOST_KV selection for the two older controls.
+if [[ -v PARK_HOST_KV && -v LIVE_PROFILE ]]; then
+    echo "Select either LIVE_PROFILE or PARK_HOST_KV" >&2
+    exit 2
+fi
+if [[ -v PARK_HOST_KV ]]; then
+    case $PARK_HOST_KV in
+        0) profile=195 ;;
+        1) profile=198 ;;
+        *) echo "PARK_HOST_KV must be 0 or 1" >&2; exit 2 ;;
+    esac
+else
+    profile=${LIVE_PROFILE-250}
+fi
+opts=()
+case $profile in
+    250)
+        opts+=(-DOWN_LAB_ELASTIC234=1 -DOWN_LAB_HEAD236=1 -DOWN_LAB_CONE235=1
+               -DOWN_LAB_SERVICE238=1 -DOWN_LAB_ROWS250=3276 -DOWN_LAB_ATTN246=1
+               -DOWN_LAB_C16_236=1 -DOWN_LAB_RAGGED245=1 -DOWN_LAB_SHORT241=1
+               -DOWN_LAB_PROMOTE234=1 -DOWN_LAB_SHARE233=1 -DOWN_LAB_SAMPLE231=1
+               -DOWN_LAB_SMALL228=1 -DOWN_LAB_SUFFIX218=1 -DOWN_LAB_TILE220=1
+               -DOWN_LAB_BORROW217=1 -DOWN_LAB_CARRY216=1 -DOWN_LAB_LONG215=1
+               -DOWN_LAB_PARK198=1)
+        ;;
+    198) opts+=(-DOWN_LAB_PARK198=1) ;;
+    195) ;;
+    *) echo "LIVE_PROFILE must be 195, 198 or 250" >&2; exit 2 ;;
 esac
 opts+=(-DOWN_LAB_SUFFIX195=1 -O2)
 if [[ -n ${SYCL_JOBS:-} ]]; then

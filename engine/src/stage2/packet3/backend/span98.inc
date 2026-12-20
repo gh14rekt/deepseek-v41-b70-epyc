@@ -124,7 +124,7 @@ void begin98(long rid) {
 #ifdef OWN_LAB_SLOTS157
     std::fprintf(stderr,"begin98 rid=%ld gen=%llu bytes=%zu\n",rid,(unsigned long long)l.generation,15*stride98);
     startNs157=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start157).count();
-    std::fprintf(stderr,"slots157 rid=%ld removed=%zu slots=15 stripes=3/4/8 ranks=8\n",rid,reclaimed157);
+    std::fprintf(stderr,"slots157 rid=%ld removed=%zu slots=15 stripes=%s ranks=8\n",rid,reclaimed157,extended157()?"2/2/2/8/1":"3/4/8");
 #else
     std::fprintf(stderr,"begin98 rid=%ld gen=%llu bytes=%zu\n",rid,(unsigned long long)l.generation,size98);
 #endif

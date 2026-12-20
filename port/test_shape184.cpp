@@ -79,7 +79,7 @@ int main(){
         ob.verify(1);
     }
     unsigned included=0,steps=0;
-    for(unsigned n=1;n<=cap183::prompt;++n){
+    for(unsigned n=1;n<=cap183::short_prompt;++n){
         Shape a(n,1024,cap183::lease,true,true),b(n,1024,cap183::lease,false,true),d(n,1024,cap183::lease,true,false);
         assert(!b.spans && !d.spans);
         if(n<4096){assert(!a.spans);continue;}
@@ -103,7 +103,7 @@ int main(){
     }
     for(unsigned n=1;n<524288;++n){
         unsigned amount=n<cap183::lease ? cap183::lease-n : 1;
-        const bool ok=n>=4096 && n<=cap183::prompt;
+        const bool ok=n>=4096 && n<=cap183::short_prompt;
         assert(physical185(524288,n,amount,true)==(ok?cap183::lease:524288u));
         assert(physical185(524288,n,amount+1,true)==524288);
         assert(physical185(524288,n,1,false)==524288);
@@ -123,7 +123,28 @@ int main(){
         try{(void)bounded185(4,p);}catch(const std::invalid_argument&){bad=true;}
         assert(bad);
     }
-    assert(!Shape(262145,10,524288,true,true).aligned);
+    assert(bool(Shape(262145,10,524288,true,true).aligned)==cap183::long_enabled);
+    if constexpr(cap183::long_enabled){
+        for(unsigned n=1;n<cap183::whole;++n){
+            Shape a(n,cap183::whole-n,cap183::whole,true,true);
+            assert(!Shape(n,1,cap183::whole,true,false).spans);
+            assert(!Shape(n,1,cap183::whole,false,true).spans);
+            if(n<4096){assert(!a.spans);continue;}
+            assert(a.aligned==n/256*256 && a.spans<=128);
+            span171::Geometry grid(a.aligned/256);
+            assert(a.spans==unsigned(grid.spans) && unsigned(grid.k)==a.first());
+            assert(!a.block(0) && a.block(a.spans-1)+16==a.aligned/256);
+            for(unsigned k=a.aligned;k<n;){
+                auto t=a.tail(k);
+                assert(t.base==k && t.count<=128 && t.count && t.end()<=n);
+                k=t.end();
+            }
+        }
+        for(int w:{2,4,6,8})for(long room=2;room<=32;++room){
+            auto m=bounded185(w,long(cap183::whole)-room,cap183::whole);
+            assert(m>=2 && !(m%2) && m<=w && m<=room);
+        }
+    }
     for(auto invalid:{0u,65536u,262144u,~0u}) {
         bool bad=false;
         try{Shape s(invalid,1,65536,true,true);(void)s;}

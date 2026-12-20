@@ -3,8 +3,8 @@
 #endif
 #include "token159_plan.inc"
 Token159 tokens159[TILES]{};
-static constexpr size_t maskWords159=cap183::prefix/4, badWords159=4096;
-static_assert(maskWords159+block148+badWords159<=words147);
+static constexpr size_t maskWords159=(cap183::long_enabled?cap183::logical:cap183::prefix)/4, badWords159=4096;
+static_assert(maskWords159+block148+badWords159<=plane159);
 static_assert(8*512<=words147);
 // The prompt releases both 147 planes before borrow95. The first is for
 // lists. The second isolates proof state from the reference path.
@@ -19,7 +19,7 @@ unsigned *errors159(int c) {
 }
 void begin159(long rid) {
     if(request115!=rid || !lab108() || !borrowed95.limit || span98.limit || active36 ||
-       !base147 || base147%16 || size_t(base147)+2*words147>direct.words ||
+       !base147 || base147%16 || size_t(base147)+words147+plane159>direct.words ||
        o.tp!=8 || !mt_small || o.xchgp8!=3 || !o.idx_bc || o.idx_r || o.idx_cand!=1 ||
        o.idx_split || o.idx_dsplit || o.idx_filt || o.idx_filt_bc || ixr_on || o.dev_index_check)
         throw std::runtime_error("159 verifier setup");
@@ -35,7 +35,7 @@ void lists159(int c, unsigned m, int L, int32_t *dst, const uint8_t *refMarks,
     auto &v=tokens159[c];
     if(!a.end || (base147<a.end && a.begin<base147+words147) ||
        xseq[c]==UINT32_MAX || pipe48[c].armed || ow146[c].armed || !dst ||
-       !m || m>8 || !rows || rows>cap183::lease)
+       !m || m>8 || !rows || rows>(cap183::large(borrowed95.limit)?cap183::whole:cap183::lease))
         throw std::runtime_error("159 list fence");
     const bool owner=unsigned(c)<m;
     // Inactive ranks enter the very same rendezvous with zero rows,

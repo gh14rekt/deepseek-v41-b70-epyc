@@ -9,31 +9,125 @@ static unsigned run(size_t a,size_t b,unsigned cap,bool one) {
     Plan p=plan(a,b,cap,one);
     if(!p) return 0;
     assert(one && a>=floor && b>a && b-a>=minimum && b<cap && b<=cap183::prompt);
-    assert(p.begin%256==0 && p.end%128==0 && p.begin>=a && p.begin-a<256);
-    assert(p.end<b && b-p.end<=128 && p.end-p.begin>=256);
+    assert(p.begin%quantum==0 && p.end%128==0 && p.begin>=a && p.begin-a<quantum);
+    assert(p.end<b && b-p.end<=128 && p.end-p.begin>=extent);
     assert(!p.contains(p.begin-1) && !p.contains(p.end));
     unsigned visits=0;
     for(size_t at=a;at<b;){
         if(p.contains(at)){
             assert(at%128==0 && at+128<b);
-            at+=block; ++visits;
+            const auto rows=width(at,b);
+            assert(rows==block || (rows==256 && at%256==0 && at+rows<=ceiling218));
+            assert(at+rows<b && at+rows<=p.end);
+            at+=rows; ++visits;
         }else{
             assert(at<p.begin || at>=p.end);
-            at+=std::min<size_t>({8,b-at,256-at%256});
+            at+=std::min<size_t>({8,b-at,256-at%256,p.begin>at?p.begin-at:b-at});
         }
     }
-    assert(visits==(p.end-p.begin)/block);
+    assert(visits==p.visits());
     return visits;
 }
+#ifdef OWN_LAB_SMALL228
+static void test228(){
+    static_assert(plan228(0,257,65536,true,128).visits()==1);
+    static_assert(!plan228(0,256,65536,true,128));
+    static_assert(!plan228(0,4096,65536,true,128));
+    static_assert(!plan228(1,1281,65536,true,0));
+    static_assert(!plan228(1,1281,65536,true,1024));
+    static_assert(!plan228(1024,1280,65536,true,128));
+    static_assert(!plan228(0,1281,1281,true,128));
+    static_assert(!plan228(0,1281,65536,false,128));
+    static_assert(!plan228(0,1280,65536,true,1152));
+    static_assert(!plan228(1,~size_t(0),65536,true,128));
+    static_assert(!plan228(~size_t(0),513,65536,true,128));
+    static_assert(plan228(0,1281,65536,true,1152).visits()==1);
+    static_assert(plan228(1024,1281,65536,true,128).begin==1152);
+    static_assert(plan228(0,1153,65536,true,128).end==1024);
+    static_assert(plan228(0,1629,65536,true,128).visits()==6);
+    static_assert(!plan228(0,1629,65536,true,128).contains(1024));
+    unsigned pairs=0,seen=0;
+    for(unsigned first:{128u,1152u})for(unsigned n=1;n<=4353;++n) {
+        for(unsigned held:{0u,1u,7u,127u,128u,129u,383u,513u,895u,896u,897u,
+                           1023u,1024u,1025u,1151u,1152u,1153u,3968u,4095u,4096u,n-1}){
+            const auto v=plan228(held,n,65536,true,first);
+            ++pairs;
+            bool exists=false;
+            if(held<floor && (held || n<floor))
+                for(unsigned i=first;i+128<n;i+=128)
+                    exists|=i>=held && i!=1024;
+            assert(bool(v)==exists);
+            if(!exists)continue;
+            unsigned visits=0;
+            assert(v.begin>=first && v.begin>=held && v.end<n && v.end<=n-1);
+            for(unsigned at=held;at<n;) {
+                if(v.contains(at)){
+                    auto rows=width(at,n);
+                    assert(at%rows==0 && at+rows<=v.end && (at>=1152 || at+rows<=1024));
+                    at+=rows;++visits;
+                }else{
+                    const unsigned k=std::min({8u,n-at,256-at%256,at<v.begin?v.begin-at:n-at});
+                    assert(k && (at<v.begin || at>=v.end || (at>=1024 && at+k<=1152)));
+                    at+=k;
+                }
+            }
+            assert(visits && visits==v.visits());
+        }
+    }
+    for(int a=0;a<4096;a+=128)for(int m:{128,256})for(int slot=0;slot<8;++slot){
+        const int si=std::min(3,slot);
+        long lengths[256]{};int direct=0;
+        for(int i=0;i<m;++i){
+            lengths[i]=(a+i+1)/(si==3?1:2);
+            direct+=lengths[i]<=512;
+        }
+        const bool ok=a && a!=1024 && a%m==0;
+        assert(index228(a,m,si,slot,direct,m-direct,lengths)==ok);
+        assert(!index228(a,m,(si+1)%4,slot,direct,m-direct,lengths));
+        assert(!index228(a,m,si,slot,m-direct,direct,lengths));
+        assert(!index228(a,m,si,slot,1,m-1,lengths));
+        assert(!index228(a,m,si,slot,direct,m-direct,nullptr));
+        ++lengths[m/2];
+        assert(!index228(a,m,si,slot,direct,m-direct,lengths));
+        ++seen;
+    }
+    std::cout<<"228 short plans "<<pairs<<" index sets "<<seen<<" OK\n";
+}
+#endif
 int main(){
+#ifdef OWN_LAB_SMALL228
+    test228();
+#endif
     size_t probes=0,visits=0;
+#ifdef OWN_LAB_SUFFIX218
+    static_assert(width(4096,4352)==128 && width(4096,4353)==256);
+    static_assert(width(4224,4600)==128 && width(ceiling218,ceiling218+512)==128);
+    static_assert(width(ceiling218-256,ceiling218+128)==256);
+    static_assert(!large218(~size_t(0)));
+#ifdef OWN_LAB_TILE220
+    static_assert(plan(4097,5637,65536,true).begin==4224);
+    static_assert(plan(4096,4225,65536,true).visits()==1);
+    static_assert(plan(4096,4224,65536,true).visits()==0);
+    static_assert(plan(4097,4226,65536,true).visits()==0);
+    static_assert(plan(ceiling218,ceiling218+129,524288,true).visits()==1);
+    static_assert(plan(4096,4353,65536,true).visits()==1);
+    static_assert(plan(4097,4353,65536,true).visits()==1);
+#endif
+    assert(run(ceiling218-512,ceiling218+513,524288,true)==6);
+    assert(run(ceiling218-513,ceiling218+128,524288,true)==2);
+#endif
     for(unsigned cap:{65536u,131072u,262144u,cap183::lease,524288u}) {
         for(size_t x:{0u,3840u,4096u,16384u,cap-512u,cap183::prompt-512u,cap183::prompt}){
-            for(unsigned s=0;s<256;++s)for(unsigned n:{0u,1u,7u,8u,127u,128u,255u,256u,257u,510u,511u,512u,513u,640u,895u,896u,1024u,3070u,3903u,4096u,16384u}){
+            for(unsigned s=0;s<256;++s)for(unsigned n:{0u,1u,7u,8u,127u,128u,129u,130u,212u,213u,254u,255u,256u,257u,510u,511u,512u,513u,640u,895u,896u,1024u,3070u,3903u,4096u,16384u}){
                 assert(!plan(x+s,x+s+n,cap,false));
                 assert(!plan(x+s+n,x+s,cap,true));
                 auto k=run(x+s,x+s+n,cap,true);
-                if(x+s>=floor && n>=minimum && x+s+n<=cap183::prompt && x+s+n<cap)assert(k>=2);
+#ifdef OWN_LAB_TILE220
+                const auto pad=(128-(x+s)%128)%128;
+                assert(bool(k)==(x+s>=floor && n>=pad+129 && x+s+n<=cap183::prompt && x+s+n<cap));
+#else
+                if(x+s>=floor && n>=minimum && x+s+n<=cap183::prompt && x+s+n<cap)assert(k>=(large218((x+s+255)/256*256)?1u:2u));
+#endif
                 visits+=k;++probes;
             }
         }

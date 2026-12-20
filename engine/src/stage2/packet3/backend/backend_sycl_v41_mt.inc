@@ -122,6 +122,62 @@ int32_t *tamim[TILES] = {};
 sycl::event head_ev[TILES]; // OWN_HEAD_CQ: a checked block's argmax launch (its readback waits for it on the copy queue)
 std::vector<float> h_amvm[TILES];
 std::vector<int32_t> h_amim[TILES];
+#ifdef OWN_LAB_HEAD236
+// The service projects all rows only in target verification and draft.
+// Full prompt heads still use the separate last-token destination.
+#ifdef OWN_LAB_ATTN246
+static constexpr unsigned att246=OWN_LAB_ATTN246;
+static_assert(att246>0 && att246<=3);
+struct alignas(64) Tally246 { unsigned long long cases[2][2]{}; };
+Tally246 usage246[8]{};
+std::atomic<bool> measuring246{true};
+#endif
+static constexpr int limit236=8;
+static constexpr int pad236=32;
+static_assert(MTX>=limit236 && sizeof(float)==4 && sizeof(int32_t)==4);
+static void rows236(int m) {
+    if(m<1 || m>limit236)throw std::runtime_error("236 service head extent");
+}
+int high236[TILES]={},draft236[TILES]={};
+public:
+#ifdef OWN_LAB_ATTN246
+void check246(){
+    if(!measuring246.load(std::memory_order_relaxed))throw std::runtime_error("246 repeated boot");
+    for(int col=0;col<2;++col)for(int width=0;width<2;++width) {
+        const auto count=usage246[0].cases[col][width];
+        const bool selected=bool(att246&(1u<<col));
+        if((count!=0)!=selected)throw std::runtime_error("246 missing boot coverage");
+        for(int c=1;c<8;++c)if(usage246[c].cases[col][width]!=count)
+            throw std::runtime_error("246 rank coverage");
+        std::fprintf(stderr,"proof246 projection=%d rows=%d selected=%d ranks=8 count=%llu\n",
+                     col,width?256:128,int(selected),count);
+    }
+    measuring246.store(false,std::memory_order_relaxed);
+}
+#endif
+void check236(){
+    if(!o.head || o.tp!=8 || !o.dspark || o.px)throw std::runtime_error("236 profile");
+    uint32_t pad[8][3][pad236];
+    size_t saved=0;
+    int peak=0,dpeak=0;
+    for(int c=0;c<8;++c){
+        const int nl=tv1[c]-tv0[c],G=(nl+AM_CH-1)/AM_CH;
+        if(nl<=0 || !tlogm[c] || !tamvm[c] || !tamim[c])
+            throw std::runtime_error("236 uninitialised shard");
+        saved+=((nl+2*G)*(MTX-limit236)-3*pad236)*sizeof(float);
+        peak=std::max(peak,high236[c]);
+        dpeak=std::max(dpeak,draft236[c]);
+        qs[c].memcpy(pad[c][0],tlogm[c]+nl*limit236,sizeof(pad[c][0]));
+        qs[c].memcpy(pad[c][1],tamvm[c]+G*limit236,sizeof(pad[c][1]));
+        qs[c].memcpy(pad[c][2],tamim[c]+G*limit236,sizeof(pad[c][2]));
+    }
+    for(int c=0;c<8;++c)qs[c].wait_and_throw();
+    for(auto &card:pad)for(auto &part:card)for(auto word:part)
+        if(word!=0xd6d6d6d6u)throw std::runtime_error("236 head guard");
+    std::fprintf(stderr,"head236 ranks=8 saved_bytes=%zu width=%d draft=%d guards=24\n",saved,peak,dpeak);
+}
+private:
+#endif
 long vpos0 = -1; // the position of a checked block's first token until commit_block
 bool pend[TILES] = {};             // commit_block's card work not yet run on card c (commit_pending)
 long pend_p0 = 0;
@@ -655,6 +711,7 @@ int first36() const {
 }
 split36::Range range36{0,0,40};
 bool active36 = false;
+#include "verify250.inc"
 void swap36(int slot) {
 #ifdef OWN_LAB_SLOTS157
     if(!span98.limit || borrowed95.limit || o.q4_span46!=16 || !arena83.holds(span98))
@@ -846,11 +903,22 @@ void mt_alloc(int c) {
     }
     if (o.head) {
         const int nl = tv1[c] - tv0[c], G = (nl + AM_CH - 1) / AM_CH;
+#ifdef OWN_LAB_HEAD236
+        tlogm[c] = dalloc<float>(c, (size_t)nl * limit236 + pad236);
+        tamvm[c] = dalloc<float>(c, (size_t)G * limit236 + pad236);
+        tamim[c] = dalloc<int32_t>(c, (size_t)G * limit236 + pad236);
+        h_amvm[c].resize((size_t)G * limit236);
+        h_amim[c].resize((size_t)G * limit236);
+        qs[c].memset(tlogm[c]+nl*limit236,0xd6,pad236*sizeof(float));
+        qs[c].memset(tamvm[c]+G*limit236,0xd6,pad236*sizeof(float));
+        qs[c].memset(tamim[c]+G*limit236,0xd6,pad236*sizeof(int32_t)).wait_and_throw();
+#else
         tlogm[c] = dalloc<float>(c, (size_t)nl * MTX);
         tamvm[c] = dalloc<float>(c, (size_t)G * MTX);
         tamim[c] = dalloc<int32_t>(c, (size_t)G * MTX);
         h_amvm[c].resize((size_t)G * MTX);
         h_amim[c].resize((size_t)G * MTX);
+#endif
     }
 }
 void tok_set(int c, int t) { // (OWN_PX: t counts from the running half's first token, px_tok; strm[c] is the half's)
@@ -896,8 +964,47 @@ template <typename DK, typename RD = ops41sycl::NoRows>
 void dense_m(int c, DK dk, const void *w, const act_t *x, size_t xs, act_t *y, size_t ys, unsigned mt = 0,
              const RD &rider = {}) {
     if (!mt) mt = (unsigned)mt_n;
+#ifdef OWN_LAB_ROWS250
+    const bool candidate250=measured250<DK,RD>(c,dk,xs,ys,mt);
+#endif
     auto go = [&](const auto &d) {
         using D = std::decay_t<decltype(d)>;
+#ifdef OWN_LAB_ROWS250
+        if constexpr(rank250<DK>()>=0 && std::is_same_v<RD,ops41sycl::NoRows> &&
+                     std::is_same_v<D,ops41sycl::DenseRowsM<DK,16>>) {
+            if(candidate250 && switch250(c,d))return;
+        }
+#endif
+#ifdef OWN_LAB_ATTN246
+        // Same rows, weight format, dot products and existing launch path.
+        // Narrow to the two measured non-grouped shapes, including original
+        // form, token count and both pitches. No draft or exchange riders.
+        using Q246=ops41sycl::DenseRowsWSC<ops41sycl::WsQ8<40>,16,2,2,0>;
+        using O246=ops41sycl::DenseRowsWS<ops41sycl::WsQ8<256>,3,2,2,0,15>;
+        if constexpr (std::is_same_v<RD,ops41sycl::NoRows> &&
+                      (std::is_same_v<D,Q246> || std::is_same_v<D,O246>)) {
+            constexpr bool qb=std::is_same_v<D,Q246>;
+            if ((active36 || partial170) && !dr_step && !xt[c].on && o.tp==8 &&
+                (mt==128 || mt==256) && !d.k.xn && d.k.rows==(qb?4096u:640u) &&
+                xs==(qb?1280u:8192u) && ys==(qb?32768u:5120u)) {
+                const bool apply=(att246 & (qb?2u:1u))!=0;
+                bool base246=true;
+                if constexpr(qb)base246=d.cg==2;
+                if(base246 && apply && measuring246.load(std::memory_order_relaxed))++usage246[c].cases[qb][mt==256];
+                if (base246 && apply) {
+                    if constexpr(qb) {
+                        auto k=d;
+                        k.cg=4;
+                        return launch_rows<0>(c,k.n(),0,ops41sycl::RowsP<D>{k});
+                    } else {
+                        using K=ops41sycl::DenseRowsWSC<ops41sycl::WsQ8<256>,16,2,2,0>;
+                        const K k{d.k,d.w,d.x,d.xs,d.y,d.ys,mt,mt/16,2};
+                        return launch_rows<0>(c,k.n(),0,ops41sycl::RowsP<K>{k});
+                    }
+                }
+            }
+        }
+#endif
 #ifdef OWN_LAB_KV129
         // Match only the measured G8 launch on a complete prompt block.
         using Base129 = ops41sycl::DenseRowsG<ops41sycl::GemvQ8P<192, ops41sycl::ActF32>, 8>;
@@ -1866,7 +1973,13 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
         if(nlong)++index147[c].used[slot]; else ++index147[c].fills;
     }
 #endif
+#ifdef OWN_LAB_SMALL228
+    // A direct-fill index on a short native tile must still be accounted
+    // for, in order, by the scratch lease before returning.
+    if(!nlong && !(partial170 && lane195.limit))return;
+#else
     if (!nlong) return; // (split: no exchange either; every card the same)
+#endif
 #ifdef OWN_LAB_CARRY148
     const bool carry=active146() && share147();
 #ifdef OWN_LAB_SCRATCH154
@@ -1880,10 +1993,23 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
             lane195.limit ? valid195(unsigned(M)) :
 #endif
             span98.limit && M==int(serve184::active(request115).tail(unsigned(pos)).count);
+#ifdef OWN_LAB_SUFFIX218
+        const bool extra218=lane195.limit && M==int(suffix195::align) && suffix195::large218(begin195);
+        if(v.stride!=(extra218?suffix195::stride218:row148) || pos+M+64>long(v.stride))
+            throw std::runtime_error("218 native scratch extent");
+#else
+        constexpr bool extra218=false;
+#endif
+        const bool source170=
+#ifdef OWN_LAB_SMALL228
+            lane195.limit && pos<long(suffix195::floor) ?
+                suffix195::index228(pos,M,si,slot,nshort,nlong,mlen[c][si]) :
+#endif
+            pos>=4096 && nlong==M && !nshort;
         if(!geometry170 || borrowed95.limit || carry || active36 || packed78 ||
            mt_heads || dr_step || px_tok || ixr_on || split || sx || !blh || !v.scores ||
-           !v.marks || !qs[c].is_in_order() || M<1 || M>255 || pos<4096 ||
-           pos+M>long(cap183::prompt) || nlong!=M || nshort || slot!=int(v.seen) || v.seen>=8)
+           !v.marks || !qs[c].is_in_order() || M<1 || (!extra218 && M>255) || !source170 ||
+           pos+M>long(cap183::prompt) || slot!=int(v.seen) || v.seen>=8)
 #else
         if(!span98.limit || borrowed95.limit || carry || active36 || packed78 ||
            mt_heads || dr_step || px_tok || ixr_on || split || sx || !blh || !v.scores ||
@@ -1893,6 +2019,9 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
 #endif
             throw std::runtime_error("170 native index geometry");
         ++v.seen;
+#ifdef OWN_LAB_SMALL228
+        if(!nlong)return;
+#endif
     }
 #else
     constexpr bool nativeTail=false;
@@ -1912,7 +2041,11 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
        lmax>((carry || nativeTail) ? long(row148)-64 : long(native154)-64))
         throw std::runtime_error("154 needs bounded scratch");
     const bool wide154=carry && pos>=16384;
-    const size_t SS=(carry || nativeTail) ? row148 : native154;
+    const size_t SS=
+#ifdef OWN_LAB_TAIL170
+        nativeTail ? space170[c].stride :
+#endif
+        carry ? row148 : native154;
     const size_t cs154=carry ? (wide154 ? row148 : short154) : SS;
     const size_t offset154=(carry && !wide154) ? 32u*unsigned(range36.slot)*cs154 : 0;
 #ifdef OWN_LAB_CAP183
@@ -2000,7 +2133,7 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
 #endif
 #ifdef OWN_LAB_TAIL170
         if(nativeTail) {
-            if(u0 || un!=unsigned(M) || ms || sx || rb || offset154 || SS!=row148 || cs154!=row148)
+            if(u0 || un!=unsigned(M) || ms || sx || rb || offset154 || SS!=space170[c].stride || cs154!=SS)
                 throw std::runtime_error("170 native score dispatch");
         } else
 #endif
@@ -4247,7 +4380,14 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         flow172::part(8);
 #endif
     if (rsp) prt_route_wait(c); // prt-1 bit 1: every card's ids / weights in place before their first reader
-    if (o.q4_groups && ((!mt_heads && M==256) || (o.q4_groups==2 && mt_heads && (M>=3
+    if (o.q4_groups && ((!mt_heads && (M==256
+#ifdef OWN_LAB_TILE220
+        || (M==128 && lane195.limit && partial170 && !active36 && valid195(128))
+#ifdef OWN_LAB_RAGGED245
+        || grouped245(unsigned(M))
+#endif
+#endif
+       )) || (o.q4_groups==2 && mt_heads && (M>=3
 #ifdef OWN_LAB_PROFILE141
         || (M==2 && r4_141 && borrowed95.limit && !active36 && tile106)
 #endif
@@ -4561,6 +4701,9 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
 // candidates to the host on the copy queue after the draft's injection is queued behind them (no idle card while
 // the host reads them back; tg87 check timeline: ~59 us per check)
 void tpm_head_all(int c, bool defer = false) {
+#ifdef OWN_LAB_HEAD236
+    rows236(mt_n); high236[c]=std::max(high236[c],int(mt_n));
+#endif
     const int M = mt_n;
     const Scratch &b = scm[c][0];
     const size_t H = g.h, H4 = 4 * H;
@@ -5214,7 +5357,13 @@ void tpm_card_step(int c) {
             });
         else
         for (int L = active36 ? range36.begin : o.layer_begin;
+#ifdef OWN_LAB_CONE235
+             // A native suffix tile may stop below the top: the rows it leaves out are outside the cone of
+             // the last rows of the input (cone235.hpp). Zero means the whole stack.
+             L < (active36 ? range36.end : end235 ? end235 : o.layer_end); ++L) {
+#else
              L < (active36 ? range36.end : o.layer_end); ++L) {
+#endif
 #ifdef OWN_LAB_FLOW172
             flow172::layer(L);
 #endif
@@ -5401,6 +5550,11 @@ int32_t decode_block_tp(const int32_t *toks, int mt) {
     s39_blk = s39_ok(); // skip39-1 (OWN_SKIP39 / OWN_SKIP39_CHECK): this block's last layer (host state: every card the same)
     // drlast-1 (OWN_DR_LAST): a prompt block wholly before the draft's kept positions (host state: every card the same)
     dr_skip = o.dspark && o.dr_last && !mt_heads && dr_keep_from >= 0 && pos + mt <= dr_keep_from;
+#ifdef OWN_LAB_CONE235
+    if(end235 && (!partial170 || !lane195.limit || !dr_skip || s39_blk ||
+                  skip_head || mt_heads || active36 || dr_step || !rule235))
+        throw std::runtime_error("235 attempted draft capture on shortened tile");
+#endif
     if (dr_skip && (!active36 || range36.last())) ++dr_skipped;
     if (s39_blk) ++(o.skip39_check ? s39_checks : s39_skips);
     const bool prefix36 = !active36 || range36.prefix();
@@ -5457,6 +5611,9 @@ int32_t decode_block_tp(const int32_t *toks, int mt) {
 // commit_block moves the kept ones into the ring (moving a dropped one would overwrite position - 128, which
 // the next tokens still read). Needs the block forms (OWN_MT_SMALL, the default).
 void decode_verify_tp(const int32_t *toks, int mt, int32_t *next) {
+#ifdef OWN_LAB_HEAD236
+    rows236(mt);
+#endif
     if (!mt_small || !o.head) throw std::runtime_error("draft checking needs OWN_MT_SMALL=1 and the head");
     if (vpos0 >= 0) throw std::runtime_error("draft checking: the previous block is not committed");
     const long p0 = pos;

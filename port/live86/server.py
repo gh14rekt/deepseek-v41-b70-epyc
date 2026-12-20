@@ -5,7 +5,7 @@ It is based on legacy85/server/server.py (serve-1). The changes from serve-1 are
   * One held session per owner (0..slots-1). The owner comes from the API key (keys file). Each owner has at most one
     active request at the worker and the rest wait in a per-owner queue (H3).
   * Full IDs go to the worker on every turn. The live worker reuses only a strict extension of held KV and
-    reports it in @@P (H4). The adapter keeps its own copy of the held ids only for the tokenizer seam and to log
+    reports it in @@P (H4). The optional D! frame refuses if that continuation is unavailable. The adapter keeps its own copy of the held ids only for the tokenizer seam and to log
     mismatches (M5).
   * Interrupted answers (cancel/length/stop) keep held = prompt + emitted ids, which is what the worker holds. Only an
     answer the client saw in full can be substituted back by merge_known. A stop-string cut forces a plain re-render,
@@ -14,7 +14,8 @@ It is based on legacy85/server/server.py (serve-1). The changes from serve-1 are
     even before the first token (M3, M2 on the adapter side).
   * Tool results are put in tool_calls order before rendering, on every path (M4).
   * finish_reason is "length" when a tool-call block is cut off. The stop-string scan is incremental (L1, L2).
-  * Loopback only, Host header checked, keys only in the Authorization / x-api-key headers (never in URLs). Greedy only.
+  * Loopback only, Host header checked, keys only in the Authorization / x-api-key headers (never in URLs).
+  * Greedy by default. Profile 250 accepts optional temperature and top_p when sampling231 is enabled.
   * Two front-ends over one driver: OpenAI /v1/chat/completions (OpenCode, the chat page) and Anthropic Messages
     /v1/messages + /v1/messages/count_tokens (DSH). Listing at /v1/models and /models (DSH reads <origin>/models).
     Dynamic worker uses a shared 512K pool. Legacy model IDs retain 128K.
@@ -24,8 +25,11 @@ Wire (ASCII, '\n'-terminated, decimal ids), agreed with Codex in steve85-wire / 
   adapter -> worker:  G <rid> <owner> <max_new> <nstop> [stop ids...] <length> [ids...]
                       C <rid>
   Dynamic worker: D <rid> <context> <owner> <max_new> <nstop> [stop ids...] <length> [ids...]
+  Profile 250: S, S+ and S! take temperature and top_p immediately after <rid>,
+               then the same fields as D, D+ and D! respectively. See ../LIVE.md.
   worker -> adapter:  @@READY proto=1 slots=<n> maxctx=<n> eos=<id>
                       @@J <rid> <done>                       (optional D+ job, completed prompt tokens including reuse)
+    in (conditional)  D! <rid> <required-held> <context> <owner> <max-new> <stop-count> <stops...> <n> <ids...>
                       @@P <rid> reused=<n> prefill=<m>          (once, before the first @@T)
                       @@T <rid> <id> [<id>...]                  (committed tokens; a stop id that ends the answer is
                                                                  included. The worker's held KV after @@END is the prompt
@@ -319,6 +323,9 @@ class Worker:
                     raise SystemExit(f"api85: worker speaks proto {info.get('proto')}, need {PROTO}")
                 self.info = {"slots": int(info["slots"]), "maxctx": int(info["maxctx"]), "eos": int(info["eos"])}
                 self.progress = info.get("progress") == "1"
+                self.conditional = info.get("conditional") == "1"
+                self.elastic234 = info.get("elastic234") == "1" and self.info["maxctx"] == 524288
+                self.last_owner = None
                 bad = [o for o in OWNERS if o >= self.info["slots"]]
                 if bad:
                     raise SystemExit(f"api85: owners {bad} need more slots than the worker has ({self.info['slots']})")
@@ -605,6 +612,53 @@ def lcp_ids(a, b):
 
 
 # ---------------------------------------------------------------------------------------------- one request
+class PreparedPrompt:
+    """One HTTP request, one tokenization on the common path.
+
+    A session replaces its ID list and raw bytes together, never mutates
+    either in place. Recheck both identities under the owner lock. Even
+    identical text can have different token boundaries after generation.
+    """
+    __slots__ = ("owner", "epoch", "tokenizer", "mode", "prompt", "raw", "held", "tail")
+
+    def __init__(self, owner, mode, prompt):
+        self.owner, self.epoch, self.tokenizer = owner, WORKER.epoch, TOK
+        self.mode, self.prompt = mode, prompt
+        s = owner.session
+        self.held = s.ids if self.extends(s, mode, prompt) else None
+        self.raw = s.raw if self.held is not None else b""
+        self.tail = None
+
+    @staticmethod
+    def extends(session, mode, prompt):
+        return bool(session.epoch == WORKER.epoch and session.mode == mode and session.ids
+                    and len(prompt) > len(session.raw) and prompt.startswith(session.raw))
+
+    async def encode(self):
+        self.tail = await asyncio.get_running_loop().run_in_executor(
+            None, self.tokenizer.encode, self.prompt[len(self.raw):])
+        return len(self.held or ()) + len(self.tail)
+
+    def valid(self, owner, mode, prompt):
+        if (self.owner is not owner or self.epoch != WORKER.epoch or self.tokenizer is not TOK
+                or self.mode != mode or self.prompt is not prompt or self.tail is None):
+            return False
+        s = owner.session
+        if self.held is None:
+            return not self.extends(s, mode, prompt)
+        return s.epoch == self.epoch and s.mode == mode and s.ids is self.held and s.raw is self.raw
+
+
+def require_continuation(ready, owner, *, locked=False):
+    # A conditional redecision must never silently become a full new
+    # prompt. Decline on contention or a different previous dispatch.
+    if (not ready or not getattr(WORKER, "conditional", False)
+            or owner.waiting or (not locked and owner.lock.locked())
+            or WORKER.queues or getattr(WORKER, "last_owner", None) is not owner
+            or any(o is not owner and (o.lock.locked() or o.waiting) for o in OWNERS.values())):
+        raise jerr(web.HTTPConflict, "continuation unavailable", code="continuation_unavailable")
+
+
 class Gone(Exception):
     pass
 
@@ -613,6 +667,9 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
     """Queue on the owner, tokenize, run one rid at the worker, keep the session in step with the worker's slot.
     Returns (end, code, prompt_ids, gen, timings)."""
     sess = owner.session
+    strict = ctl.get("strict_extension", False)
+    if strict:
+        require_continuation(WORKER.state == "ready", owner)
     if owner.waiting >= int(CFG.get("max_queue_per_owner", 4)):
         raise jerr(web.HTTPTooManyRequests, "too many queued requests for this key", "rate_limit_error")
     progress = ctl.get("progress")
@@ -647,17 +704,34 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
         dynamic = maxctx == 524288
         maxctx = context_limit(ctl.get("model", ""), maxctx)
         if dynamic:
-            if sum(ACTIVE_CTX.values()) + maxctx > 524288:
+            # The worker selects the physical lease after strict prefix and
+            # park checks. A pending owner books no pages while in its queue.
+            elastic = getattr(WORKER, "elastic234", False)
+            if not elastic and sum(ACTIVE_CTX.values()) + maxctx > 524288:
                 raise pool_busy()
-            ACTIVE_CTX[owner.idx] = maxctx
-        if sess.epoch != WORKER.epoch:
+            ACTIVE_CTX[owner.idx] = 0 if elastic else maxctx
+        if sess.epoch is not None and sess.epoch != WORKER.epoch:
             sess.clear()
-        loop = asyncio.get_running_loop()
-        extend = bool(sess.mode == mode and sess.ids and prompt_bytes.startswith(sess.raw) and len(prompt_bytes) > len(sess.raw))
-        if extend:
-            ids = sess.ids + await loop.run_in_executor(None, TOK.encode, prompt_bytes[len(sess.raw):])
+        # The preceding job may have finished while this request was
+        # waiting. Restore exact historic answers against this state now.
+        request = ctl.get("parsed")
+        if request is not None:
+            request.refresh()
+            prompt_bytes = request.prompt
+        prepared = ctl.pop("prepared", None)
+        current = prepared is not None and prepared.valid(owner, mode, prompt_bytes)
+        if strict:
+            require_continuation(current and prepared.held is not None, owner, locked=True)
+        if not current:
+            prepared = PreparedPrompt(owner, mode, prompt_bytes)
+            await prepared.encode()
+            if WORKER.state != "ready" or not prepared.valid(owner, mode, prompt_bytes):
+                raise WorkerError("worker changed during tokenization")
+        old_count = len(prepared.held or ())
+        if prepared.held is not None:
+            ids = prepared.held + prepared.tail
         else:
-            ids = await loop.run_in_executor(None, TOK.encode, prompt_bytes)
+            ids = prepared.tail
             if sess.ids:
                 owner.stats["misses"] += 1
                 log(f"[{owner.name}] miss: first differing byte {first_diff(prompt_bytes, sess.raw)} of held "
@@ -666,6 +740,10 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
         room = maxctx - len(ids)
         if room < 1:
             raise too_long(len(ids), maxctx)
+        if strict and (not dynamic or old_count < 2):
+            raise jerr(web.HTTPConflict, "continuation unavailable", code="continuation_unavailable")
+        if strict and max_new_req is not None and int(max_new_req) > room:
+            raise too_long(len(ids) + int(max_new_req), maxctx)
         max_new = room if max_new_req is None else max(1, min(int(max_new_req), room))
         stops = sorted(set([eos] + list(stop_ids)))
         rid = str(next(RID))
@@ -674,13 +752,20 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
         gen, tm = [], {"queue_s": round(time.time() - t_q, 3), "prompt_tokens": len(ids)}
         t0 = time.time()
         cancelled_by_us = False
+        bad_lease = False
+        issued = not (dynamic and elastic)
         end = code = None
         prev_epoch = WORKER.epoch
+        WORKER.last_owner = owner
+        # An elastic request can wait for capacity without touching this
+        # owner's slot. Keep exact answer identities until admission.
+        prior = (sess.ids, sess.raw, sess.msgs, sess.mode, sess.epoch)
         sess.ids, sess.raw, sess.msgs, sess.mode, sess.epoch = [], b"", [], None, None  # unknown until @@END
         try:
             report = dynamic and progress is not None and getattr(WORKER, "progress", False)
-            op = "D+" if report else "D"
-            frame = f"{op} {rid} {maxctx}" if dynamic else f"G {rid}"
+            # Conditional requests still validate both the full prefix and its length.
+            # Sampling is independent of KV identity and never enters Req.mode.
+            frame = worker_frame(rid, maxctx, dynamic, report, old_count-1 if strict else 0, ctl.get("sampling"))
             tm["context_limit"] = maxctx
             await WORKER.send(f"{frame} {owner.idx} {max_new} {len(stops)} " + " ".join(map(str, stops)) +
                               f" {len(ids)} " + " ".join(map(str, ids)))
@@ -694,6 +779,27 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
                     await WORKER.send(f"C {rid}")
                     continue
                 kind, data = get.result()
+                # Release this owner's lock only after a malformed job is
+                # retired. An early return would orphan work in the C++ queue.
+                if dynamic and elastic and not bad_lease:
+                    if kind == "P":
+                        caps = [x[9:] for x in data if x.startswith("physical=")]
+                        physical = int(caps[0]) if (len(caps) == 1 and caps[0].isascii()
+                            and caps[0].isdigit() and len(caps[0]) <= 6) else 0
+                        allowed = (262144, 263168, 524288) if maxctx == 524288 else (maxctx,)
+                        bad_lease = issued or physical not in allowed or len(ids) + max_new > physical
+                        if not bad_lease:
+                            ACTIVE_CTX[owner.idx] = physical
+                            issued = True
+                    elif not issued and (kind in ("T", "J") or (kind == "END" and data and data[0] not in ("error", "cancelled"))):
+                        bad_lease = True
+                if bad_lease and kind != "LOST":
+                    if kind == "END":
+                        raise WorkerError("invalid physical lease")
+                    if not cancelled_by_us:
+                        cancelled_by_us = True
+                        await WORKER.send(f"C {rid}")
+                    continue
                 if kind == "P":
                     kv = dict(x.split("=", 1) for x in data if "=" in x)
                     tm["reused"] = int(kv.get("reused", 0))
@@ -726,14 +832,30 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
             WORKER.queues.pop(rid, None)
         tm["total_s"] = round(time.time() - t0, 3)
         tm["answer_tokens"] = len(gen)
+        untouched = (WORKER.epoch == prev_epoch and not gen and "reused" not in tm and
+                     ((end == "cancelled" and not issued and code is None) or
+                      (end == "error" and (strict or not issued) and
+                       code in ("continuation_unavailable", "busy", "context_busy", "toolong"))))
+        if untouched:
+            sess.ids, sess.raw, sess.msgs, sess.mode, sess.epoch = prior
         if end == "error":
             log(f"[{owner.name}] rid {rid} error {code}")
             return end, code, ids, gen, tm
-        if WORKER.epoch == prev_epoch:
+        # Finalize the echo under the same lock as ids and raw. A
+        # waiting request must never observe new ids with stale messages.
+        answer = ctl.get("answer")
+        if answer is not None:
+            ctl["finished"] = answer.finish(gen, end, request.thinking)
+        # No generated token means an interrupted prefill may be partial.
+        # Never publish the entire proposed input as resident in this case.
+        if WORKER.epoch == prev_epoch and not (end == "cancelled" and not gen):
             sess.ids = ids + gen
-            sess.raw = TOK.bytes_of(sess.ids)
+            sess.raw = prepared.raw + TOK.bytes_of(sess.ids[old_count:] if old_count else sess.ids)
             sess.mode = mode
             sess.epoch = WORKER.epoch
+            if (answer is not None and answer.stop_hit is None and end != "cancelled"
+                    and not ctl["gone"].done()):
+                sess.msgs = request.known + [KnownAnswer(ctl["finished"])]
         st = owner.stats
         st["requests"] += 1
         st["reused_tokens"] += tm.get("reused", 0)
@@ -770,7 +892,8 @@ def sse_ev(obj):
     return b"event: " + obj["type"].encode() + b"\ndata: " + json.dumps(obj, ensure_ascii=False).encode() + b"\n\n"
 
 
-ERR_MAP = {"context_busy": (web.HTTPTooManyRequests, "context_busy"), "toolong": (web.HTTPBadRequest, "context_length_exceeded"), "busy": (web.HTTPServiceUnavailable, "busy"),
+ERR_MAP = {"continuation_unavailable": (web.HTTPConflict, "continuation_unavailable"),
+           "context_busy": (web.HTTPTooManyRequests, "context_busy"), "toolong": (web.HTTPBadRequest, "context_length_exceeded"), "busy": (web.HTTPServiceUnavailable, "busy"),
            "badreq": (web.HTTPInternalServerError, "badreq"), "internal": (web.HTTPServiceUnavailable, "internal")}
 
 
@@ -861,12 +984,26 @@ class Req:
         self.owner, self.thinking, self.effort, self.tools = owner, thinking, effort, tools
         self.mode = ("thinking" if thinking else "chat", str(effort), json.dumps(tools, sort_keys=True),
                      json.dumps(response_format, sort_keys=True))
-        self.msgs, self.known = merge_known(owner.session, msgs, self.mode)
+        self.input, self.response_format = msgs, response_format
+        self.max_new, self.stops, self.stream = max_new, stops, stream
+        self.render_source, self.render_epoch = None, None
+        self.refresh()
+
+    def refresh(self):
+        session = self.owner.session
+        epoch = None if WORKER is None else WORKER.epoch
+        # Messages are published by replacement, never by in-place edit.
+        if self.render_source is session.msgs and self.render_epoch == epoch:
+            return
+        if session.epoch == epoch:
+            self.msgs, self.known = merge_known(session, self.input, self.mode)
+        else:
+            self.msgs = self.known = self.input
         try:
-            self.prompt = render(self.msgs, thinking, effort, tools, response_format).encode()
+            self.prompt = render(self.msgs, self.thinking, self.effort, self.tools, self.response_format).encode()
         except jinja2.exceptions.TemplateError as e:
             raise jerr(web.HTTPBadRequest, f"template: {e}")
-        self.max_new, self.stops, self.stream = max_new, stops, stream
+        self.render_source, self.render_epoch = session.msgs, epoch
 
 
 ACTIVE_CTX = {}
@@ -893,17 +1030,37 @@ def pool_busy():
                 "rate_limit_error", "context_busy")
 
 
-async def precheck(req: Req, model):
+async def precheck(req: Req, model, strict=False):
     """Refuse an oversize prompt with a plain HTTP error before any stream starts (DSH reads the status + text)."""
+    if strict:
+        require_continuation(WORKER.state == "ready" and WORKER.info["maxctx"] == 524288
+                             and not req.stream, req.owner)
     if WORKER.state != "ready":
-        return
-    n = len(await asyncio.get_running_loop().run_in_executor(None, TOK.encode, req.prompt))
+        return None
+    if isinstance(req, Req):
+        req.refresh()
+    prepared = PreparedPrompt(req.owner, req.mode, req.prompt)
+    if strict:
+        require_continuation(prepared.held is not None, req.owner)
+    n = await prepared.encode()
+    # Do not reject a queued request based on a stale rendering. The
+    # definitive check runs under its owner lock, even after an epoch change.
+    current = (WORKER.state == "ready" and prepared.valid(req.owner, req.mode, req.prompt)
+               and (not isinstance(req, Req) or req.render_source is req.owner.session.msgs))
+    if strict:
+        require_continuation(current, req.owner)
+    elif not current:
+        return None
     maximum = WORKER.info["maxctx"]
     cap = context_limit(model, maximum)
     if n >= cap:
         raise too_long(n, cap)
-    if maximum == 524288 and sum(v for u,v in ACTIVE_CTX.items() if u != req.owner.idx) + cap > maximum:
+    if strict and req.max_new is not None and n + int(req.max_new) > cap:
+        raise too_long(n + int(req.max_new), cap)
+    if (maximum == 524288 and not getattr(WORKER, "elastic234", False)
+            and sum(v for u,v in ACTIVE_CTX.items() if u != req.owner.idx) + cap > maximum):
         raise pool_busy()
+    return prepared
 
 
 # Only an authenticated caller with the per-request handle can poll. Never
@@ -949,14 +1106,53 @@ async def drive(request, req: Req, emit):
             del PROGRESS[key]
 
 
+def parse_sampling(body):
+    """Only a positive temperature opts into sampling, even with top_p present."""
+    if not CFG.get("sampling231"):
+        return None
+    t, p = body.get("temperature"), body.get("top_p")
+    if t is None:
+        t = 0
+    if p is None:
+        p = 1
+    # Worker inputs are binary32. Do not silently turn a positive value into zero.
+    if type(t) not in (int, float) or not (t == 0 or 2**-126 <= t <= 2):
+        raise jerr(web.HTTPBadRequest, "temperature must be 0 or a positive finite float up to 2",
+                   code="invalid_temperature")
+    if type(p) not in (int, float) or not (2**-126 <= p <= 1):
+        raise jerr(web.HTTPBadRequest, "top_p must be a positive finite float up to 1",
+                   code="invalid_top_p")
+    return (float(t), float(p)) if t else None
+
+
+def worker_frame(rid, maxctx, dynamic, report, required, sampling):
+    if not dynamic:
+        if sampling:
+            raise jerr(web.HTTPBadRequest, "this worker does not support sampling", code="sampling_unavailable")
+        return f"G {rid}"
+    op = "!" if required else "+" if report else ""
+    hold = f" {required}" if required else ""
+    if sampling:
+        t, p = sampling
+        return f"S{op} {rid} {t:.17g} {p:.17g}{hold} {maxctx}"
+    return f"D{op} {rid}{hold} {maxctx}"
+
+
 async def drive_with_progress(request, req: Req, emit, progress):
     """Run req at the worker. emit is an API front-end with prepare/reasoning/content/finish/error coroutines.
     Returns the emitter's response."""
     model = str(emit.body.get("model", ""))
-    await precheck(req, model)
-    ctl = {"model": model, "progress": progress}
+    strict = request.headers.get("X-B70-Require-Continuation") == "1"
+    sampling = parse_sampling(emit.body)
+    if sampling and WORKER.state == "ready" and WORKER.info.get("maxctx") != 524288:
+        raise jerr(web.HTTPBadRequest, "this worker does not support sampling", code="sampling_unavailable")
+    prepared = await precheck(req, model, strict)
+    ctl = {"model": model, "progress": progress, "prepared": prepared, "strict_extension": strict,
+           "sampling": sampling}
+    del prepared
     start_watch(request, ctl)
     ans = Answer(req.thinking, req.tools, req.stops, WORKER.info.get("eos", EOS_DEFAULT))
+    ctl.update(parsed=req, answer=ans)
     ka = None
     if req.stream:
         await emit.prepare()
@@ -1018,12 +1214,7 @@ async def drive_with_progress(request, req: Req, emit, progress):
             return await emit.error(cls, json.loads(e.text)["error"]["message"], "invalid_request_error", ecode)
         return await emit.error(cls, f"the worker refused the request ({code})",
                                 "invalid_request_error" if cls is web.HTTPBadRequest else "api_error", ecode)
-    fin = ans.finish(gen, end, req.thinking)
-    # M1: the slot holds prompt + every emitted id (run_job). Our exact text may stand in for the client's echo only
-    # when the client was shown all of it; after a stop-string cut the client re-renders and the worker's LCP reuses.
-    sess = req.owner.session
-    if ans.stop_hit is None and sess.epoch is not None:
-        sess.msgs = req.known + [KnownAnswer(fin)]
+    fin = ctl["finished"]
     tm["context_used"] = len(ids) + len(gen)
     usage = {"prompt": len(ids), "reused": tm.get("reused", 0), "output": len(gen)}
     return await emit.finish(fin, ans, usage, tm)
@@ -1387,10 +1578,14 @@ def model_entries():
             "api_capabilities": {"anthropic_messages": {"system_prompt_update": "in-history", "tool_update": "leading-only"},
                                  "openai_chat_completions": {}},
             "sampling": "greedy only; temperature/top_p/top_k/seed are ignored"}
+    if CFG.get("sampling231") and ctx == 524288:
+        base["sampling"] = ("Greedy when temperature is omitted or zero. Sampling uses temperature (0,2] "
+                            "and global top_p (0,1], default 1. Positive parameters are normal "
+                            "binary32 values. top_k and seed are ignored.")
     if ctx == 524288:
         return [dict(base, id=variant(k, chat), name=f"DeepSeek V4.1 Flash · {k}K " +
                      ("Chat" if chat else "Thinking"), context_window=k*1024, context_length=k*1024,
-                     max_output_tokens=min(k*1024, int(CFG.get("max_output_tokens") or 32768)))
+                     max_output_tokens=min(k*1024, int(CFG.get("max_output_tokens") or (65536 if k == 512 else 32768))))
                 for k in SIZES for chat in (False, True)]
     if ctx:  # announced from the worker's @@READY, never hard-coded
         out_max = int(CFG.get("max_output_tokens") or max(1, ctx // 4))
@@ -1452,6 +1647,15 @@ async def guard(request, handler):
     except Exception:
         pass
     return resp
+
+
+async def advertise_continuation(request, response):
+    # The local gateway must detect an older API (which would ignore a
+    # conditional header) before attempting a long hidden retry.
+    if (request.path == "/v1/chat/completions" and response.status == 200 and
+            WORKER.state == "ready" and getattr(WORKER, "conditional", False)
+            and WORKER.info["maxctx"] == 524288):
+        response.headers["X-B70-Continuation"] = "1"
 
 
 async def on_startup(app):
@@ -1530,6 +1734,7 @@ def main():
     app.router.add_get("/v1/progress", progress_status)
     app.router.add_post("/v1/chat/completions", chat_completions)
     app.router.add_post("/tokenize", tokenize)
+    app.on_response_prepare.append(advertise_continuation)
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
     web.run_app(app, host=CFG["host"], port=int(CFG["port"]), access_log=None, handle_signals=True,

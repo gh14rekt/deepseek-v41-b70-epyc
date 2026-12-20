@@ -15,8 +15,14 @@
 #include "shape184.hpp"
 #include "tail170_plan.hpp"
 #include "suffix195.hpp"
+#ifdef OWN_LAB_TILE220
+namespace ops41sycl {
+struct RUGrp { static constexpr unsigned MAXU=1536,CAP=16; };
+struct ExpertGroupPM { static constexpr unsigned SMAX=1536,EMAX=512; };
+}
+#endif
 namespace union36 {constexpr size_t cold=240;}
-static constexpr size_t cold_bytes=783360,bytes=union36::cold*cold_bytes;
+static constexpr size_t cold_bytes=783360,bytes=cap183::tail_pools*union36::cold*cold_bytes;
 struct Scratch {
     uint8_t *base=static_cast<uint8_t*>(mmap(nullptr,bytes,PROT_READ|PROT_WRITE,
                               MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0));
@@ -39,6 +45,9 @@ struct Host {
     kv83::Lease span98{},borrowed95{};
     bool safe76=true,pooled83=true,active36=false,mt_heads=false,dr_step=false,
          skip_head=false,pend_state=false,ixr_on=false,ck1=false,blm[TILES]{};
+#ifdef OWN_LAB_TILE220
+    struct {uint64_t grouped_layers=0,grouped_calls=0,tiled_calls=0;} stats[TILES];
+#endif
     unsigned bound76=0,max_seq=cap183::logical;
     long pos=4096,request115=0,dr_keep_from=-1,vpos0=-1;
     int packed78=0,mt_n=0;
@@ -64,23 +73,30 @@ struct Host {
     }
     void drain76(){assert(!safe76);safe76=true;dr_keep_from=-1;}
     enum Fault{none,lost_owner,short_rank,bad_guard,skip_visit,overrun,cache_taken,failed_head,late_position} fault=none;
-    unsigned decodes=0;
+    unsigned decodes=0,underreport=0;
     void lengths(unsigned n){
         for(auto &v:tlen)for(int j=0;j<4;++j)v[j]=tail170::published(j,n);
     }
     int decode_block_tp(const int *first,int rows) {
+#ifdef OWN_LAB_TILE220
+        for(auto &s:stats){s.grouped_layers+=40;s.grouped_calls+=120;s.tiled_calls+=120;}
+        if(underreport==1)--stats[2].grouped_layers;
+        if(underreport==2)--stats[7].grouped_calls;
+        if(underreport==3)--stats[0].tiled_calls;
+#endif
         ++decodes;
-        assert(!safe76 && partial170 && valid195(rows) && rows==128 && dr_keep_from==4472);
+        assert(!safe76 && partial170 && valid195(rows) && unsigned(rows)==suffix195::width(pos,4600) && dr_keep_from==4472);
         assert(comp_ids.size()==size_t(pos+rows) && first[0]==pos);
         for(int c=0;c<8;++c){
             auto &s=space170[c];
             assert(s.scores && s.marks && !s.seen);
+            assert(s.stride==(rows==256 ? suffix195::stride218:row148));
             for(unsigned j=0;j<8;++j){
                 assert(valid195(rows) && s.seen==j);
                 ++s.seen;
             }
-            s.scores[0]=1;s.scores[row148*rows-1]=2;
-            s.marks[0]=42;s.marks[row148*rows-1]=24;
+            s.scores[0]=1;s.scores[size_t(s.stride)*rows-1]=2;
+            s.marks[0]=42;s.marks[size_t(s.stride)*rows-1]=24;
         }
         pos+=rows;lengths(pos);
         switch(fault){
@@ -106,7 +122,7 @@ struct Host {
             blm[i]=true;
             mx_stage[i]=un37[i].pool[0]=dummy+i;
             un37[i].pool[1]=scratch[i].base;
-            un37[i].pool[2]=dummy+8+i;
+            un37[i].pool[2]=cap183::long_enabled?scratch[i].base+bytes/2:dummy+8+i;
         }
     }
 };
@@ -122,12 +138,23 @@ int main(){
     {
         Host h;
         const auto initial=h.layout195();
-        tile(h);tile(h,4224);tile(h,4352);
+        tile(h);
+        if(!suffix195::large218(4096))tile(h,4224);
+        tile(h,4352);
         assert(h.safe76 && h.bound76==2 && !h.lane195.limit && !h.begin195 && !h.partial170);
         assert(h.pos==4480 && h.comp_ids.size()==4480 && h.comp_ids.back()==4482);
-        assert(h.layout195()==initial && h.decodes==3);
+        assert(h.layout195()==initial && h.decodes==(suffix195::large218(4096)?2u:3u));
         for(auto &s:h.space170)assert(!s.marks && !s.scores && !s.seen);
     }
+#ifdef OWN_LAB_TILE220
+    for(unsigned missing=1;missing<=3;++missing) {
+        Host h;
+        tile(h);
+        h.underreport=missing;
+        reject([&]{tile(h,4352);});
+        assert(h.decodes==2);
+    }
+#endif
     for(auto fault:{Host::lost_owner,Host::short_rank,Host::bad_guard,Host::skip_visit,
                     Host::overrun,Host::cache_taken,Host::failed_head,Host::late_position}){
         Host h;h.fault=fault;
@@ -136,6 +163,19 @@ int main(){
         reject([&]{tile(h,4224);});
         assert(h.decodes==1);
     }
+#ifdef OWN_LAB_SMALL228
+    for(unsigned start:{0u,128u,256u,384u,512u,768u,896u,1024u,1152u,1280u,3968u}){
+        Host h;
+        h.pos=start;h.comp_ids.resize(start);
+        if(start)h.lengths(start);
+        if(!start || start==1024){
+            reject([&]{tile(h,start);});assert(!h.decodes);
+        }else{
+            tile(h,start);
+            assert(h.decodes==1 && h.safe76 && h.pos==start+suffix195::width(start,input.size()));
+        }
+    }
+#endif
     for(int t=0;t<17;++t){
         Host h;
         switch(t){

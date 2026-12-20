@@ -3,6 +3,20 @@
 // The reserved prefix positions include all four 512-position allowances.
 private:
 static constexpr size_t prefix95=cap183::prefix, page95=4096;
+#ifdef OWN_LAB_BORROW217
+// Nonzero only between the final verified suffix row and release of a
+// transient solo verifier. Never advertise a synthetic prefill schedule.
+unsigned cap217=0;
+bool width217=false;
+#endif
+#ifdef OWN_LAB_PROFILE141
+unsigned cache_lease95() const {
+#ifdef OWN_LAB_BORROW217
+    if(cap217)return cap217;
+#endif
+    return serve184::active(serve184::fast).capacity;
+}
+#endif
 #else
 // The first 133120 positions include all four 512-position allowances.
 private:
@@ -56,10 +70,13 @@ void guard95(bool fill) {
 public:
 void borrow95(long rid) {
     const auto l=arena83.get(0);
+#ifdef OWN_LAB_C16_236
+    if(!idle236())throw std::runtime_error("236 block held at borrow");
+#endif
     if(span98.limit || !safe76 || !cache93 || !fast_engram() || !o.cache63_on || !partial86 || borrowed95.limit ||
 #ifdef OWN_LAB_PROFILE141
 #ifdef OWN_LAB_CAP183
-       bound76 || l.begin || l.limit!=serve184::active(serve184::fast).capacity+kv83::Pool::page || l.owner)
+       bound76 || l.begin || l.limit!=cache_lease95()+kv83::Pool::page || l.owner)
 #else
        bound76 || l.begin || l.limit!=132096+kv83::Pool::page || l.owner)
 #endif
@@ -73,6 +90,9 @@ void borrow95(long rid) {
     for(int c=0;c<8;++c)cleared157(c);
 #endif
     borrowed95=l;
+#ifdef OWN_LAB_LONG215
+    if(long215() && !cache163_active())throw std::runtime_error("215 verifier needs the long layout");
+#endif
 #ifdef OWN_LAB_CACHE163
     for(auto &s:count163)s=Stats163{};
 #endif

@@ -1,8 +1,93 @@
 # Keeping a conversation across TP8 requests
 
-This optional worker serves up to four owners in one process. It uses the 1214 UD-Q4_K_XL weights, a Q8_0 DSpark, 150 fixed experts in each of layers 22–39, residual DPAS prompt computation and FP32 exchange. A parked conversation can resume after another owner uses the fast prompt path. A long tool result can also use larger prompt tiles on a strict cache hit.
+The live worker serves up to four owners in one process. It uses the 1214 UD-Q4_K_XL weights, a Q8_0 DSpark, 150 fixed experts in each of layers 22–39, residual DPAS prompt computation and FP32 exchange. Each owner can resume one conversation. Profile **250** is the default live build. For isolated prompt comparisons use the [offline profiles](SOLO.md).
 
 ## What to measure
+
+Measure time from request submission to first token, including time queued. For a tool call, record how many rows the worker actually reused and how many it had to process. While another owner decodes, measure the gaps between visible frames in that stream too.
+
+On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 s solo and 18.078 s beside a decoder. In the mixed case the other stream's p95 gap was 0.670 s and its largest gap was 1.008 s. The [profile 250 results](evidence/live250/README.md) include controls, a growth test beyond 256K and measurement limitations.
+
+## Build and run
+
+Use the [solo prerequisites and model preparation](SOLO.md) with all nine matching model shards, DSpark and the Engram preparation table. Verify the [weight manifest](manifest1214.json). Run from the checkout root as the unprivileged user that will read the generated files. Use Python 3.10 or later with the [adapter dependencies](live86/requirements.txt) installed in a virtual environment. Host tests use a C++20 compiler and synthetic inputs. The GPU build requires oneAPI with Battlemage support.
+
+```bash
+bash port/check-cpu.sh
+bash port/check-solo.sh
+bash port/check-live.sh
+python3 -B -m unittest discover -s port/live86 -p 'test_*.py'
+python3 port/profile.py --version 1214 /absolute/path/to/model-root
+python3 port/solo.py 182 demo
+python3 port/solo.py 182 check
+SYCL_JOBS=16 bash port/compile-live.sh
+```
+
+The demo prepares a neutral expert bank and synthetic inputs. The number 182 here selects compatible input files. The [live compiler](compile-live.sh) produces `build/bin/own_run_v41_250` with a 0.45 draft cutoff, attention mask 1 and verifier mask 3276. Lower `SYCL_JOBS` to reduce peak build memory, or omit it to use the compiler default. Valid explicit values are 1–32.
+
+Follow the [isolated runtime setup](SOLO.md#isolated-run) through step 3. Use [the complete environment file](solo177.env.example) with `OWN_TP_PIN` set for your CPU topology. Keep `OWN_LAB_1214=1`, `OWN_MODES108=1214`, `OWN_LIVE86=solo57`, `OWN_CACHE93=lab`, `OWN_SPAN98=1` and `OWN_EXACT108=2`. Mount the prepared checkout at `/src` and the model at `/weights` read-only. Reserve private writable storage for `/out`, `/tmp` and the driver cache. Check the [RAM budget](#limits-and-failure-behaviour) before starting. The reference host has 512 GiB of RAM.
+
+In that runtime, connect stdin and stdout to a trusted protocol client. Start the live executable directly. The final argument selects the pooled layout. The worker derives its 524,288-token context limit from that layout.
+
+```bash
+python3 -B /src/port/solo.py 182 check --weights /weights
+cd /src/engine
+exec /src/build/bin/own_run_v41_250 - 4096 /out/ids.txt 526336 2>/out/worker.log
+```
+
+Wait for `@@READY`. Startup loads the model and checks fresh prompts, owner displacement, extension parity and timing, promotion, concurrent scheduling, attention and the sampled verifier. Profile 250 requires the tested paths to qualify. If it exits before readiness, inspect the private log for the first failed check. Startup can take several minutes and depends on driver and file caches.
+
+## Requests and sampling
+
+Send newline-terminated, space-separated frames. Use decimal integers except for the two sampling parameters. In the grammar below, replace `body` with the fields on the first line. Only the remaining lines are wire commands.
+
+```text
+body = capacity owner output_budget stop_count [stops...] input_count input_tokens...
+D  request_number body
+D+ request_number body
+D! request_number required_held_rows body
+S  request_number temperature top_p body
+S+ request_number temperature top_p body
+S! request_number temperature top_p required_held_rows body
+C  request_number
+```
+
+- Use unique positive request numbers and owners 0–3. Supply the entire input on every turn. Choose 65,536, 131,072, 262,144 or 524,288 as the combined input and output budget. Allow at least one output token.
+- `D` uses greedy selection. On profile 250, `S` samples from the global distribution with temperature in (0, 2] and top-p in (0, 1]. The offline benchmark assigns a different meaning to `S`. Keep the two clients separate.
+- A `+` asks for progress. A `!` requires an exact resident continuation with the specified held row count and an idle worker. Failure returns `continuation_unavailable` without starting a cold prefill. The final emitted token is evaluated again on extension. Use the committed held count, which excludes that token.
+- `C` cancels a queued or active request. The worker reports actual prefix reuse in `@@P`, generated tokens in `@@T` and completion in `@@END`. Wait for the terminal frame before reusing the owner.
+
+### HTTP adapter
+
+Keep the worker protocol, model logs and credentials private. Run the [adapter](live86/server.py) on loopback with `--config` pointing to a private JSON file. Supply `gguf` (first shard), `tokhelper`, `libdir` and `keys`. Choose a worker connection via `--worker-cmd`, `--worker-unix` or `--worker-fifo`. The latter two require a private directory with mode 0700. The keys file must be private (mode 0600) with a `keys` array of entries carrying an integer `owner` and a distinct random `key` of at least 16 characters. Authorize each owner on the server. Provide your own tokenizer helper, its libraries and credentials.
+
+For profile 250 set `"sampling231": true` in the local adapter config to enable sampling. Verify the advertised settings at `/v1/models` after readiness. An absent or zero `temperature` keeps greedy selection. Positive values must be normal binary32 numbers. `top_p` defaults to 1. The adapter ignores `seed` and `top_k`. Leave sampling disabled with older workers.
+
+A successful chat completion may advertise `X-B70-Continuation: 1`. For a retry that is useful only on a strict hit, send `X-B70-Require-Continuation: 1`. Handle a refused continuation explicitly. The adapter checks whether a prepared prompt still belongs to the current session when its turn arrives, and preserves a previous valid answer when a queued request is cancelled before admission.
+
+## Optional progress
+
+For the HTTP adapter, generate a fresh random 128-bit handle for each completion. Supply it as 32 lowercase hexadecimal characters in the `X-B70-Progress` header of the authenticated POST. While the completion is running, issue an authenticated `GET /v1/progress` with that same header and owner credential, without a query string. Keep the handle private. A missing, unknown or expired handle returns `{"phase":"idle"}`. Reusing an active handle on another request from that owner produces HTTP 409.
+
+The response reports `preparing`, `queued`, `prefill` or `generating` while active. During prefill the adapter can include `done`, `total` and `reused`. The completed count includes the reused prefix. Divide `done` by `total` for progress and show an indeterminate indicator if the counters are absent. A client may miss the last update if generation starts between polls. The request entry disappears at completion or cancellation.
+
+With the native protocol, look for `progress=1` on `@@READY` before using `D+` or `S+`. Opted-in requests receive `@@J request_number done` after committed prompt slices. The worker limits intermediate updates to one per 250 ms and sends the final count before generation.
+
+## Cold prompts during decode
+
+A cold prompt using wide kernels needs the shared workspace. The scheduler queues it until the active decoders finish. A capacity waiter can proceed sooner, as soon as the active leases leave enough space. Pending clients reserve no GPU pages. The worker rechecks each request at admission. Later requests wait in arrival order, and cancellation bypasses the queue. The worker queue holds four pending frames. Overflow returns `busy`.
+
+For an eligible extension with no earlier waiter, profile 250 can run a prompt tile alongside active decoding. After a contended tile the scheduler gives the other streams matching decode time before another tile, up to two seconds of accumulated debt. This limit applies to scheduling credit. It sets no bound on a single pause. A solo request incurs no such delay.
+
+## Limits and failure behaviour
+
+- [Worker admission](../engine/planning/dsv41-fixtures/live184.hpp) reuses the saved prefix only for a strict extension by the same owner with a compatible lease. An edit, a change in declared capacity, eviction or a process restart can require full prefill. Cancelling a queued request leaves the previous state intact. Interrupting an active prefill discards the incomplete prefix.
+- [Elastic leases](../engine/src/stage2/packet3/backend/shape184.hpp) let two 512K clients share the pool when both fit in 262,144 tokens each. An eligible solo request just above that boundary can reserve 263,168 tokens. Both input and promised output count. Growth can promote a validated prefix to the whole pool, otherwise a rebuild may be needed. Two full 512K histories cannot reside together.
+- [Suffix scheduling](../engine/src/stage2/packet3/backend/suffix195.hpp) checks the prefix, alignment, available rows and startup results. It can use 128- or 256-row visits, short windows below 4,096 held tokens and eligible tail tiles of 96, 104, 112 or 120 rows. The verifier handles remaining rows and the output decision.
+- [Host snapshots](../engine/src/stage2/packet3/backend/park198.inc) are process-local. Allow up to 14 GiB per owner and [56 GiB in total](../engine/planning/dsv41-fixtures/admit198.inc) for saved payloads. Storage grows on demand. Reserve additional RAM for model pages, the expert bank, pinned and temporary buffers, metadata and the OS. Under pressure the scheduler can evict idle records. A failed transfer or corrupt guard stops the worker.
+- For an earlier control, use `LIVE_PROFILE=198` (host parking with a 32 GiB combined budget) or `LIVE_PROFILE=195` (no host parking) before `bash port/compile-live.sh`. Launch the matching `own_run_v41_198` or `own_run_v41_195`. The old explicit selector `PARK_HOST_KV=1` or `0` still selects 198 or 195 respectively. Use only one selector. These controls lack profile 250 sampling and elastic leases.
+
+## Earlier measurements with the 198 worker
 
 The following example used synthetic conversations on a loaded eight-card worker with a warm driver cache. All four owners received their expected response on the initial request and on ten continuations in total. The first three requests illustrate the cost of switching owners.
 
@@ -23,59 +108,4 @@ Two separate startup comparisons timed only the worker's prefill loop through th
 
 These are single comparisons. The tests check final logits, history, rings, pending state, draft proposals and continuation against the original path. Both comparisons must pass parity and save more than 10% for the worker to enable tiling. This result applies to eligible prompt extensions. It does not measure decode speed.
 
-## Cold prompts during decode
-
-A long uncached prompt can use wide prompt kernels only when the shared workspace is available. If a decoder is active, the worker now lets it finish and queues the cold prompt. Subsequent requests stay in arrival order behind it. Cancellations bypass this queue. The scheduler checks the lease again at admission. A compatible strict extension can still run alongside a decoder when no earlier request is waiting.
-
 In a three-owner test, one decoder was already producing a 200-token answer. A new 16,431-token prompt waited 2.232 s, used the wide path and reached its first token in 18.613 s including the wait. The short request behind it took 19.393 s to reach its first token. The next turn of the longer prompt processed only 15 new rows in 0.164 s. These are individual observations on a loaded worker. Waiting for the wide path protects long prompts from falling back to small verifier batches, but it can increase latency for later short requests.
-
-## Build and run
-
-Use the [solo prerequisites and model preparation](SOLO.md). Run from the checkout root with a C++20 compiler and Python 3.10 or later. The template checks need an environment with the [adapter dependencies](live86/requirements.txt).
-
-```bash
-bash port/check-cpu.sh
-bash port/check-solo.sh
-bash port/check-live.sh
-python3 -B port/live86/test_seam191.py
-python3 -B port/live86/test_progress207.py
-python3 port/profile.py --version 1214 /absolute/path/to/model-root
-python3 port/solo.py 182 demo
-SYCL_JOBS=16 bash port/compile-live.sh
-```
-
-The demo prepares a neutral bank and synthetic inputs. Prepare the checkout as the unprivileged user that will read it. Use the same mounts, GPU access, local CPU pinning and environment as [the isolated 182 run](SOLO.md#isolated-run), including `OWN_LIVE86=solo57`, `OWN_SPAN98=1` and `OWN_EXACT108=2`. Reserve a private writable output directory. In that runtime use the following command to start the worker with stdin and stdout connected to a protocol client.
-
-```bash
-python3 -B /src/port/solo.py 182 check --weights /weights
-cd /src/engine
-exec /src/build/bin/own_run_v41_198 - 4096 /out/ids.txt 526336 2>/out/worker.log
-```
-
-The process runs six fresh-prompt controls, the two extension comparisons and a displacement test before sending `@@READY`. The last test queues a cold prompt during decode, cancels the active request, verifies wide admission, displaces two owners, restores the shorter one first and compares the longer owner's state and 129,280 final logits with the uninterrupted control. Allow time for this step. On the reference machine, the worker took about 8 min 22 s from service start to readiness. Startup time depends on file and driver caches.
-
-The live worker accepts ordinary requests, including the adapter's `D` frame. Do not send the offline benchmark's `S` frames. The frame fields are space-separated base-10 integers after the verb. Terminate each frame with a newline.
-
-```text
-D request_number capacity owner output_budget stop_count [stops...] input_count input_tokens...
-C request_number
-```
-
-Use a unique positive request number, owners 0–3 and a capacity of 65536, 131072, 262144 or 524288 tokens including the answer budget. The pool is shared. A 524288-token lease is exclusive. It does not imply a validated 512K prompt measurement. Send the entire input on each turn. The worker reports actual reuse in `@@P`, generated tokens in `@@T` and completion in `@@END`. Use the adapter's held-token count only as a record of prior history. The worker decides whether it can reuse the state.
-
-Keep the worker protocol and model logs private. Bind the [HTTP adapter](live86/server.py) to loopback, supply your own tokenizer helper and keys, and bind authenticated clients to owners on the server. These deployment-specific inputs are outside this repository.
-
-## Optional progress
-
-For the HTTP adapter, generate a fresh random 128-bit handle for each completion. Supply it as 32 lowercase hexadecimal characters in the `X-B70-Progress` header of the authenticated POST. While the completion is running, issue an authenticated `GET /v1/progress` with that same header and owner credential, without a query string. Keep the handle private. A missing, unknown or expired handle returns `{"phase":"idle"}`. Reusing an active handle on another request from that owner produces HTTP 409.
-
-The response reports `preparing`, `queued`, `prefill` or `generating` while active. During prefill the adapter can include `done`, `total` and `reused`. The completed count includes the reused prefix. Divide `done` by `total` for progress and show an indeterminate indicator if the counters are absent. A client may miss the last update if generation starts between polls. The request entry disappears at completion or cancellation.
-
-With the native protocol, look for `progress=1` on `@@READY` before using `D+` in place of `D`. Only opted-in requests receive `@@J request_number done` messages after a committed prompt slice. The worker limits intermediate updates to one per 250 ms, and sends the final count before generation. Ordinary `D` and `G` keep their existing output formats. The build without host parking does not advertise this extension.
-
-## Limits and failure behaviour
-
-- [Worker admission](../engine/planning/dsv41-fixtures/live184.hpp) reuses a prefix only for a strict extension by the same owner with a compatible lease. An edit, a different capacity, eviction or a process restart can require full prefill. The HTTP adapter keeps previously issued tool answers only while the matching history and rendering settings are unchanged.
-- [Suffix scheduling](../engine/src/stage2/packet3/backend/suffix195.hpp) requires at least 4,096 held tokens and 512 new ones. It starts at a 256-row boundary, works in 128-row tiles and leaves the end for ordinary verification. Contention disables the remaining tiles.
-- [Host storage](../engine/src/stage2/packet3/backend/park198.inc) is process-local. Its per-owner bound is 14 GiB and the [combined payload budget](../engine/planning/dsv41-fixtures/admit198.inc) is 32 GiB. Reserve additional RAM for model pages, metadata, runtime buffers and the OS. The budget covers saved state, not total process RSS. On pressure the scheduler drops older idle records first. The log reports evictions and missed snapshots. A failed transfer or corrupt guard stops the worker.
-- For a machine without that RAM headroom, build with `PARK_HOST_KV=0 SYCL_JOBS=16 bash port/compile-live.sh` and use `own_run_v41_195`. This retains strict extensions and omits the host snapshots and their startup test. Displaced sessions can require full prefill.

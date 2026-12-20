@@ -19,7 +19,10 @@ static constexpr unsigned max119=4*25*15*2;
 struct alignas(64) Copy115 {
     ze_command_list_handle_t copy{}, compute{};
     ze_event_pool_handle_t pool{};
-    ze_event_handle_t produced[max119]{};
+    // Bound each driver allocation by the proven 64-span event pool.
+    // No event handle is shared, reset or recycled while ranks are live.
+    ze_event_pool_handle_t second{};
+    std::vector<ze_event_handle_t> produced;
     unsigned issued=0, joined=0;
     unsigned fused=0;
 #ifdef OWN_LAB_PROFILE141
@@ -293,7 +296,7 @@ void arm115(long rid) {
     span120=0;
     for(int c=0;c<8;++c){
         auto &v=copy115[c];
-        require115(!v.copy && !v.pool && !v.issued && !v.joined,"stale copy state");
+        require115(!v.copy && !v.pool && !v.second && v.produced.empty() && !v.issued && !v.joined,"stale copy state");
         v.stage=stats[c].stage;
         v.maj=stats[c].stage_majflt;
         v.bytes=stats[c].expert_bytes;
@@ -331,7 +334,16 @@ void arm115(long rid) {
 #else
         ze_event_pool_desc_t pd={ZE_STRUCTURE_TYPE_EVENT_POOL_DESC,nullptr,0,max119};
 #endif
+        constexpr unsigned per_pool=64u*975;
+        static_assert(max119<=2*per_pool);
+        v.produced.resize(pd.count);
+        const unsigned rest=pd.count>per_pool?pd.count-per_pool:0;
+        pd.count-=rest;
         check115(zeEventPoolCreate(ctx,&pd,1,&dev,&v.pool),"producer pool");
+        if(rest){
+            pd.count=rest;
+            check115(zeEventPoolCreate(ctx,&pd,1,&dev,&v.second),"producer second pool");
+        }
 #ifdef OWN_LAB_PROFILE141
 #ifdef OWN_LAB_X1173
         for(unsigned j=0;j<events173();++j){
@@ -341,8 +353,8 @@ void arm115(long rid) {
 #else
         for(unsigned j=0;j<max119;++j){
 #endif
-            ze_event_desc_t ed={ZE_STRUCTURE_TYPE_EVENT_DESC,nullptr,j,ZE_EVENT_SCOPE_FLAG_DEVICE,ZE_EVENT_SCOPE_FLAG_DEVICE};
-            check115(zeEventCreate(v.pool,&ed,&v.produced[j]),"producer event");
+            ze_event_desc_t ed={ZE_STRUCTURE_TYPE_EVENT_DESC,nullptr,j%per_pool,ZE_EVENT_SCOPE_FLAG_DEVICE,ZE_EVENT_SCOPE_FLAG_DEVICE};
+            check115(zeEventCreate(j<per_pool?v.pool:v.second,&ed,&v.produced[j]),"producer event");
         }
     }
     if(use115) preflight115();
@@ -536,6 +548,7 @@ void finish115(long rid) {
 #else
         for(auto e:v.produced) check115(zeEventDestroy(e),"destroy event");
 #endif
+        if(v.second)check115(zeEventPoolDestroy(v.second),"215 release second pool");
         check115(zeEventPoolDestroy(v.pool),"destroy pool");
         v=Copy115{};
     }

@@ -7,13 +7,24 @@ struct alignas(64) Space170 {
     float *scores=nullptr;
     uint8_t *marks=nullptr;
     uint8_t *guard[3]{};
-    unsigned seen=0;
+    unsigned seen=0,stride=0;
 } space170[TILES]{};
 bool partial170=false;
 #ifdef OWN_LAB_SUFFIX195
 #include "extend195.inc"
 #endif
+#ifdef OWN_LAB_CONE235
+void bind170(int c,unsigned r,bool begin,int layers170=40) {
+    // Each index must be visited once, in order, within the dispatched
+    // prefix. Layers that do not run cannot touch the guarded score area.
+    if(layers170<cone235::full || layers170>40 || (layers170!=40 && (begin || !lane195.limit || !rule235)))
+        throw std::runtime_error("235 index coverage shape");
+    const unsigned expected170=unsigned(isrc_for(layers170-1)+1);
+    if(expected170<4 || expected170>8)throw std::runtime_error("235 index coverage count");
+#else
 void bind170(int c,unsigned r,bool begin) {
+    constexpr unsigned expected170=8;
+#endif
     auto &u=un37[c];
     auto &s=space170[c];
 #ifdef OWN_LAB_CAP183
@@ -22,22 +33,39 @@ void bind170(int c,unsigned r,bool begin) {
         lane195.limit ? valid195(r,!begin) :
 #endif
         span98.limit!=0;
+    // Only the 195 path may hold a full, aligned suffix tile. Short cold
+    // tails and the cold draft verification keep their original contract.
+    unsigned stride=tail170::ss;
+#ifdef OWN_LAB_SUFFIX218
+    const bool wide=lane195.limit && r==suffix195::align && suffix195::large218(begin195);
+    if(wide)stride=suffix195::stride218;
+#else
+    constexpr bool wide=false;
+#endif
     if(!safe76 || !own || borrowed95.limit || active36 || mt_heads ||
 #else
+    constexpr unsigned stride=tail170::ss;
+    constexpr bool wide=false;
     if(!safe76 || !span98.limit || borrowed95.limit || active36 || mt_heads ||
 #endif
        decode62[c].ready || u.bound || u.next || u.live ||
        !u.pool[1] || !u.pool[2] || u.pool[0]!=mx_stage[c] ||
        u.pool[1]==u.pool[0] || u.pool[1]==u.pool[2] || !qs[c].is_in_order() ||
-       !r || r>255 || !blm[c] || ixr_on || r>16*use148rows)
+       !r || (!wide && r>255) || !blm[c] || ixr_on || r>16*use148rows)
         throw std::runtime_error("170 native scratch lease");
-    const auto plan=tail170::scratch(r);
+    const auto plan=
+#ifdef OWN_LAB_SUFFIX218
+        wide ? tail170::extra218(r,stride) :
+#endif
+        tail170::scratch(r);
     const auto page=tail170::page;
-    if(plan.total>union36::cold*cold_bytes || row148!=tail170::ss)
+    if(plan.total>cap183::tail_pools*union36::cold*cold_bytes || row148!=tail170::ss ||
+       (cap183::long_enabled && u.pool[2]!=u.pool[1]+union36::cold*cold_bytes))
         throw std::runtime_error("170 native score range");
     uint8_t *const a=u.pool[1];
     if(begin) {
-        if(s.scores || s.marks || s.seen)throw std::runtime_error("170 stale lease");
+        if(s.scores || s.marks || s.seen || s.stride)throw std::runtime_error("170 stale lease");
+        s.stride=stride;
         s.guard[0]=a;
         s.scores=reinterpret_cast<float*>(a+page);
         s.guard[1]=a+plan.mid;
@@ -47,7 +75,7 @@ void bind170(int c,unsigned r,bool begin) {
             throw std::runtime_error("170 native score alignment");
         for(unsigned j=0;j<3;++j)qs[c].memset(s.guard[j],0x57+j,page);
     }else{
-        if(!s.scores || !s.marks || s.seen!=8 || s.guard[0]!=a ||
+        if(!s.scores || !s.marks || s.stride!=stride || s.seen!=expected170 || s.guard[0]!=a ||
            s.guard[1]!=a+plan.mid || s.guard[2]!=a+plan.total-page)
             throw std::runtime_error("170 native coverage");
         std::array<uint8_t,tail170::page> edge{};

@@ -14,27 +14,66 @@ struct alignas(64) Counts108 {
     uint64_t dp=0,shared=0,wire=0,decode=0;
 } count108[TILES];
 static constexpr size_t offset108=256ull<<20;
+#ifdef OWN_LAB_CAP183
+// On a full lease use a new key tail beyond all logical rows. Before
+// the DPAS guard sit either 8 prompt slots or 300 cached projections.
+static constexpr size_t offset215(unsigned limit) {
+    return cap183::large(limit)?(234ull<<20):offset108;
+}
+static constexpr size_t bytes108=size_t(dpas42::NG)*8*dpas42::K*sizeof(uint32_t);
+void geometry108(unsigned expected) {
+    auto l=arena83.get(0);
+    const size_t start_pos=cap183::scratch_start(l.limit), dpas=offset215(l.limit);
+    const size_t before=cap183::large(l.limit)?300:rows95(3);
+    if(!lab108() || !enabled98() || !pooled83 || !safe76 || !arena83.holds(l) ||
+       max_seq!=526336 || g.hd!=512 || l.begin || l.limit!=expected+kv83::Pool::page ||
+       l.limit+kv83::Pool::page>start_pos || parked98() || span98.limit || borrowed95.limit ||
+       size98+2*page95>=dpas || before*cold_bytes+2*page95>=dpas ||
+       dpas+bytes108+3*page95>(cap183::mirror_end(3,false)-start_pos)*1024ull)
+        throw std::runtime_error("108 exclusive scratch geometry");
+}
+void scratch108() {
+#ifdef OWN_LAB_C16_236
+    if(!idle236())throw std::runtime_error("236 block held at DPAS scratch");
+#endif
+    const auto limit=arena83.get(0).limit;
+    const size_t start_pos=cap183::scratch_start(limit), dpas=offset215(limit);
+    for(int c=0;c<8;++c){
+        if(!keys83[c][3] || scratch42[c] || error42[c] || !qs[c].is_in_order() ||
+           !packed_off85 || !input56[c] || !panel56[c])throw std::runtime_error("108 stale buffer");
+        auto p=reinterpret_cast<uint8_t*>(keys83[c][3])+start_pos*1024ull+dpas+page95;
+        if(reinterpret_cast<uintptr_t>(p)%page95)throw std::runtime_error("108 alignment");
+        scratch42[c]=reinterpret_cast<sycl::half*>(p);
+        error42[c]=reinterpret_cast<unsigned*>(p+bytes108+page95);
+        qs[c].memset(p-page95,0xa7,page95);
+        qs[c].memset(p+bytes108,0x39,page95);
+        qs[c].memset(error42[c],0,sizeof(unsigned));
+        auto &v=stats[c];
+        count108[c]={v.dp42,v.shared56_calls,v.wire85,0};
+    }
+}
+void arm108(long rid) {
+#ifdef OWN_LAB_PROFILE141
+    geometry108(serve184::active(serve184::fast).capacity);
+#else
+    geometry108(131072);
+#endif
+#else
+static constexpr size_t offset215(unsigned) { return offset108; }
 static constexpr size_t bytes108=size_t(dpas42::NG)*8*dpas42::K*sizeof(uint32_t);
 void arm108(long rid) {
     auto l=arena83.get(0);
     if(!lab108() || !enabled98() || !pooled83 || !safe76 || !arena83.holds(l) ||
 #ifdef OWN_LAB_PROFILE141
-#ifdef OWN_LAB_CAP183
-       max_seq!=526336 || g.hd!=512 || l.begin || l.limit!=serve184::active(serve184::fast).capacity+kv83::Pool::page ||
-#else
        max_seq!=526336 || g.hd!=512 || l.begin || l.limit!=132096+kv83::Pool::page ||
-#endif
 #else
        max_seq!=526336 || g.hd!=512 || l.begin || l.limit!=131072+kv83::Pool::page ||
 #endif
        l.limit+kv83::Pool::page>prefix95 || parked98() || span98.limit || borrowed95.limit ||
        size98+2*page95>=offset108 || rows95(3)*cold_bytes+2*page95>=offset108 ||
-#ifdef OWN_LAB_CAP183
-       offset108+bytes108+3*page95>(cap183::physical-prefix95)*1024ull)
-#else
        offset108+bytes108+3*page95>(max_seq-prefix95)*1024ull)
-#endif
         throw std::runtime_error("108 exclusive scratch geometry");
+#endif
     const char *path=std::getenv("OWN_EXACT108");
     if(!path || std::string(path).size()!=1 || *path<'0' || *path>'2')
         throw std::runtime_error("108 missing control");
@@ -126,6 +165,9 @@ void arm108(long rid) {
 #endif
 #endif
 #endif
+#ifdef OWN_LAB_CAP183
+    scratch108();
+#else
     for(int c=0;c<8;++c){
         if(!keys83[c][3] || scratch42[c] || error42[c] || !qs[c].is_in_order() ||
            !packed_off85 || !input56[c] || !panel56[c])throw std::runtime_error("108 stale buffer");
@@ -139,6 +181,7 @@ void arm108(long rid) {
         auto &v=stats[c];
         count108[c]={v.dp42,v.shared56_calls,v.wire85,0};
     }
+#endif
 }
 void finishCore170(long rid) {
 #ifdef OWN_LAB_BCS115
@@ -208,6 +251,7 @@ void cancel184(){
         check115(zeCommandListDestroy(v.copy),"184 abort list");
         for(unsigned j=0;j<allocated;j++)
             check115(zeEventDestroy(v.produced[j]),"184 abort event");
+        if(v.second)check115(zeEventPoolDestroy(v.second),"215 release second pool");
         check115(zeEventPoolDestroy(v.pool),"184 abort pool");
         v=Copy115{};
         hold168[c]=Hold168{};
@@ -257,6 +301,9 @@ void check184(){
         throw std::runtime_error("184 schedule mismatch");
     std::fprintf(stderr,"184 x1=1 owners=1 joined=1 dual=1 ff=1 early=1 post=%d weighted=1 cache=1\n",OWN_LAB_COLLAPSE182);
 }
+#ifdef OWN_LAB_BORROW217
+#include "resume217.inc"
+#endif
 #endif
 void snapshot108(long rid,const char *phase) {
     if(!std::strcmp(phase,"start"))return;

@@ -28,7 +28,7 @@ struct alignas(64) Token159 {
         constexpr int layers[]={2,8,14,20,24,28,32,36};
         if(c<0 || c>=8 || slot<0 || slot>=8 || unsigned(slot)!=next || layers[slot]!=L ||
 #ifdef OWN_LAB_CAP183
-           m<2 || m>8 || m%2 || p<4096 || p>long(cap183::lease) || p+long(m)>long(cap183::lease) ||
+           m<2 || m>8 || m%2 || p<4096 || p>long(cap183::verify) || p+long(m)>long(cap183::verify) ||
 #else
            m<2 || m>8 || m%2 || p<4096 || p>132096 || p+long(m)>132096 ||
 #endif

@@ -28,19 +28,83 @@ struct alignas(64) Decode62 {
     uint64_t batches=0, unique=0, hits=0, bypass=0;
 } decode62[TILES];
 
+#ifdef OWN_LAB_C16_236
+// C16: the plain decode cache with 15 of its regions in the k3 key rows. on236 is set on the scheduler thread after admission.
+// Existing entries change owner only after switch62 drains the queues. live236[c] is true exactly while card c's decode cache uses that block. Every mode that also uses the
+// key tails (borrowed cache, long layout, DPAS scratch, spans) starts from a cache that is switched out, so the
+// block is released in switch62 and those modes additionally refuse to start while any card still holds it.
+bool on236=false;
+bool live236[TILES]{};
+uint64_t entered236[TILES]{};
+bool idle236() const { for(int c=0;c<TILES;++c)if(live236[c])return false; return true; }
+bool usable236() const {
+    return on236 && cache93 && pooled83 && max_seq==cap183::logical && g.hd==512 && !borrowed95.limit &&
+           !span98.limit && !active36 && !request115 && !lane195.limit;
+}
+uint8_t *base236(int c) {
+    // Source-3 keys only. Never a position of any lease: the pool ends at cap183::logical today, and with the
+    // extension used as positions it would end at cap183::physical, two padding rows and a guard page below.
+    static_assert(cold_bytes==cache62::cache236::cold);
+    if(c<0 || c>=TILES || !keys83[c][3] || !pooled83 || max_seq!=cap183::logical || borrowed95.limit ||
+       span98.limit || active36 || request115 || scratch42[c] || error42[c])
+        throw std::runtime_error("236 tail ownership");
+    auto *p=reinterpret_cast<uint8_t*>(keys83[c][3])+cache62::cache236::first;
+    if(reinterpret_cast<uintptr_t>(p)%cache62::cache236::page)throw std::runtime_error("236 alignment");
+    return p;
+}
+void guard236(int c,bool fill) {
+    auto *p=base236(c);
+    const uint8_t tag=uint8_t(0xc1+13*c+7*(entered236[c]%17));
+    for(auto *q:{p-cache62::cache236::page,p+cache62::cache236::bytes}) {
+        if(fill)qs[c].memset(q,tag,cache62::cache236::page).wait_and_throw();
+        else {
+            uint8_t bytes[cache62::cache236::page];
+            qs[c].memcpy(bytes,q,sizeof bytes).wait_and_throw();
+            for(auto v:bytes)if(v!=tag)throw std::runtime_error("236 guard mismatch");
+        }
+    }
+}
+#endif
 void switch62(int c,bool decode) {
     auto &u=un37[c];
     if (u.live || u.bound || u.next || !qs[c].is_in_order() || !u.pool[1] || !u.pool[2])
         throw std::runtime_error("cache62 pool ownership");
     qs[c].wait_and_throw();
     upqs[c].wait_and_throw();
+#ifdef OWN_LAB_C16_236
+    // Leave: both guard pages of the tail block must be as written on entry. Then the block is nobody's.
+    if(live236[c]) { guard236(c,false); live236[c]=false; }
+#endif
     decode62[c]=Decode62{};
     for(auto &layer:decode62[c].layers)for(int tag:layer.tags)
         if(tag!=-1)throw std::runtime_error("cache95 stale tag");
     decode62[c].ready=decode;
+#ifdef OWN_LAB_C16_236
+    // Enter: only for the plain cache. With on236 clear this is one predictable branch and no device work.
+    if(decode && usable236()) { ++entered236[c]; live236[c]=true; guard236(c,true); }
+#endif
 }
 
 public:
+#ifdef OWN_LAB_C16_236
+// The three ordinary pools survive a switch between callers. The key slab is
+// used only while the matching cache entries are live. Closing the last
+// lease checks the guards before a new arm can reuse the same slab.
+void policy240(bool allow, bool reset) {
+    if(reset && !idle236()){
+        if(!joined198() || plain62()!=cache62::cache236::tag)
+            throw std::runtime_error("240 reset outside joined plain decode");
+        for(int c=0;c<8;++c)switch62(c,false);
+    }
+    on236=allow;
+}
+unsigned capacity240() const { return cache_mode(); }
+uint64_t cycles240() const {
+    for(int c=1;c<8;++c)if(entered236[c]!=entered236[0] || live236[c]!=live236[0])
+        throw std::runtime_error("240 incomplete transition");
+    return entered236[0]-unsigned(live236[0]);
+}
+#endif
 bool cache93=false;
 #ifdef OWN_LAB_MODES108
 #include "modes108.inc"
@@ -194,13 +258,22 @@ void snapshot93(long rid,const char *phase) {
                 rid,phase,c,int(fast_q8_1214),(unsigned long long)q8_rows1214[c]);
 }
 private:
+// The plain cache size is a property of the whole engine at a joined boundary: all cards enter and leave together.
+#ifdef OWN_LAB_C16_236
+unsigned plain62() const {
+    for(int c=1;c<TILES;++c)if(live236[c]!=live236[0])throw std::runtime_error("236 cards disagree");
+    return live236[0] ? cache62::cache236::tag : 12u;
+}
+#else
+static constexpr unsigned plain62() { return 12u; }
+#endif
 #ifdef OWN_LAB_CACHE163
-unsigned cache_mode() const { return cache163_active() ? cache163::tag : borrowed95.limit ? 32u : cache93 ? 12u : o.mixed72 ? 10u : o.cache71 ? 9u : 7u; }
+unsigned cache_mode() const { return cache163_active() ? (long215()?cache215::tag:cache163::tag) : borrowed95.limit ? 32u : cache93 ? plain62() : o.mixed72 ? 10u : o.cache71 ? 9u : 7u; }
 #else
 unsigned cache_mode() const { return borrowed95.limit ? 32u : cache93 ? 12u : o.mixed72 ? 10u : o.cache71 ? 9u : 7u; }
 #endif
 #ifdef OWN_LAB_CACHE163
-unsigned cache_capacity(unsigned layer) const { return cache163_active() ? cache163::capacity(layer) : borrowed95.limit ? 32u : cache93 ? 12u : o.mixed72 ? cache62::mixed_capacity(layer) : cache_mode(); }
+unsigned cache_capacity(unsigned layer) const { return cache163_active() ? (long215()?cache215::capacity(layer):cache163::capacity(layer)) : borrowed95.limit ? 32u : cache93 ? plain62() : o.mixed72 ? cache62::mixed_capacity(layer) : cache_mode(); }
 #else
 unsigned cache_capacity(unsigned layer) const { return borrowed95.limit ? 32u : cache93 ? 12u : o.mixed72 ? cache62::mixed_capacity(layer) : cache_mode(); }
 #endif
@@ -211,9 +284,18 @@ uint8_t *region62(int c,const cache62::Batch &b,unsigned part) {
     const auto [pool,row]=cache62::location(i,cache_mode());
 #ifdef OWN_LAB_CACHE163
     if(cache163_active() && pool>=3) {
-        if(!decode62[c].ready || row+cache_capacity(b.layer)>cache163::rows(pool))
+        if(!decode62[c].ready || row+cache_capacity(b.layer)>rows215(pool))
             throw std::runtime_error("163 tail row");
         return base163(c,pool)+size_t(row)*cold_bytes;
+    }
+#endif
+#ifdef OWN_LAB_C16_236
+    if(cache_mode()==cache62::cache236::tag) {
+        if(!live236[c] || !decode62[c].ready)throw std::runtime_error("236 region without the block");
+        if(pool==3) {
+            if(row+cache62::cache236::capacity>cache62::cache236::rows(3))throw std::runtime_error("236 tail row");
+            return base236(c)+size_t(row)*cold_bytes;
+        }
     }
 #endif
     if(pool>=3)return tail95(c,pool-3,row);
@@ -795,7 +877,14 @@ void mx_rows(int c, const ops41draft::RoutedMXFP4 &k, const uint8_t *w, const fl
         }
         ++(k.nsl==12 ? hits106[c].two : k.nsl==24 ? hits106[c].four : k.nsl==36 ? hits106[c].six : hits106[c].eight);
 #endif
-    } else if (o.q4_tile2 && k.nsl==256*6) {
+    } else if (o.q4_tile2 && (k.nsl==256*6
+#ifdef OWN_LAB_TILE220
+        || (k.nsl==128*6 && lane195.limit && partial170 && !active36 && !mt_heads)
+#ifdef OWN_LAB_RAGGED245
+        || (k.nsl%6==0 && grouped245(k.nsl/6))
+#endif
+#endif
+    )) {
         submit_grouped(q4group::RoutedMXFP4G2<8,true,2>{k.rows,k.cols,k.spt,k.xtok,k.per_slot_x},2);
         ++stats[c].tiled_calls;
     } else {

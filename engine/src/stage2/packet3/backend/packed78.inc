@@ -85,6 +85,9 @@ Result78 greedy78(int n,const int32_t *tokens,const std::vector<int32_t>& map,bo
         commit_block(1);
         ck1=fast;
     } else {
+#ifdef OWN_LAB_HEAD236
+        rows236(n);
+#endif
         packed78=n;
         mt_heads=true;
         skip_head=true;

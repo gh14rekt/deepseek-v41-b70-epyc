@@ -23,6 +23,53 @@ void inject79(int c) {
 }
 public:
 bool grouped86=false, partial86=false;
+#ifdef OWN_LAB_SAMPLE231
+private:
+// Every rank owns a disjoint vocabulary interval. Wait for all asynchronous
+// copies (including on failure) before reusing or freeing the host storage.
+// Only sampled owners read back logits, and no extra memory is allocated on GPU.
+std::vector<float> staging231, target231;
+void fetch231(bool single, unsigned first, unsigned rows) {
+    if (!rows || rows>8 || first+rows>MTX || (single && (first || rows!=1)) ||
+        o.tp!=8 || g.vocab!=129280)
+        throw std::runtime_error("231 row shape");
+    const size_t vocab=g.vocab;
+    staging231.resize(rows*vocab);
+    target231.resize(rows*vocab);
+    for (int c=0;c<8;++c) {
+        if (tv0[c]!=(c?tv1[c-1]:0) || tv1[c]<=tv0[c] || tv1[c]>g.vocab ||
+            (c==7 && tv1[c]!=g.vocab))
+            throw std::runtime_error("231 target partition");
+    }
+    try {
+        for(int c=0;c<8;++c) {
+            const size_t cols=tv1[c]-tv0[c];
+            const float *from=single ? tlog[c] : tlogm[c]+first*cols;
+            qs[c].memcpy(staging231.data()+size_t(tv0[c])*rows,from,cols*rows*sizeof(float));
+        }
+        for(int c=0;c<8;++c) {
+            qs[c].wait_and_throw();
+            const size_t cols=tv1[c]-tv0[c];
+            const float *base=staging231.data()+size_t(tv0[c])*rows;
+            for(unsigned j=0;j<rows;++j)
+                std::copy_n(base+j*cols,cols,target231.data()+j*vocab+tv0[c]);
+        }
+    } catch (...) {
+        for(int c=0;c<8;++c) try { qs[c].wait(); } catch (...) {}
+        throw;
+    }
+}
+public:
+int prompt231(sample231::Stream &sampler, int verifier_rows, int greedy) {
+    if(!safe76 || !sampler.enabled() || verifier_rows<0 || verifier_rows>8)
+        throw std::runtime_error("231 prompt fence");
+    // Aligned/retired wide prompts and CK1 produce a single head. A forced
+    // tail uses the last of the checked rows, not the last full block's head.
+    const bool single=!verifier_rows || (verifier_rows==1 && ck1 && o.dev_index);
+    fetch231(single,single?0:verifier_rows-1,1);
+    return sampler.sample(target231.data(),g.vocab,greedy);
+}
+#endif
 struct Round79 {
     int32_t tokens[8]{}, predictions[8]{};
     float confidence[8]{};
@@ -30,7 +77,11 @@ struct Round79 {
     int verified_width=0;
     uint64_t bytes=0, bypass=0, draft_ns=0;
 };
-Round79 spec79(int n,int width,const int *anchors,const std::vector<int32_t>& map,int eos,const unsigned *owners=nullptr,const int *limits=nullptr,bool solo57=false) {
+Round79 spec79(int n,int width,const int *anchors,const std::vector<int32_t>& map,int eos,const unsigned *owners=nullptr,const int *limits=nullptr,bool solo57=false
+#ifdef OWN_LAB_SAMPLE231
+    ,sample231::Stream *const *streams=nullptr
+#endif
+    ) {
     if(solo57 && (n!=1 || width!=8 || !limits || !o.live66))
         throw std::runtime_error("invalid solo57 shape");
     if(!safe76 || !o.dspark || (n<1 || n>4) || n>int(parked76.size()) ||
@@ -110,10 +161,18 @@ Round79 spec79(int n,int width,const int *anchors,const std::vector<int32_t>& ma
 #endif
 #ifdef OWN_LAB_DRAFT128
 #ifdef OWN_LAB_SHORT138
+#ifdef OWN_LAB_BORROW217
+        if(width217) {
+            if(!solo57 || owner79[0] || borrowed95.limit || request115)
+                throw std::runtime_error("217 adaptive owner");
+            width=narrow138(width,score,serve184::fast);
+            width=serve184::bounded185(width,pos,cap183::large(arena83.get(0).limit)?cap183::whole:cap183::lease);
+        }
+#endif
         if(solo57 && borrowed95.limit && lab108()){
             width=narrow138(width,score,request115);
 #ifdef OWN_LAB_SERVE184
-            width=serve184::bounded185(width,pos);
+            width=serve184::bounded185(width,pos,cap183::large(borrowed95.limit)?cap183::whole:cap183::lease);
 #endif
         }
 #else
@@ -151,13 +210,39 @@ Round79 spec79(int n,int width,const int *anchors,const std::vector<int32_t>& ma
         stride79=width;
         packed78=n*width;
     }
+#ifdef OWN_LAB_ROWS250
+    {
+        // Only the single owner target. Keep the packed, draft and prefill paths intact.
+        struct Guard250 {
+            std::atomic<unsigned>& scope;
+            bool active;
+            ~Guard250(){if(active)scope.store(0,std::memory_order_relaxed);}
+        } guard{verify250,n==1 && enable250};
+        if(guard.active)verify250.store(width,std::memory_order_relaxed);
+#endif
     decode_verify_tp(r.tokens,n*width,r.predictions);
+#ifdef OWN_LAB_ROWS250
+    }
+#endif
     packed78=0;
     stride79=1;
     for(int u=0;u<n;++u) {
         int base=u*width;
+#ifdef OWN_LAB_SAMPLE231
+        auto *sampler=streams ? streams[u] : nullptr;
+        if(sampler) fetch231(false,base,width);
+#endif
         for(int j=0;j<width;++j) {
             int i=base+j;
+#ifdef OWN_LAB_SAMPLE231
+            // A draft token can be kept only if the independent target draw
+            // agrees. The first disagreement is emitted as the next anchor.
+            // Never draw from a row conditioned on a rejected token.
+            if(sampler) {
+                const float *row=target231.data()+size_t(j)*g.vocab;
+                r.predictions[i]=sampler->sample(row,g.vocab,r.predictions[i]);
+            }
+#endif
             auto id=r.predictions[i];
             if(unsigned(id)>=map.size())throw std::runtime_error("spec79 invalid target");
             ++r.keep[u];

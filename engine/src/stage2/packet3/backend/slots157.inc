@@ -1,23 +1,35 @@
-// Exclusive prompt scratch. Keep the 8-slot stripe at its original address in
-// tail 3. Tails 1 and 2 can hold the remaining 3 and 4 slots respectively.
-// Tail 0, index tails, native slot 0 and DPAS are never used as slot storage.
+// The small lease borrows key stripes 3/4/8. At 512K only the private
+// extension may be used. Borrow 2/2/2/8 key slots and one index-3 slot.
+// The 8-slot stripe always precedes the separate DPAS guard.
 #if !defined(OWN_LAB_PROFILE141) || !defined(OWN_LAB_SCRATCH154) || !defined(OWN_LAB_KEEP150)
 #error slots157 requires the 1214 private lab layout
 #endif
 static constexpr size_t reclaimed157=7ull*(264*(5120*5+4+30)+5*512*256)*4;
-static constexpr int first157(int j) { return j==1?1:j==2?4:8; }
-static constexpr int count157(int j) { return j==1?3:j==2?4:8; }
-static constexpr int tail157(int s) { return s<4?1:s<8?2:3; }
-static constexpr size_t width157(int j) { return j==3?1024:512; }
+bool extended157() const { return cap183::large(span98.limit); }
+int first157(int j) const {
+    return extended157() ? (j==4?7:j==3?8:1+2*j) : (j==1?1:j==2?4:8);
+}
+int count157(int j) const {
+    return extended157() ? (j==4?1:j==3?8:2) : (j==1?3:j==2?4:8);
+}
+int tail157(int s) const {
+    return extended157() ? (s==7?4:s>=8?3:(s-1)/2) : (s<4?1:s<8?2:3);
+}
+static constexpr size_t width157(int j) { return j==4?256:j==3?1024:512; }
 long long startNs157=0;
 std::vector<const void*> before157[TILES];
 uint8_t *base157(int c, int j) {
-    if(j<1 || j>3 || c<0 || c>=8 || !pooled83 || max_seq!=526336 || g.hd!=512 ||
-       !arena83.holds(span98) || span98.begin || span98.limit+kv83::Pool::page>prefix95 ||
-       !keys83[c][j] || count157(j)*stride98+2*page95>(cap183::physical-prefix95)*width157(j) ||
-       (j==3 && count157(j)*stride98+2*page95>=offset108))
-        throw std::runtime_error("157 key tail extent");
-    auto p=reinterpret_cast<uint8_t*>(keys83[c][j])+prefix95*width157(j)+page95;
+    const size_t start=cap183::scratch_start(span98.limit);
+    if(j<(extended157()?0:1) || j>(extended157()?4:3) || c<0 || c>=8 || !pooled83 || max_seq!=526336 || g.hd!=512 ||
+       !arena83.holds(span98) || span98.begin || span98.limit+kv83::Pool::page>start)
+        throw std::runtime_error("157 unowned stripe");
+    auto src = j==4 ? indexes83[c][3] : keys83[c][j];
+    const size_t stop=cap183::mirror_end(j==4?3:j,j==4);
+    if(!src || (j==4 && src!=ik_mirror[c][3]) || (j!=4 && src!=ckv_mirror[c][j]) ||
+       stop<start || count157(j)*stride98+2*page95>(stop-start)*width157(j) ||
+       (j==3 && count157(j)*stride98+2*page95>=offset215(span98.limit)))
+        throw std::runtime_error("157 stripe extent");
+    auto p=reinterpret_cast<uint8_t*>(src)+start*width157(j)+page95;
     if(reinterpret_cast<uintptr_t>(p)%page95)throw std::runtime_error("157 alignment");
     return p;
 }
@@ -35,7 +47,7 @@ void boundary157(bool init) {
         auto &v=copy115[c];
         if(v.issued!=v.joined || (init && v.issued))throw std::runtime_error("157 active exchange");
         if(v.copy)check115(zeCommandListHostSynchronize(v.copy,5000000000ull),"157 exchange drain");
-        for(int j=1;j<=3;++j) {
+        for(int j=extended157()?0:1;j<=(extended157()?4:3);++j) {
             auto p=base157(c,j);
             if(init)qs[c].memset(p,0,count157(j)*stride98);
             for(int i=0;i<=count157(j);++i){
@@ -65,9 +77,12 @@ std::vector<const void*> native157(int c){
     for(int k=0;k<8;++k)out.push_back(cidxm[c][k]);
     for(auto edge:scratch154[c].edge)out.push_back(edge);
     for(auto &t:scm[c])out.insert(out.end(),{t.cur_pre,t.xn,t.prob,t.post_f,t.pre_f,t.comb_f,t.ids,t.score,t.cand});
-    for(int j=0;j<4;++j){
-        auto start=reinterpret_cast<uintptr_t>(keys83[c][j])+prefix95*width157(j);
-        for(auto p:out)if(reinterpret_cast<uintptr_t>(p)-start < (cap183::physical-prefix95)*width157(j))
+    const size_t pos157=cap183::scratch_start(span98.limit);
+    for(int j=0;j<=(extended157()?4:3);++j){
+        auto src=j==4 ? indexes83[c][3] : keys83[c][j];
+        const size_t stop=cap183::mirror_end(j==4?3:j,j==4);
+        const auto start=reinterpret_cast<uintptr_t>(src)+pos157*width157(j);
+        for(auto p:out)if(reinterpret_cast<uintptr_t>(p)-start < (stop-pos157)*width157(j))
             throw std::runtime_error("157 native tail alias");
     }
     return out;
