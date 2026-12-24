@@ -116,6 +116,9 @@
 #include "retention174.hpp"
 #endif
 #include "kv83.hpp"
+#ifdef OWN_LAB_SHELF260
+#include "pool260.hpp"
+#endif
 #include "gate88.hpp"
 #undef TP8_Q_LOCK
 #include <sycl/ext/intel/experimental/grf_size_properties.hpp>

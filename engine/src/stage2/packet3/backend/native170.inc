@@ -8,7 +8,14 @@ struct alignas(64) Space170 {
     uint8_t *marks=nullptr;
     uint8_t *guard[3]{};
     unsigned seen=0,stride=0;
+#ifdef OWN_LAB_SPLIT260
+    bool halves=false;
+#endif
 } space170[TILES]{};
+#ifdef OWN_LAB_SPLIT260
+// Set only by the boot proof: use the split layout at any wide position.
+bool force260=false;
+#endif
 bool partial170=false;
 #ifdef OWN_LAB_SUFFIX195
 #include "extend195.inc"
@@ -39,6 +46,10 @@ void bind170(int c,unsigned r,bool begin) {
 #ifdef OWN_LAB_SUFFIX218
     const bool wide=lane195.limit && r==suffix195::align && suffix195::large218(begin195);
     if(wide)stride=suffix195::stride218;
+#ifdef OWN_LAB_SPLIT260
+    const bool halves=wide && suffix195::split260(begin195,force260);
+    if(halves)stride=suffix195::stride260;
+#endif
 #else
     constexpr bool wide=false;
 #endif
@@ -55,6 +66,9 @@ void bind170(int c,unsigned r,bool begin) {
         throw std::runtime_error("170 native scratch lease");
     const auto plan=
 #ifdef OWN_LAB_SUFFIX218
+#ifdef OWN_LAB_SPLIT260
+        halves ? tail170::halves260(r,stride) :
+#endif
         wide ? tail170::extra218(r,stride) :
 #endif
         tail170::scratch(r);
@@ -66,6 +80,9 @@ void bind170(int c,unsigned r,bool begin) {
     if(begin) {
         if(s.scores || s.marks || s.seen || s.stride)throw std::runtime_error("170 stale lease");
         s.stride=stride;
+#ifdef OWN_LAB_SPLIT260
+        s.halves=halves;
+#endif
         s.guard[0]=a;
         s.scores=reinterpret_cast<float*>(a+page);
         s.guard[1]=a+plan.mid;
@@ -75,7 +92,11 @@ void bind170(int c,unsigned r,bool begin) {
             throw std::runtime_error("170 native score alignment");
         for(unsigned j=0;j<3;++j)qs[c].memset(s.guard[j],0x57+j,page);
     }else{
-        if(!s.scores || !s.marks || s.stride!=stride || s.seen!=expected170 || s.guard[0]!=a ||
+        if(!s.scores || !s.marks || s.stride!=stride ||
+#ifdef OWN_LAB_SPLIT260
+           s.halves!=halves ||
+#endif
+           s.seen!=expected170 || s.guard[0]!=a ||
            s.guard[1]!=a+plan.mid || s.guard[2]!=a+plan.total-page)
             throw std::runtime_error("170 native coverage");
         std::array<uint8_t,tail170::page> edge{};

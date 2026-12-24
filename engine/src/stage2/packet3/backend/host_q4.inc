@@ -587,6 +587,18 @@ template <class T> T *transfer_buffer(int c,size_t n) {
     owned[c].push_back(p);
     return p;
 }
+#ifdef OWN_LAB_SHELF260
+// Ordinary memory, never mapped by a card: pinning the whole pool grew the
+// memory use of a card past its limit. Touch it here, not under a request.
+uint8_t *grab260(size_t n) {
+    // No huge page advice: with a full page cache it stalls in compaction.
+    void *p=mmap(nullptr,n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+    if(p==MAP_FAILED)throw std::bad_alloc();
+    std::memset(p,0,n);
+    return static_cast<uint8_t*>(p);
+}
+uint8_t *stage260(int c,size_t n) { return transfer_buffer<uint8_t>(c,n); }
+#endif
 // Immutable complement of the fixed device bank. One allocation per
 // projection per layer, released by the regular owned[c] teardown.
 struct ColdRows {

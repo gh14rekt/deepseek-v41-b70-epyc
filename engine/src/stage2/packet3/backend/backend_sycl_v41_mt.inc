@@ -1995,7 +1995,13 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
             span98.limit && M==int(serve184::active(request115).tail(unsigned(pos)).count);
 #ifdef OWN_LAB_SUFFIX218
         const bool extra218=lane195.limit && M==int(suffix195::align) && suffix195::large218(begin195);
+#ifdef OWN_LAB_SPLIT260
+        if(v.halves!=(extra218 && suffix195::split260(begin195,force260)))
+            throw std::runtime_error("260 split state");
+        if(v.stride!=(v.halves?suffix195::stride260:extra218?suffix195::stride218:row148) || pos+M+64>long(v.stride))
+#else
         if(v.stride!=(extra218?suffix195::stride218:row148) || pos+M+64>long(v.stride))
+#endif
             throw std::runtime_error("218 native scratch extent");
 #else
         constexpr bool extra218=false;
@@ -2133,7 +2139,14 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
 #endif
 #ifdef OWN_LAB_TAIL170
         if(nativeTail) {
-            if(u0 || un!=unsigned(M) || ms || sx || rb || offset154 || SS!=space170[c].stride || cs154!=SS)
+#ifdef OWN_LAB_SPLIT260
+            const bool half=space170[c].halves;
+            if((half ? (M!=int(suffix195::align) || un!=suffix195::half260 || u0%un || u0>=unsigned(M)) :
+                       (u0 || un!=unsigned(M))) || ms ||
+#else
+            if(u0 || un!=unsigned(M) || ms ||
+#endif
+               sx || rb || offset154 || SS!=space170[c].stride || cs154!=SS)
                 throw std::runtime_error("170 native score dispatch");
         } else
 #endif
@@ -2147,7 +2160,13 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
 #ifdef OWN_LAB_TOKEN159
         // Every rank needs only its first scratch row. During dual proof
         // retain the unmodified reference state for every token on every rank.
-        uint8_t *const cnd=(one159 && dual159) ? marks159(c) : rcd+offset154;
+#ifdef OWN_LAB_SPLIT260
+        // Only the split tile calls with a second group. Scores restart.
+        const size_t skip260=nativeTail ? u0 : 0;
+#else
+        constexpr size_t skip260=0;
+#endif
+        uint8_t *const cnd=(one159 && dual159) ? marks159(c) : rcd+offset154+skip260*CS;
 #else
         uint8_t *const cnd=rcd+offset154;
 #endif
@@ -2160,7 +2179,7 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
         uint8_t *const cnd=rcd+row*CS;
 #endif
 #ifdef OWN_LAB_TOKEN159
-        int32_t *const bl0=(one159 && dual159) ? blocks159(c) : blh+row*block148;
+        int32_t *const bl0=(one159 && dual159) ? blocks159(c) : blh+(row+skip260)*block148;
 #else
         int32_t *const bl0=blh+row*block148;
 #endif
@@ -2522,6 +2541,12 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
 #endif
     if (!split) { // every token (as always)
         qrows(0, (unsigned)M, b.qi, b.wv);
+#ifdef OWN_LAB_SPLIT260
+        if(nativeTail && space170[c].halves)
+            for(unsigned u=0;u<unsigned(M);u+=suffix195::half260)
+                score_sel(u,suffix195::half260,b.qi,b.wv,cix);
+        else
+#endif
         score_sel(0, (unsigned)M, b.qi, b.wv, cix);
 #ifdef OWN_LAB_INDEX147
         if(!c && request115==710 && active146() && pos==3840 && L==20){

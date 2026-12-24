@@ -51,6 +51,9 @@ struct Live86 {
         bool progress207=false;
         std::chrono::steady_clock::time_point next207{};
 #endif
+#ifdef OWN_LAB_SHELF260
+        uint64_t space260=0;      // workspace that produced this history, 0 when unknown
+#endif
     } slots[4];
     Model &be;
     const std::vector<int32_t>& map;
@@ -326,6 +329,18 @@ struct Live86 {
         std::string op,extra;
         long rid=0;
         if(!(in>>op>>rid) || rid<=0)throw std::runtime_error("invalid worker framing");
+#ifdef OWN_LAB_SHELF260
+        // W <rid> <owner> <space>. Names the workspace of this owner's next
+        // request. The adapter sends it while it holds the owner's lock, so a
+        // queued request of the same owner always replays under its own name.
+        if(op=="W") {
+            unsigned owner=4;
+            uint64_t space=0;
+            if(!(in>>owner>>space) || owner>=4 || (in>>extra))throw std::runtime_error("invalid workspace frame");
+            spaces260[owner]=space;
+            return;
+        }
+#endif
         if(op=="C") {
             for(auto it=deferred184.begin();it!=deferred184.end();++it)if(it->first==rid){
 #ifdef OWN_LAB_PARK198
@@ -422,13 +437,22 @@ struct Live86 {
             catch(const std::exception&) { return error("sampling_unavailable"); }
         }
 #endif
+#ifdef OWN_LAB_SHELF260
+        q.space260=spaces260[ext];
+        stale260=false;
+        if(!required223 && !lab93 && (!checking195 || proofing260))adopt260(u,q);
+#endif
         // Exact extension only. Re-evaluate the pending last token, never
         // truncate compressed KV or trust a client-provided prefix length.
         auto &old=slots[u].held;
 #ifdef OWN_LAB_TUNE233
         if(!busy && !checking195)mode233();
 #endif
-        const bool same=!lab93 && slots[u].client185==q.client185 && !old.empty() &&
+        const bool same=!lab93 && slots[u].client185==q.client185 &&
+#ifdef OWN_LAB_SHELF260
+            slots[u].space260==q.space260 &&
+#endif
+            !old.empty() &&
             old.size()<q.input.size() && std::equal(old.begin(),old.end(),q.input.begin());
         bool extending=same && serve184::fits185(slots[u].cap,n,q.left);
 #ifdef OWN_LAB_PARK198
@@ -487,7 +511,7 @@ struct Live86 {
             || slots[u].cap==int(serve184::shared234)
 #endif
            ) && !slots[u].host198 &&
-           deferred184.empty() && size_t(n)-old.size()<=old.size()/16){
+           deferred184.empty() && near260(old.size(),size_t(n))){
             const auto prior=be.layout195();
             const auto lease=prior[u];
             if(!lease.begin && lease.limit==unsigned(slots[u].cap)+kv83::Pool::page &&
@@ -517,7 +541,7 @@ struct Live86 {
         // carry216 above stays the cheaper path when the lease is at offset zero and alone.
         if(same && !extending && !busy && !lab93 && (!checking195 || proofing239) && q.client185==int(cap183::whole) &&
            slots[u].cap<int(cap183::whole) && deferred184.empty() && !old.empty() &&
-           size_t(n)-old.size()<=old.size()/16 && serve184::fits185(cap183::whole,n,q.left) &&
+           near260(old.size(),size_t(n)) && serve184::fits185(cap183::whole,n,q.left) &&
            be.preview198(u,cap183::whole,0)>=0){
             auto &s=slots[u];
             const bool parked239=bool(s.host198);
@@ -533,10 +557,16 @@ struct Live86 {
                     std::chrono::steady_clock::now()-start239).count();
                 auto &snap=s.host198;
                 check(snap && !snap.data.empty(),"239 test snapshot");
+#ifdef OWN_LAB_SHELF260
+                snap.data.misreport(-1);
+                check(!be.retarget198(snap,cap183::whole),"239 accepted incomplete record");
+                snap.data.misreport(1);
+#else
                 const auto saved=snap.data.back();
                 snap.data.pop_back();
                 check(!be.retarget198(snap,cap183::whole),"239 accepted incomplete record");
                 snap.data.push_back(saved);
+#endif
                 if(!parked239){
                     bool stale=false;
                     try { (void)be.transfer198(snap,ext,u,s.cap,s.held,map,true); }
@@ -575,8 +605,29 @@ struct Live86 {
             }
 #endif
             q.held=std::move(old);
+#ifdef OWN_LAB_SHELF260
+            // A conversation restored into another lane, alone on the cards,
+            // moves to lane zero and gets the larger verifier cache again.
+            if(u && !busy && !lab93 && (!checking195 || proofing260) && solo57 && q.left>=128 &&
+               q.used>=4096 && deferred184.empty() && be.relabel260(unsigned(u))) {
+                std::swap(slots[0],slots[u]);
+                std::swap(policy.rate[0],policy.rate[u]);
+                for(int i=0;i<4;i++)if(lane184[i]==0){
+                    std::swap(lane184[ext],lane184[i]);break;
+                }
+                u=lane184[ext];
+                check(!u,"260 owner remap");
+                if(!checking195)std::fprintf(stderr,"relabel260 held=%zu\n",size_t(q.used));
+            }
+#endif
 #ifdef OWN_LAB_BORROW217
-            q.eligible217=!u && !busy && !lab93 && !checking195 && solo57 &&
+            q.eligible217=!u && !busy && !lab93 &&
+#ifdef OWN_LAB_SHELF260
+                (!checking195 || proofing260) &&
+#else
+                !checking195 &&
+#endif
+                solo57 &&
                 q.left>=128 && q.used>=4096 && deferred184.empty();
 #endif
         } else {
@@ -632,7 +683,11 @@ struct Live86 {
             // Park once, even across consecutive exclusive prompts. A fresh
             // request supersedes only its own previous prefix. Swap host
             // records with logical owners and leave device pointers in place.
+#ifdef OWN_LAB_SHELF260
+            stash260(unsigned(u));
+#else
             slots[u]=Slot{};
+#endif
             for(int i=0;i<4;i++)if(i!=u)save198(i,u);
             be.discard184();
             if(u){
@@ -926,8 +981,13 @@ struct Live86 {
                        s.visits195,s.steps195,(unsigned long long)s.native_ns195);
 #endif
 #ifdef OWN_LAB_BORROW217
-            if(s.eligible217 && !s.fixed88 && !s.wide98 && !s.tail95 && !u &&
-               solo && !checking195 && deferred184.empty())resume217(s);
+            if(s.eligible217 && !s.fixed88 && !s.wide98 && !s.tail95 && !u && solo &&
+#ifdef OWN_LAB_SHELF260
+               (!checking195 || proofing260) &&
+#else
+               !checking195 &&
+#endif
+               deferred184.empty())resume217(s);
 #endif
             emit(s,&next,1);
         }
@@ -1155,6 +1215,15 @@ struct Live86 {
         be.trace_on=false;
         be.ck1=false; // use the multi-token target even for a one-row tail
         be.init76(4,true);
+#ifdef OWN_LAB_SHELF260
+        {
+            const auto start=std::chrono::steady_clock::now();
+            total198=be.init260(OWN_LAB_SHELF260*(size_t(1)<<30));
+            std::fprintf(stderr,"shelf260 pool_gib=%.1f ms=%lld\n",double(total198)/(1<<30),
+                (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now()-start).count());
+        }
+#endif
         be.grouped86=mode!="base";
         be.partial86=solo57 || mode=="partial" || mode=="auto";
         boot184();
@@ -1259,11 +1328,17 @@ struct Live86 {
         std::fprintf(stderr,"service238 shared=1 cone=1 narrow=%d elastic=1 head=1\n",int(narrow235));
         std::fprintf(stderr,"service244 cache=1 short=1 blend=0 tail=1 attention=1\n");
 #endif
+#ifdef OWN_LAB_SHELF260
+        proof260();
+#endif
         std::string ready="@@READY proto=1 slots=4 maxctx="+std::to_string(limit)+" eos="+std::to_string(eos);
 #ifdef OWN_LAB_PARK198
         if(limit==524288)ready+=" progress=1 conditional=1";
 #ifdef OWN_LAB_ELASTIC234
         if(limit==524288)ready+=" elastic234=1";
+#ifdef OWN_LAB_SHELF260
+        if(limit==524288)ready+=" spaces=1";
+#endif
 #endif
 #endif
         send(ready);

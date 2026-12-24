@@ -66,6 +66,14 @@ inline Space extra218(unsigned r,size_t stride) {
         throw std::runtime_error("218 extended scratch");
     return {page+4*stride*r,3*page+5*stride*r};
 }
+#ifdef OWN_LAB_SPLIT260
+// Scores of one half, marks of the whole tile.
+inline Space halves260(unsigned r,size_t stride) {
+    if(r!=256 || stride%64 || stride>ss || stride<=64)
+        throw std::runtime_error("260 split scratch");
+    return {page+4*stride*(r/2),3*page+(4*(r/2)+r)*stride};
+}
+#endif
 #endif
 inline Space scratch(unsigned r) {
     if(!r || r>255)throw std::runtime_error("170 scratch rows");

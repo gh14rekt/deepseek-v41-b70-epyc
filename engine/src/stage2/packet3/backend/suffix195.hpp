@@ -19,6 +19,12 @@ constexpr unsigned quantum=align, minimum=512, extent=2*block;
 // Combine two aligned visits only while both index slabs with canaries
 // fit in the two inactive pools. The control/verifier suffix never moves.
 constexpr unsigned ceiling218=293632,stride218=ceiling218+64;
+#ifdef OWN_LAB_SPLIT260
+// Beyond that point the scores of 256 rows no longer fit. Score and select
+// two groups of 128 rows, one after the other, through one score slab. The
+// candidate marks of all 256 rows stay resident from L20 to the last layer.
+constexpr unsigned half260=block,ceiling260=489472,stride260=ceiling260+64;
+#endif
 #ifdef OWN_LAB_SMALL228
 #ifndef OWN_LAB_TILE220
 #error 228 requires the aligned 128 and 256 suffix kernels
@@ -52,12 +58,21 @@ constexpr bool large218(size_t at) {
     static_assert(cap183::long_enabled && align==2*block && ceiling218%align==0);
     static_assert(stride218%64==0 &&
         3*4096ull+5ull*stride218*align<=cap183::tail_pools*240ull*783360);
+#ifdef OWN_LAB_SPLIT260
+    static_assert(ceiling260%align==0 && ceiling260>ceiling218 && ceiling260<=cap183::prompt && stride260%64==0 &&
+        3*4096ull+(4ull*half260+align)*stride260<=cap183::tail_pools*240ull*783360);
+    return native_at(at) && at<=ceiling260-align && at%align==0;
+#else
     return native_at(at) && at<=ceiling218-align && at%align==0;
+#endif
 #else
     (void)at;
     return false;
 #endif
 }
+#ifdef OWN_LAB_SPLIT260
+constexpr bool split260(size_t at,bool force=false) { return large218(at) && (force || at>ceiling218-align); }
+#endif
 constexpr unsigned width(size_t at,size_t n) {
     return large218(at) && n>at+align ? align:block;
 }

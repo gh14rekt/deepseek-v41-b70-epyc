@@ -33,6 +33,14 @@ public:
         leases[l.owner]={};
         return true;
     }
+    // Move a lease to an unused owner index. Same place, same generation.
+    bool rename260(unsigned from,unsigned to) {
+        if(from>=leases.size() || to>=leases.size() || from==to || !leases[from].limit || leases[to].limit)return false;
+        leases[to]=leases[from];
+        leases[to].owner=to;
+        leases[from]={};
+        return true;
+    }
     // Reserve prompt, output and speculative tail before accepting work.
     // Atomic after a successful fence. Failed growth leaves old state live.
     Lease reserve(unsigned owner,unsigned input,unsigned output,unsigned margin=8) {

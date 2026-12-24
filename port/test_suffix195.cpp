@@ -5,6 +5,11 @@
 #include <algorithm>
 #include <iostream>
 using namespace suffix195;
+#ifdef OWN_LAB_SPLIT260
+static constexpr size_t top=ceiling260;
+#elif defined(OWN_LAB_SUFFIX218)
+static constexpr size_t top=ceiling218;
+#endif
 static unsigned run(size_t a,size_t b,unsigned cap,bool one) {
     Plan p=plan(a,b,cap,one);
     if(!p) return 0;
@@ -17,7 +22,7 @@ static unsigned run(size_t a,size_t b,unsigned cap,bool one) {
         if(p.contains(at)){
             assert(at%128==0 && at+128<b);
             const auto rows=width(at,b);
-            assert(rows==block || (rows==256 && at%256==0 && at+rows<=ceiling218));
+            assert(rows==block || (rows==256 && at%256==0 && at+rows<=top));
             assert(at+rows<b && at+rows<=p.end);
             at+=rows; ++visits;
         }else{
@@ -101,7 +106,16 @@ int main(){
     size_t probes=0,visits=0;
 #ifdef OWN_LAB_SUFFIX218
     static_assert(width(4096,4352)==128 && width(4096,4353)==256);
-    static_assert(width(4224,4600)==128 && width(ceiling218,ceiling218+512)==128);
+    static_assert(width(4224,4600)==128);
+#ifdef OWN_LAB_SPLIT260
+    // Above the old ceiling: two 128-row halves in one 256-row tile, up to the new one.
+    static_assert(width(ceiling218,ceiling218+512)==256 && split260(ceiling218) && !split260(ceiling218-256));
+    static_assert(split260(4352,true) && !split260(4224,true));
+    static_assert(width(ceiling260-256,ceiling260+512)==256 && width(ceiling260,ceiling260+512)==128);
+    static_assert(!split260(ceiling260) && !split260(ceiling260,true));
+#else
+    static_assert(width(ceiling218,ceiling218+512)==128);
+#endif
     static_assert(width(ceiling218-256,ceiling218+128)==256);
     static_assert(!large218(~size_t(0)));
 #ifdef OWN_LAB_TILE220
@@ -113,7 +127,12 @@ int main(){
     static_assert(plan(4096,4353,65536,true).visits()==1);
     static_assert(plan(4097,4353,65536,true).visits()==1);
 #endif
+#ifdef OWN_LAB_SPLIT260
+    assert(run(ceiling218-512,ceiling218+513,524288,true)==4);
+    assert(run(ceiling260-512,ceiling260+513,524288,true)==6);
+#else
     assert(run(ceiling218-512,ceiling218+513,524288,true)==6);
+#endif
     assert(run(ceiling218-513,ceiling218+128,524288,true)==2);
 #endif
     for(unsigned cap:{65536u,131072u,262144u,cap183::lease,524288u}) {

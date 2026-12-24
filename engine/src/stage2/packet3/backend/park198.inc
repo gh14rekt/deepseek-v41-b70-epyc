@@ -4,13 +4,20 @@
 // as for a failed bind76. Never advertise reuse before the final fence.
 public:
 struct Store198 {
+#ifdef OWN_LAB_SHELF260
+    pool260::Blob data;
+#else
     std::vector<unsigned char> data;
+#endif
     std::vector<int64_t> ids;
     uint64_t generation=0;
     unsigned owner=4,cap=0;
     explicit operator bool() const { return generation!=0; }
     size_t size198() const { return data.size()+ids.size()*sizeof(int64_t); }
 };
+#ifdef OWN_LAB_SHELF260
+#include "shelf260.inc"
+#endif
 private:
 static constexpr size_t budget198=14ull<<30; // per owner, four owners at most
 bool joined198() const {
@@ -34,6 +41,90 @@ size_t bytes198(unsigned n) const {
 }
 // Serialize the Sequence76 state in a fixed order. Only published mirror
 // rows and two lookahead rows are part of the transfer. Never copy a guard.
+#ifdef OWN_LAB_SHELF260
+// One thread per card. A record's chunk crosses the bus as one pinned chunk;
+// while the card moves one, the thread copies the other.
+void rank260(Store198 &s,unsigned n,bool upload,int c){
+    struct Piece{uint8_t *p;size_t bytes;};
+    std::vector<Piece> all;
+    size_t total=0;
+    auto move=[&](auto *p,size_t units){
+        if(!p)throw std::runtime_error("198 transfer extent");
+        all.push_back({reinterpret_cast<uint8_t*>(p),units*sizeof(*p)});
+        total+=all.back().bytes;
+    };
+    for(unsigned j=0;j<4;++j) {
+        const size_t rows=rows198(n,j);
+        if(upload)tlen[c][j]=long(rows);
+        else if(tlen[c][j]!=long(rows))throw std::runtime_error("198 publication");
+        move(ckv_mirror[c][j],(rows+2)*512);
+        move(ik_mirror[c][j],(rows+2)*128);
+    }
+    for(int j=0;j<40;++j)move(ring[c][j],(128+MTX)*512);
+    for(int j=0;j<DR_STAGES;++j)move(dring[c][j],(DR_WIN+MTX)*512);
+    move(streams[c],4ull*g.h);
+    move(sc[c].kv_state,8*512);
+    move(sc[c].score_state,8*512);
+    if(total!=s.data.rank() || !staging260[c][0] || !staging260[c][1])
+        throw std::runtime_error("198 snapshot extent");
+    using Event=decltype(qs[c].memcpy(all[0].p,all[0].p,size_t(1)));
+    Event last[2];
+    size_t piece=0,inside=0;
+    // Queue the device side of one chunk. The queue is in order.
+    auto submit=[&](uint8_t *pinned,size_t left,Event &ev){
+        while(left){
+            auto &x=all.at(piece);
+            const size_t k=std::min(left,x.bytes-inside);
+            ev=upload?qs[c].memcpy(x.p+inside,pinned,k):qs[c].memcpy(pinned,x.p+inside,k);
+            pinned+=k;left-=k;inside+=k;
+            if(inside==x.bytes){++piece;inside=0;}
+        }
+    };
+    auto store=[&](size_t k){
+        size_t run=0;
+        auto *to=s.data.at(unsigned(c),k*pool260::chunk,run);
+        last[k%2].wait_and_throw();
+        std::memcpy(to,staging260[c][k%2],run);
+    };
+    const size_t chunks=pool260::Pool::need(total);
+    for(size_t k=0;k<chunks;++k){
+        size_t run=0;
+        auto *host=s.data.at(unsigned(c),k*pool260::chunk,run);
+        if(upload){
+            if(k>1)last[k%2].wait_and_throw();
+            std::memcpy(staging260[c][k%2],host,run);
+            submit(staging260[c][k%2],run,last[k%2]);
+        }else{
+            submit(staging260[c][k%2],run,last[k%2]);
+            if(k)store(k-1);
+        }
+    }
+    if(!upload)store(chunks-1);
+    if(piece!=all.size() || inside)throw std::runtime_error("198 snapshot extent");
+}
+void copy198(Store198 &s,unsigned n,bool upload){
+    if(s.data.rank()*TILES!=s.data.size())throw std::runtime_error("198 snapshot extent");
+    std::exception_ptr errors[TILES]{};
+    std::vector<std::thread> threads;
+    threads.reserve(TILES);
+    try {
+        for(int c=0;c<TILES;++c)threads.emplace_back([&,c]{
+            try { unpin260();rank260(s,n,upload,c); } catch(...) { errors[c]=std::current_exception(); }
+        });
+    } catch(...) {
+        for(auto &t:threads)t.join();
+        for(int c=0;c<TILES;++c)try {qs[c].wait();}catch(...){}
+        throw;
+    }
+    for(auto &t:threads)t.join();
+    for(auto &e:errors)if(e){
+        // The staging must outlive every submitted DMA, even after an error.
+        for(int c=0;c<TILES;++c)try {qs[c].wait();}catch(...){}
+        std::rethrow_exception(e);
+    }
+    for(int c=0;c<TILES;++c)qs[c].wait_and_throw();
+}
+#else
 void copy198(Store198 &s,unsigned n,bool upload){
     size_t off=0;
     try {
@@ -69,6 +160,7 @@ void copy198(Store198 &s,unsigned n,bool upload){
     }
     if(off!=s.data.size())throw std::runtime_error("198 snapshot extent");
 }
+#endif
 public:
 // An idle sequence with an inconsistent logical extent is a cache miss.
 // Check before rebinding it, allocating host pages or submitting any DMA.
@@ -152,7 +244,11 @@ bool transfer198(Store198 &s,unsigned owner,unsigned u,unsigned cap,
         if(!s.ids.empty() || !s.data.empty())throw std::runtime_error("198 dirty snapshot");
         const auto start=std::chrono::steady_clock::now();
         try{
+#ifdef OWN_LAB_SHELF260
+            if(!s.data.take(park260,bytes)){s=Store198{};return false;}
+#else
             s.data.resize(bytes);
+#endif
             s.ids.resize(n);
         }catch(const std::bad_alloc &){
             s=Store198{};

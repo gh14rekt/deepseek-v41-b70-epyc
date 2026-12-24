@@ -10,11 +10,26 @@
 #include <stdexcept>
 #include <vector>
 #include "kv83.hpp"
+#ifdef OWN_LAB_SHELF260
+#include <thread>
+#include <pthread.h>
+#include <sched.h>
+#include <unistd.h>
+#include <iterator>
+#include <mutex>
+#include <fstream>
+#include <string>
+#include <memory>
+#include <exception>
+#include "pool260.hpp"
+#endif
 struct Queue {
     unsigned calls=0,drained=0,fail=0;
-    void memcpy(void *out,const void *in,size_t n){
+    struct Event{void wait_and_throw(){}};
+    Event memcpy(void *out,const void *in,size_t n){
         if(++calls==fail)throw std::runtime_error("injected submission failure");
         std::memcpy(out,in,n);
+        return {};
     }
     void wait_and_throw(){++drained;}
     void wait(){++drained;}
@@ -23,6 +38,7 @@ struct Model {
     static constexpr int MTX=256,DR_WIN=128,DR_STAGES=3,TILES=8;
     using act_t=uint16_t;
     struct {int hd=512,h=4096;} g;
+    struct {int tp_pin[TILES+1]={0,-1,-1,-1,-1,-1,-1,-1,-1};} o;
     struct {float *kv_state=nullptr,*score_state=nullptr;} sc[TILES];
     uint16_t *ckv_mirror[TILES][4]{},*ik_mirror[TILES][4]{},*ring[TILES][40]{},*dring[TILES][DR_STAGES]{};
     act_t *streams[TILES]{};
@@ -43,6 +59,13 @@ struct Model {
         bound76=lane;
     }
     void drain76(){assert(!safe76 && comp_ids.size()==size_t(pos));safe76=true;}
+#ifdef OWN_LAB_SHELF260
+    std::vector<std::unique_ptr<uint8_t[]>> slabs260[TILES];
+    std::vector<std::unique_ptr<uint8_t[]>> pool;
+    std::mutex pooled;
+    uint8_t *grab260(size_t n){std::lock_guard<std::mutex> hold(pooled);pool.emplace_back(new uint8_t[n]);return pool.back().get();}
+    uint8_t *stage260(int c,size_t n){slabs260[c].emplace_back(new uint8_t[n]);return slabs260[c].back().get();}
+#endif
 #include "park198.inc"
 public:
     // Distinct storage and a distinct canary on either end of every array.
@@ -95,7 +118,12 @@ template<class F> void reject(F fn) {
     try{fn();assert(false);}catch(const std::runtime_error &){rejected++;}
 }
 static void test(unsigned n){
-    Model m;m.init(n);m.pattern(0);m.budget();
+    Model m;
+#ifdef OWN_LAB_SHELF260
+    assert(m.init260(size_t(8)*pool260::slab)==size_t(8)*pool260::slab);
+    const size_t full=m.free260();
+#endif
+    m.init(n);m.pattern(0);m.budget();
     std::vector<int> held(n);std::iota(held.begin(),held.end(),0);
     std::vector<int32_t> map(n);std::iota(map.begin(),map.end(),1000);
     Model::Store198 x;
@@ -132,14 +160,42 @@ static void test(unsigned n){
     x.owner=1;reject(load);x.owner=2;
     x.cap=131072;reject(load);x.cap=65536;
     map[0]++;reject(load);map[0]--;
+    
+#ifdef OWN_LAB_SHELF260
+    assert(m.free260()<full);
+    x.data.misreport(-1);reject(load);x.data.misreport(1);
+    {auto moved=std::move(x);assert(!x.data.size() && moved);x=std::move(moved);}
+#else
     auto last=x.data.back();x.data.pop_back();reject(load);x.data.push_back(last);
+#endif
+
     load();assert(!x && x.data.empty() && x.ids.empty());reject(load);
     assert(m.safe76 && m.bound76==1 && m.pos==long(n) && m.comp_ids.size()==n);
     assert(std::equal(m.comp_ids.begin(),m.comp_ids.end(),map.begin()));
     for(auto &a:m.tlen)for(int j=0;j<4;j++)assert(a[j]==long(j==3?n:n/2));
     m.pattern(2);
+#ifdef OWN_LAB_SHELF260
+    assert(m.free260()==full);
+    // Rename the only lease. Nothing on the cards moves.
+    m.arena83.release(m.arena83.get(0));assert(!m.relabel260(1));
+    m.arena83.release(m.arena83.get(1));m.arena83.reserve(1,65535,1);
+    const auto l=m.arena83.get(1);m.parked76[0].position=77;
+    assert(!m.relabel260(0) && !m.relabel260(2) && m.relabel260(1));
+    assert(m.bound76==0 && m.parked76[1].position==77 && !m.arena83.get(1).limit);
+    assert(m.arena83.get(0).generation==l.generation && m.arena83.get(0).limit==l.limit && m.arena83.get(0).owner==0);
+    m.pattern(2);
+    // An empty pool refuses, without touching the record.
+    pool260::Blob big[9];unsigned got=0;
+    for(auto &b:big)got+=b.take(m.park260,pool260::slab);
+    assert(got==8 && !m.free260() && !m.fits260(1));
+    big[3]=pool260::Blob{};assert(m.free260()==pool260::slab);
+#endif
 }
 int main(){
-    for(unsigned n:{1u,256u,4097u})test(n);
+    for(unsigned n:{1u,256u,4097u
+#ifdef OWN_LAB_SHELF260
+        ,20001u,45000u    // three and seven chunks per card
+#endif
+    })test(n);
     std::fprintf(stderr,"198 byte parity across 8 ranks, all regions, DMA failure and %d negative cases PASS\n",rejected);
 }

@@ -59,6 +59,27 @@
         borrowed=false;
     }
 #endif
+#ifdef OWN_LAB_SHELF260
+    size_t budget=size_t(1)<<50;
+    unsigned renamed260=0;
+    bool force260=false;
+    size_t init260(size_t n){budget=n;return n;}
+    bool fits260(size_t n)const{return n>0;}
+    size_t free260()const{return 0;}
+    const std::vector<int> &view(unsigned u)const{return u==owner?comp_ids:saved[u];}
+    bool relabel260(unsigned u){
+        assert(safe && !active && !borrowed && !core);
+        const auto l=pool.get(u);
+        if(!u || !l.limit || l.begin)return false;
+        for(unsigned i=0;i<4;i++)if(i!=u && pool.get(i).limit)return false;
+        if(!pool.rename260(u,0))return false;
+        assert(pool.get(0).generation==l.generation && pool.get(0).limit==l.limit && !pool.get(u).limit);
+        saved[0].swap(saved[u]);
+        if(owner==u)owner=0;else if(!owner)owner=u;
+        ++renamed260;
+        return true;
+    }
+#endif
 #ifdef OWN_LAB_PROMOTE234
     bool retarget198(Store198 &s,unsigned cap){
         if(!s || s.data.size()!=s.copy.size() || cap!=cap183::whole || cap<=s.cap)return false;
