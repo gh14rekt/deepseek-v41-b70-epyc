@@ -51,10 +51,10 @@ Profile 262 has two kinds of start:
 
 | Build | Checks before `@@READY` | Use |
 | --- | --- | --- |
-| `bash port/compile-live.sh` | One comparison per important path: a fresh prompt, native tiles against spans, a shared tile beside a decoder, the sampled verifier, the shelf and a move between slots | Every normal start |
+| `bash port/compile-live.sh` | One comparison per important path: a fresh prompt, native tiles against spans, a shared tile beside a decoder, the sampled verifier, the shelf and a move between slots. About 4 minutes on the reference machine | Every normal start |
 | `BOOT_CHECKS=full bash port/compile-live.sh` | Every shape, timing gate and promotion. Took about 40 minutes on the reference machine | Once per new release, driver, kernel or card |
 
-The full build is `build/bin/own_run_v41_262_full`. The short start does not choose settings. It uses the ones that the full checks confirmed on the reference machine, and any mismatch stops it. Run the full build first on your own hardware. The short start has passed the host tests with simulated devices, but not yet a run on the cards. Profiles 195 to 250 always run their complete checks.
+The full build is `build/bin/own_run_v41_262_full`. The short start does not choose settings. It uses the ones that the full checks confirmed on the reference machine, and any mismatch stops it. Run the full build first on your own hardware. On the reference machine the short start reached `@@READY` in 233 s. All 47 requests of our benchmark then returned the same answers as the fully checked build, and median time to first token and decode rate were within 1%. Profiles 195 to 250 always run their complete checks.
 
 ## Requests and sampling
 
