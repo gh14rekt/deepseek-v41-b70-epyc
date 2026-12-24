@@ -12,3 +12,4 @@ python3 -B port/test_packed187.py
 bash port/check195.sh
 bash port/check198.sh
 bash port/check250.sh
+bash port/check262.sh

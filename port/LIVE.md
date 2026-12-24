@@ -1,12 +1,22 @@
 # Keeping a conversation across TP8 requests
 
-The live worker serves up to four owners in one process. It uses the 1214 UD-Q4_K_XL weights, a Q8_0 DSpark, 150 fixed experts in each of layers 22–39, residual DPAS prompt computation and FP32 exchange. Each owner can resume one conversation. Profile **250** is the default live build. For isolated prompt comparisons use the [offline profiles](SOLO.md).
+The live worker serves up to four owners in one process. It uses the 1214 UD-Q4_K_XL weights, a Q8_0 DSpark, 150 fixed experts in each of layers 22–39, residual DPAS prompt computation and FP32 exchange. Each owner can resume one conversation. Profile **262** is the default live build. It adds the [changes below](#profile-262) to profile 250. For isolated prompt comparisons use the [offline profiles](SOLO.md).
 
 ## What to measure
 
 Measure time from request submission to first token, including time queued. For a tool call, record how many rows the worker actually reused and how many it had to process. While another owner decodes, measure the gaps between visible frames in that stream too.
 
 On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 s solo and 18.078 s beside a decoder. In the mixed case the other stream's p95 gap was 0.670 s and its largest gap was 1.008 s. The [profile 250 results](evidence/live250/README.md) include controls, a growth test beyond 256K and measurement limitations.
+
+## Profile 262
+
+- **Conversation shelf.** A conversation that loses its owner slot can stay in host RAM and return bit for bit, in any slot. The pool takes 96 GiB of pinned memory at start. Set another whole number of GiB with `SHELF_GIB` at build time. The adapter keeps a conversation only when a trusted gateway sends `X-B70-Space`, a workspace number of 15 lowercase hexadecimal characters. A prompt never finds a conversation of another workspace. Without the header nothing is shelved.
+- **Shared index scoring.** In native tiles each card scores an eighth of the rows and the cards exchange the lists.
+- **A free pool for a sole request.** Idle neighbours move to host RAM, so the only active request gets the larger verifier cache.
+- **Exact wide appends.** A sole request with at least 4,096 held rows reads a long append in spans of up to 4,096 rows. They use the arithmetic of native tiles, so logits and state stay identical.
+- **A correction.** For fresh prompts of 16,640 to 18,431 tokens profile 250 let the last span overwrite some index selection marks. Profile 262 restores them. Logits of such prompts can therefore differ slightly from profile 250.
+
+On the reference machine appends reached their first token 17 to 33% sooner than in the release before spans. Decode speed did not change. Most large fresh prompts took 1 to 2% longer, for a reason not yet known. These are observations on one machine.
 
 ## Build and run
 
@@ -23,7 +33,7 @@ python3 port/solo.py 182 check
 SYCL_JOBS=16 bash port/compile-live.sh
 ```
 
-The demo prepares a neutral expert bank and synthetic inputs. The number 182 here selects compatible input files. The [live compiler](compile-live.sh) produces `build/bin/own_run_v41_250` with a 0.45 draft cutoff, attention mask 1 and verifier mask 3276. Lower `SYCL_JOBS` to reduce peak build memory, or omit it to use the compiler default. Valid explicit values are 1–32.
+The demo prepares a neutral expert bank and synthetic inputs. The number 182 here selects compatible input files. The [live compiler](compile-live.sh) produces `build/bin/own_run_v41_262` with a 0.45 draft cutoff, attention mask 1 and verifier mask 3276. Lower `SYCL_JOBS` to reduce peak build memory, or omit it to use the compiler default. Valid explicit values are 1–32.
 
 Follow the [isolated runtime setup](SOLO.md#isolated-run) through step 3. Use [the complete environment file](solo177.env.example) with `OWN_TP_PIN` set for your CPU topology. Keep `OWN_LAB_1214=1`, `OWN_MODES108=1214`, `OWN_LIVE86=solo57`, `OWN_CACHE93=lab`, `OWN_SPAN98=1` and `OWN_EXACT108=2`. Mount the prepared checkout at `/src` and the model at `/weights` read-only. Reserve private writable storage for `/out`, `/tmp` and the driver cache. Check the [RAM budget](#limits-and-failure-behaviour) before starting. The reference host has 512 GiB of RAM.
 
@@ -32,10 +42,19 @@ In that runtime, connect stdin and stdout to a trusted protocol client. Start th
 ```bash
 python3 -B /src/port/solo.py 182 check --weights /weights
 cd /src/engine
-exec /src/build/bin/own_run_v41_250 - 4096 /out/ids.txt 526336 2>/out/worker.log
+exec /src/build/bin/own_run_v41_262 - 4096 /out/ids.txt 526336 2>/out/worker.log
 ```
 
-Wait for `@@READY`. Startup loads the model and checks fresh prompts, owner displacement, extension parity and timing, promotion, concurrent scheduling, attention and the sampled verifier. Profile 250 requires the tested paths to qualify. If it exits before readiness, inspect the private log for the first failed check. Startup can take several minutes and depends on driver and file caches.
+Wait for `@@READY`. If the worker exits before that, inspect the private log for the first failed check.
+
+Profile 262 has two kinds of start:
+
+| Build | Checks before `@@READY` | Use |
+| --- | --- | --- |
+| `bash port/compile-live.sh` | One comparison per important path: a fresh prompt, native tiles against spans, a shared tile beside a decoder, the sampled verifier, the shelf and a move between slots | Every normal start |
+| `BOOT_CHECKS=full bash port/compile-live.sh` | Every shape, timing gate and promotion. Took about 40 minutes on the reference machine | Once per new release, driver, kernel or card |
+
+The full build is `build/bin/own_run_v41_262_full`. The short start does not choose settings. It uses the ones that the full checks confirmed on the reference machine, and any mismatch stops it. Run the full build first on your own hardware. The short start has passed the host tests with simulated devices, but not yet a run on the cards. Profiles 195 to 250 always run their complete checks.
 
 ## Requests and sampling
 
@@ -53,7 +72,7 @@ C  request_number
 ```
 
 - Use unique positive request numbers and owners 0–3. Supply the entire input on every turn. Choose 65,536, 131,072, 262,144 or 524,288 as the combined input and output budget. Allow at least one output token.
-- `D` uses greedy selection. On profile 250, `S` samples from the global distribution with temperature in (0, 2] and top-p in (0, 1]. The offline benchmark assigns a different meaning to `S`. Keep the two clients separate.
+- `D` uses greedy selection. On profiles 250 and 262, `S` samples from the global distribution with temperature in (0, 2] and top-p in (0, 1]. The offline benchmark assigns a different meaning to `S`. Keep the two clients separate.
 - A `+` asks for progress. A `!` requires an exact resident continuation with the specified held row count and an idle worker. Failure returns `continuation_unavailable` without starting a cold prefill. The final emitted token is evaluated again on extension. Use the committed held count, which excludes that token.
 - `C` cancels a queued or active request. The worker reports actual prefix reuse in `@@P`, generated tokens in `@@T` and completion in `@@END`. Wait for the terminal frame before reusing the owner.
 
@@ -61,7 +80,7 @@ C  request_number
 
 Keep the worker protocol, model logs and credentials private. Run the [adapter](live86/server.py) on loopback with `--config` pointing to a private JSON file. Supply `gguf` (first shard), `tokhelper`, `libdir` and `keys`. Choose a worker connection via `--worker-cmd`, `--worker-unix` or `--worker-fifo`. The latter two require a private directory with mode 0700. The keys file must be private (mode 0600) with a `keys` array of entries carrying an integer `owner` and a distinct random `key` of at least 16 characters. Authorize each owner on the server. Provide your own tokenizer helper, its libraries and credentials.
 
-For profile 250 set `"sampling231": true` in the local adapter config to enable sampling. Verify the advertised settings at `/v1/models` after readiness. An absent or zero `temperature` keeps greedy selection. Positive values must be normal binary32 numbers. `top_p` defaults to 1. The adapter ignores `seed` and `top_k`. Leave sampling disabled with older workers.
+For profiles 250 and 262 set `"sampling231": true` in the local adapter config to enable sampling. Verify the advertised settings at `/v1/models` after readiness. An absent or zero `temperature` keeps greedy selection. Positive values must be normal binary32 numbers. `top_p` defaults to 1. The adapter ignores `seed` and `top_k`. Leave sampling disabled with older workers.
 
 A successful chat completion may advertise `X-B70-Continuation: 1`. For a retry that is useful only on a strict hit, send `X-B70-Require-Continuation: 1`. Handle a refused continuation explicitly. The adapter checks whether a prepared prompt still belongs to the current session when its turn arrives, and preserves a previous valid answer when a queued request is cancelled before admission.
 
@@ -77,15 +96,15 @@ With the native protocol, look for `progress=1` on `@@READY` before using `D+` o
 
 A cold prompt using wide kernels needs the shared workspace. The scheduler queues it until the active decoders finish. A capacity waiter can proceed sooner, as soon as the active leases leave enough space. Pending clients reserve no GPU pages. The worker rechecks each request at admission. Later requests wait in arrival order, and cancellation bypasses the queue. The worker queue holds four pending frames. Overflow returns `busy`.
 
-For an eligible extension with no earlier waiter, profile 250 can run a prompt tile alongside active decoding. After a contended tile the scheduler gives the other streams matching decode time before another tile, up to two seconds of accumulated debt. This limit applies to scheduling credit. It sets no bound on a single pause. A solo request incurs no such delay.
+For an eligible extension with no earlier waiter, profiles 250 and 262 can run a prompt tile alongside active decoding. After a contended tile the scheduler gives the other streams matching decode time before another tile, up to two seconds of accumulated debt. This limit applies to scheduling credit. It sets no bound on a single pause. A solo request incurs no such delay.
 
 ## Limits and failure behaviour
 
 - [Worker admission](../engine/planning/dsv41-fixtures/live184.hpp) reuses the saved prefix only for a strict extension by the same owner with a compatible lease. An edit, a change in declared capacity, eviction or a process restart can require full prefill. Cancelling a queued request leaves the previous state intact. Interrupting an active prefill discards the incomplete prefix.
 - [Elastic leases](../engine/src/stage2/packet3/backend/shape184.hpp) let two 512K clients share the pool when both fit in 262,144 tokens each. An eligible solo request just above that boundary can reserve 263,168 tokens. Both input and promised output count. Growth can promote a validated prefix to the whole pool, otherwise a rebuild may be needed. Two full 512K histories cannot reside together.
 - [Suffix scheduling](../engine/src/stage2/packet3/backend/suffix195.hpp) checks the prefix, alignment, available rows and startup results. It can use 128- or 256-row visits, short windows below 4,096 held tokens and eligible tail tiles of 96, 104, 112 or 120 rows. The verifier handles remaining rows and the output decision.
-- [Host snapshots](../engine/src/stage2/packet3/backend/park198.inc) are process-local. Allow up to 14 GiB per owner and [56 GiB in total](../engine/planning/dsv41-fixtures/admit198.inc) for saved payloads. Storage grows on demand. Reserve additional RAM for model pages, the expert bank, pinned and temporary buffers, metadata and the OS. Under pressure the scheduler can evict idle records. A failed transfer or corrupt guard stops the worker.
-- For an earlier control, use `LIVE_PROFILE=198` (host parking with a 32 GiB combined budget) or `LIVE_PROFILE=195` (no host parking) before `bash port/compile-live.sh`. Launch the matching `own_run_v41_198` or `own_run_v41_195`. The old explicit selector `PARK_HOST_KV=1` or `0` still selects 198 or 195 respectively. Use only one selector. These controls lack profile 250 sampling and elastic leases.
+- [Host snapshots](../engine/src/stage2/packet3/backend/park198.inc) are process-local. Allow up to 14 GiB per owner and [56 GiB in total](../engine/planning/dsv41-fixtures/admit198.inc) for saved payloads. Storage grows on demand. Reserve additional RAM for model pages, the expert bank, pinned and temporary buffers, metadata and the OS. Profile 262 replaces this budget with its shelf pool. Under pressure the scheduler can evict idle records. A failed transfer or corrupt guard stops the worker.
+- For an earlier control, use `LIVE_PROFILE=250`, `LIVE_PROFILE=198` (host parking with a 32 GiB combined budget) or `LIVE_PROFILE=195` (no host parking) before `bash port/compile-live.sh`. Launch the matching `own_run_v41_250`, `own_run_v41_198` or `own_run_v41_195`. The old explicit selector `PARK_HOST_KV=1` or `0` still selects 198 or 195 respectively. Use only one selector. The last two lack profile 250 sampling and elastic leases.
 
 ## Earlier measurements with the 198 worker
 

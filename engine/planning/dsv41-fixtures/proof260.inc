@@ -1,7 +1,8 @@
 // Last preflight before READY. Synthetic tokens only. A conversation that left
 // its lane for the shelf, moved to lane zero, or used the split index layout
-// must continue bit for bit as one that never moved.
-void proof260(){
+// must continue bit for bit as one that never moved. Brief: return from the shelf
+// after a wide prompt of another workspace, then the move to lane zero.
+void proof260(bool brief=false){
     check(serve184::booted && enabled195 && !checking195 && !proofing260 && !lab93 && solo57 &&
           deferred184.empty() && shelf260.empty(),"260 preflight state");
     const auto old_policy=policy;
@@ -47,6 +48,7 @@ void proof260(){
     typename Model::Proof195 ref;
     int first=-1;
     for(unsigned arm=0;arm<3;++arm){
+        if(brief && arm==1)continue;
         clear();
         ask(0,7,260,4352,0);
         if(arm==1){
@@ -68,7 +70,7 @@ void proof260(){
 #ifdef OWN_LAB_SHARE261
     // Eight ranks with an eighth of the rows each, against every rank with all.
     // Short and scored sources, candidate-only layers, wide, narrow and ragged.
-    for(auto shape:std::array<std::array<unsigned,2>,3>{{{4352,5641},{1151,3009},{20480,21617}}})for(unsigned arm=0;arm<2;++arm){
+    if(!brief)for(auto shape:std::array<std::array<unsigned,2>,3>{{{4352,5641},{1151,3009},{20480,21617}}})for(unsigned arm=0;arm<2;++arm){
         clear();
         ask(0,7,262,shape[0],0);
         be.share261=arm!=0;
@@ -124,7 +126,7 @@ void proof260(){
     // A small resident neighbour above, then a wide one below: parked in both
     // cases, the second time with the running lease moved down to zero.
     std::vector<int> plain;
-    for(unsigned arm=0;arm<3;++arm){
+    if(!brief)for(unsigned arm=0;arm<3;++arm){
         clear();
         ask(0,7,265,4352,0);
         if(arm)ask(1,9,266,arm==1?600:4352,0);
@@ -153,7 +155,7 @@ void proof260(){
     clear();
     checking195=proofing260=false;
 #ifdef OWN_LAB_SHARE261
-    std::fprintf(stderr,"proof261 shared=1 alone=1 decode=%zu parity=1\n",plain.size()-4481);
+    if(!brief)std::fprintf(stderr,"proof261 shared=1 alone=1 decode=%zu parity=1\n",plain.size()-4481);
 #endif
-    std::fprintf(stderr,"proof260 shelf=1 spaces=1 split=1 lane=1 logits=129280 decode=%zu parity=1\n",gold.size()-4481);
+    std::fprintf(stderr,"proof260 shelf=1 spaces=1 split=%d lane=1 logits=129280 decode=%zu brief=%d parity=1\n",int(!brief),gold.size()-4481,int(brief));
 }

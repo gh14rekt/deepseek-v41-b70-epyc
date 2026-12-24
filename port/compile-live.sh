@@ -15,11 +15,17 @@ if [[ -v PARK_HOST_KV ]]; then
         *) echo "PARK_HOST_KV must be 0 or 1" >&2; exit 2 ;;
     esac
 else
-    profile=${LIVE_PROFILE-250}
+    profile=${LIVE_PROFILE-262}
 fi
+# short: one comparison per path on every start. full: every proof, for a new
+# release, driver, kernel or card. Older profiles always run every proof.
+boot=${BOOT_CHECKS-$(<../port/boot-checks)}
 opts=()
 case $profile in
-    250)
+    250|262)
+        if [[ $profile == 262 ]]; then
+            opts+=(-DOWN_LAB_SHELF260=${SHELF_GIB:-96} -DOWN_LAB_SHARE261=1 -DOWN_LAB_WIDE262=1)
+        fi
         opts+=(-DOWN_LAB_ELASTIC234=1 -DOWN_LAB_HEAD236=1 -DOWN_LAB_CONE235=1
                -DOWN_LAB_SERVICE238=1 -DOWN_LAB_ROWS250=3276 -DOWN_LAB_ATTN246=1
                -DOWN_LAB_C16_236=1 -DOWN_LAB_RAGGED245=1 -DOWN_LAB_SHORT241=1
@@ -30,7 +36,16 @@ case $profile in
         ;;
     198) opts+=(-DOWN_LAB_PARK198=1) ;;
     195) ;;
-    *) echo "LIVE_PROFILE must be 195, 198 or 250" >&2; exit 2 ;;
+    *) echo "LIVE_PROFILE must be 195, 198, 250 or 262" >&2; exit 2 ;;
+esac
+[[ ${SHELF_GIB:-96} =~ ^[1-9][0-9]{0,3}$ ]] || { echo "SHELF_GIB must be a whole number of GiB" >&2; exit 2; }
+name=own_run_v41_$profile
+case $boot in
+    short) ;;
+    full)
+        if [[ $profile == 262 ]]; then opts+=(-DOWN_LAB_FULLBOOT=1); name+=_full; fi
+        ;;
+    *) echo "BOOT_CHECKS must be short or full" >&2; exit 2 ;;
 esac
 opts+=(-DOWN_LAB_SUFFIX195=1 -O2)
 if [[ -n ${SYCL_JOBS:-} ]]; then
@@ -57,4 +72,4 @@ exec icpx -DOWN_R2_TAB_COPY=1 -DOWN_R2_TAB_COPY_XXS=1 -DOWN_R2_XORP=1 -fsycl "${
     -std=c++20 -fp-model=precise -ffp-contract=off -Wno-deprecated-declarations \
     -I planning/dsv41-fixtures -I src -fsycl-device-code-split=per_kernel \
     -fsycl-targets=intel_gpu_bmg_g31 -Xsycl-target-backend=intel_gpu_bmg_g31 "$backend" \
-    planning/dsv41-fixtures/own_run_v41.cpp -o "../build/bin/own_run_v41_$profile" -lze_loader
+    planning/dsv41-fixtures/own_run_v41.cpp -o "../build/bin/$name" -lze_loader

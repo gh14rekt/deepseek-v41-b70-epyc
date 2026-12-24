@@ -11,6 +11,8 @@ int main(){
     Live86 w{524288,{},be,map,123456};
     w.solo57=true;
     w.boot184();
+#ifdef OWN_LAB_FULLBOOT
+    assert(be.started==2*std::size(serve184::proofs186) && serve184::last186==32768);
     w.on233=false;w.enabled195=true;w.first228=128;
     w.proof239();
     w.proof245();
@@ -19,8 +21,24 @@ int main(){
     assert(be.renamed260>=1 && be.alone>=1);
     be.rule235=false;
     w.proof262();
+#if __has_include("notes262.inc")
+    constexpr unsigned spans=10;            // two more appends are measured
+#else
+    constexpr unsigned spans=8;
+#endif
+#else
+    // The short start: same settings, one case per path.
+    assert(be.started==2 && serve184::last186==4351);
+    w.quick263();
+    assert(w.enabled195 && w.first228==suffix195::zero261 && w.on262 && !w.on233 && !w.on245 &&
+           !w.proofing233 && !w.proofing245 && !be.rule235 && !w.checking195);
+    w.on233=true;w.on245=true;be.rule235=true;
+    w.proof260(true);
+    assert(be.renamed260>=1);
+    constexpr unsigned spans=2;
+#endif
     be.rule235=true;
-    assert(be.closed262==10 && w.on262 && !w.proofing262 && !be.poison262);
+    assert(be.closed262==spans && w.on262 && !w.proofing262 && !be.poison262);
     {
         auto lane=[&](unsigned i)->Live86::Slot&{return w.slots[w.lane184[i]];};
         auto go=[&](long rid,unsigned i,unsigned n,unsigned left){

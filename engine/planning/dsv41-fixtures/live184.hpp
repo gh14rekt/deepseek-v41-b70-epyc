@@ -1,4 +1,11 @@
 #pragma once
+// Profile 262 starts with a short check. OWN_LAB_FULLBOOT runs every proof.
+#if defined(OWN_LAB_WIDE262) && !defined(OWN_LAB_FULLBOOT)
+#if !defined(OWN_LAB_SHARE261) || !defined(OWN_LAB_SHARE233) || !defined(OWN_LAB_CONE235) || !defined(OWN_LAB_RAGGED245)
+#error The short boot check needs the complete profile
+#endif
+#define OWN_LAB_QUICK263 1
+#endif
 #include <cerrno>
 #include <chrono>
 #include <algorithm>
@@ -1149,9 +1156,15 @@ struct Live86 {
 #endif
     void boot184(){
         check(!serve184::booted,"186 duplicate boot");
+#ifdef OWN_LAB_QUICK263
+        // One complete span with the longest native tail.
+        serve184::last186=4351;
+        proof186(serve184::last186);
+#else
         for(unsigned n:serve184::proofs186)proof186(n);
+#endif
         serve184::booted=true;
-        std::fprintf(stderr,"184 preflight full and poisoned 32K logits equal across all eight ranks\n");
+        std::fprintf(stderr,"184 preflight full and poisoned logits equal across all eight ranks, last rows=%u\n",serve184::last186);
     }
     // One scheduler iteration is one prefill quantum followed by one decode
     // round. Both halves end at a drained boundary.
@@ -1300,6 +1313,20 @@ struct Live86 {
             emit(slots[owners[j]],r.predictions+w*j,r.keep[j]);
         }
     }
+#ifdef OWN_LAB_QUICK263
+    // Every start: one comparison per important path. The settings below are
+    // the results of the complete boot checks, which run once per release with
+    // OWN_LAB_FULLBOOT on the same engine sources. A mismatch stops the start.
+    void quick263() {
+        check(serve184::booted && !enabled195 && !first228,"263 boot state");
+        enabled195=true;
+        first228=suffix195::zero261;
+        proof262(true);             // native tiles against spans
+        be.rule235=proofing233=proofing245=true;
+        proof233(4096,4729,{4352,4608,4728},0,true);        // shared tiles beside a decoder
+        be.rule235=proofing233=proofing245=false;
+    }
+#endif
     int run(const std::string &mode) {
         solo57=mode=="solo57";
         check(solo57 && limit==524288 && std::getenv("OWN_SPAN98") && be.lab108(),"184 deployment profile");
@@ -1319,6 +1346,9 @@ struct Live86 {
         be.grouped86=mode!="base";
         be.partial86=solo57 || mode=="partial" || mode=="auto";
         boot184();
+#ifdef OWN_LAB_QUICK263
+        quick263();
+#else
 #ifdef OWN_LAB_SUFFIX195
         proof195();
 #ifdef OWN_LAB_WIDE262
@@ -1374,6 +1404,7 @@ struct Live86 {
 #endif
 #endif
 #endif
+#endif
 #ifdef OWN_LAB_HEAD236
 #ifdef OWN_LAB_ROWS250
         proof250();
@@ -1394,7 +1425,13 @@ struct Live86 {
 #error Service needs fixed dispatch and validated promotion
 #endif
 #ifdef OWN_LAB_C16_236
-        check(!allow240 && be.capacity240()==12 && be.cycles240()>=3,"244 cache proof");
+        check(!allow240 && be.capacity240()==12 && be.cycles240()>=
+#ifdef OWN_LAB_QUICK263
+              1
+#else
+              3
+#endif
+              ,"244 cache proof");
         allow240=true;
 #endif
 #ifdef OWN_LAB_SHORT241
@@ -1420,7 +1457,12 @@ struct Live86 {
         std::fprintf(stderr,"service244 cache=1 short=1 blend=0 tail=1 attention=1\n");
 #endif
 #ifdef OWN_LAB_SHELF260
+#ifdef OWN_LAB_QUICK263
+        proof260(true);
+        std::fprintf(stderr,"quick263 boot checks passed\n");
+#else
         proof260();
+#endif
 #endif
         std::string ready="@@READY proto=1 slots=4 maxctx="+std::to_string(limit)+" eos="+std::to_string(eos);
 #ifdef OWN_LAB_PARK198

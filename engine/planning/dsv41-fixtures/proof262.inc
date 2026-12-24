@@ -3,7 +3,8 @@
 // pending state, logits and the next token. The upper windows of the parent are
 // overwritten first, which proves that no span reads them. Appends below one
 // span continue those windows instead, so there they stay as they are.
-void proof262(){
+// Brief: one complete span and one short span.
+void proof262(bool brief=false){
     check(serve184::booted && enabled195 && !checking195 && !proofing262 && !on262 && !be.rule235 && !lab93 && solo57 &&
           deferred184.empty() && shelf260.empty(),"262 preflight state");
     const auto old_policy=policy;
@@ -42,6 +43,7 @@ void proof262(){
     // lead across the candidate limit at 16384 with an odd parent.
     for(auto shape:std::array<std::array<unsigned,3>,8>{{{4300,8449,1},{8192,12673,2},{15001,23000,2},
         {4400,5633,1},{8200,10370,1},{15001,18000,1},{12000,17200,2},{20480,24449,1}}}){
+        if(brief && shape[1]!=8449 && shape[1]!=5633)continue;
         typename Model::Proof195 ref;
         int first=-1;
         long long us[2]{};
@@ -64,45 +66,11 @@ void proof262(){
                   same(ref.history,w.history),"262 append parity");
         }
     }
-    // For information only: the same append with the arithmetic of a fresh
-    // prompt. It is close but not equal, so requests never use it.
-    // Then a fresh prompt whose last span crosses 16384, with the marks of its
-    // short slots restored and with the overwritten ones of earlier releases.
-    for(int note:{0,1}){
-        typename Model::Proof195 ref;
-        int first=-1;
-        for(bool coarse:{false,true}){
-            clear();
-            long long us=0;
-            if(note){
-                be.remask262=!coarse;
-                us=ask(262,17217,0);
-                be.remask262=true;
-                const int32_t anchor=slots[0].anchor;
-                check(anchor>=0,"262 note");
-                ask(262,17218,17217);
-            }else {
-                ask(262,15001,0);
-                on262=true;be.coarse262=coarse;
-                us=ask(262,23000,15001);
-                on262=be.coarse262=false;
-            }
-            auto w=be.witness195(note?17218:23000,slots[0].last195);
-            if(!coarse){ref=std::move(w);first=slots[0].anchor;continue;}
-            double a=0,b=0,kl=0,worst=0;
-            const double ma=*std::max_element(ref.logits.begin(),ref.logits.end()),mb=*std::max_element(w.logits.begin(),w.logits.end());
-            for(float x:ref.logits)a+=std::exp(x-ma);
-            for(float x:w.logits)b+=std::exp(x-mb);
-            for(size_t i=0;i<w.logits.size();++i){
-                const double p=ref.logits[i]-ma-std::log(a),q=w.logits[i]-mb-std::log(b);
-                kl+=std::exp(p)*(p-q);worst=std::max(worst,std::fabs(double(ref.logits[i])-w.logits[i]));
-            }
-            std::fprintf(stderr,"note262 %s us=%lld kl=%.3e worst=%.4f same=%d next=%d\n",note?"overwritten marks, fresh 17217":"coarse append 7999",us,kl,worst,
-                int(same(ref.logits,w.logits)),int(first==slots[0].anchor));
-        }
-    }
+#if defined(OWN_LAB_FULLBOOT) && __has_include("notes262.inc")
+#include "notes262.inc"      // measurements of the diag branch
+#endif
     clear();
     checking195=proofing262=false;
     on262=true;
-    std::fprintf(stderr,"proof262 append=1 poisoned=1 parity=1\n");
+    std::fprintf(stderr,"proof262 append=1 poisoned=1 brief=%d parity=1\n",int(brief));
 }

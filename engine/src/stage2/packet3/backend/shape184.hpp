@@ -142,6 +142,8 @@ constexpr unsigned fills186(unsigned blocks){
 }
 inline constexpr long fast=1100;
 inline bool booted=false;
+// Rows of the boot check whose state the live requests inherit.
+inline unsigned last186=32768;
 inline Shape current{1,1,65536,false,false};
 inline void select(Shape s) {
     if(!s.spans || (!s.full() && !s.base))throw std::runtime_error("184 empty plan");

@@ -326,7 +326,7 @@ void clean184(){
             throw std::runtime_error("186 unfinished boot proof");
         // clean184 has checked every ownership boundary. Re-arm only
         // inside boot, retaining the final long proof for live requests.
-        if(serve184::current.tokens!=32768){
+        if(serve184::current.tokens!=serve184::last186){
             cone164.passed=false;
             complete170=0;
         }
