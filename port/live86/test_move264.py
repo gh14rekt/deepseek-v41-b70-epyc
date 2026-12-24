@@ -12,18 +12,18 @@ import server as api
 
 class Move(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.a = api.Owner(0, "test")
+        self.a, self.b = api.Owner(0, "test"), api.Owner(1, "other")
         self.frames, self.replies = [], [["END", ["error", "busy"]]]
         self.worker = SimpleNamespace(queues={}, epoch=1, state="ready", conditional=True, spaces=True, elastic234=True,
                                       info={"maxctx": 524288, "eos": 10}, send=self.send)
-        setup = patch.multiple(api, OWNERS={0: self.a}, CFG={}, ACTIVE_CTX={}, SHELF=[], WORKER=self.worker,
+        setup = patch.multiple(api, OWNERS={0: self.a, 1: self.b}, CFG={}, ACTIVE_CTX={}, SHELF=[], WORKER=self.worker,
                                log=lambda *a: None, TOK=SimpleNamespace(encode=list, bytes_of=bytes))
         setup.start()
         self.addCleanup(setup.stop)
         self.model = api.variant(512, False)
 
     def tearDown(self):
-        self.assertFalse(api.ACTIVE_CTX or self.worker.queues or self.a.lock.locked())
+        self.assertFalse(api.ACTIVE_CTX or self.worker.queues or self.a.lock.locked() or self.b.lock.locked())
 
     async def send(self, frame):
         op, rid = frame.split(" ", 2)[:2]
@@ -35,8 +35,8 @@ class Move(unittest.IsolatedAsyncioTestCase):
                 raise ConnectionResetError()
             self.worker.queues[rid].put_nowait((kind, data))
 
-    def req(self, msgs, space=7):
-        return api.Req(self.a, msgs, True, "low", None, None, 16, [], False, space)
+    def req(self, msgs, space=7, owner=None):
+        return api.Req(owner or self.a, msgs, True, "low", None, None, 16, [], False, space)
 
     def hold(self, text, space=7):
         """Give the owner a finished conversation with an answer whose reasoning the client does not echo."""
@@ -53,14 +53,14 @@ class Move(unittest.IsolatedAsyncioTestCase):
         return ([id(s.ids), id(s.msgs), s.raw, s.mode, s.epoch, s.space],
                 [(t, id(v.ids), v.space) for t, v in api.SHELF])
 
-    async def ask(self, msgs, space=7, gone=None):
-        r = self.req(msgs, space)
+    async def ask(self, msgs, space=7, gone=None, owner=None):
+        r = self.req(msgs, space, owner)
         ctl = dict(model=self.model, parsed=r, space=space, prepared=await api.precheck(r, self.model),
                    gone=gone or asyncio.get_running_loop().create_future())
 
         async def event(kind, data):
             return False
-        return await api.run_job(self.a, r.prompt, r.mode, 16, [], event, ctl)
+        return await api.run_job(r.owner, r.prompt, r.mode, 16, [], event, ctl)
 
     ADMIT = [["P", ["physical=524288", "reused=0"]], ["T", ["65"]], ["END", ["stop"]]]
 
@@ -132,6 +132,66 @@ class Move(unittest.IsolatedAsyncioTestCase):
             v, _ = self.hold(chr(200 + i))
             api.keep(v)
         self.assertEqual(len(api.SHELF), api.SHELF_MAX)
+
+    async def waiting(self, msgs):
+        """Owner A waits at the worker with a conversation from the shelf."""
+        self.replies = []
+        task = asyncio.ensure_future(self.ask(msgs))
+        while not self.worker.queues:
+            await asyncio.sleep(0)
+        rid, = self.worker.queues
+        self.replies = self.ADMIT
+        return task, self.worker.queues[rid]
+
+    async def test_two_owners(self):
+        fresh = [dict(role="user", content="new")]
+        for full in (False, True):
+            for same in (False, True):
+                for admitted in (False, True):
+                    with self.subTest(full=full, same=same, admitted=admitted):
+                        api.SHELF.clear()
+                        self.a.session, _ = self.hold("A")
+                        mine = self.a.session.ids
+                        target, resume = self.hold("B")
+                        api.keep(target)
+                        for i in range(api.SHELF_MAX - 1 if full else 3):
+                            api.keep(self.hold(chr(200 + i))[0])
+                        stamps = {id(v): t for t, v in api.SHELF}
+                        # Owner B displaces its own conversation, or an equal copy of the one A waits with.
+                        self.b.session, _ = self.hold("B" if same else "C")
+                        theirs = self.b.session.ids
+                        task, queue = await self.waiting(resume)
+                        await self.ask(fresh, owner=self.b)
+                        after_b = list(api.SHELF)
+                        for kind, data in self.ADMIT if admitted else [["END", ["error", "busy"]]]:
+                            queue.put_nowait((kind, data))
+                        self.assertEqual((await task)[0], "stop" if admitted else "error")
+                        ids = [v.ids for _, v in api.SHELF]
+                        self.assertLessEqual(len(ids), api.SHELF_MAX)
+                        self.assertEqual(len({bytes(x) for x in ids}), len(ids))
+                        self.assertTrue(any(x is theirs for x in ids))
+                        if not admitted:
+                            self.assertEqual(api.SHELF, after_b)       # nothing of B is reverted
+                            self.assertIs(self.a.session.ids, mine)
+                        else:
+                            self.assertTrue(any(x is mine for x in ids))
+                            self.assertEqual(self.a.session.ids[:len(target.ids)], target.ids)
+                        for t, v in api.SHELF:
+                            self.assertEqual(stamps.get(id(v), t), t)
+
+    async def test_two_owners_take_the_same(self):
+        self.a.session, _ = self.hold("A")
+        mine = self.a.session.ids
+        target, resume = self.hold("B")
+        api.keep(target)
+        task, queue = await self.waiting(resume)
+        await self.ask(resume, owner=self.b)
+        self.assertEqual(self.b.session.ids[:len(target.ids)], target.ids)
+        self.assertEqual(api.SHELF, [])
+        queue.put_nowait(("END", ["error", "busy"]))
+        await task
+        self.assertIs(self.a.session.ids, mine)
+        self.assertEqual(api.SHELF, [])                                # B has it now
 
     async def test_workspace(self):
         self.a.session, msgs = self.hold("A")

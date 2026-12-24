@@ -415,8 +415,8 @@ def keep(kept):
 
 class Move:
     """Changes of one owner's conversation on behalf of one request, held under the owner lock.
-    The shelf takes the displaced ones when the worker admits the request. A request that was refused or
-    cancelled before that leaves both the owner and the shelf as they were."""
+    The shelf, shared by all owners, changes in one step when the worker admits the request. Until then a
+    taken conversation stays on it, so a refused or cancelled request has nothing to put back there."""
     FIELDS = ("ids", "raw", "msgs", "mode", "epoch", "space")
 
     def __init__(self, sess):
@@ -435,7 +435,6 @@ class Move:
         sess.clear()
 
     def take(self, item):
-        SHELF.remove(item)
         self.taken = item
         self.displace()
         for k in self.FIELDS:
@@ -444,6 +443,8 @@ class Move:
     def commit(self):
         if self.open:
             self.open = False
+            # Another owner may have taken or pushed it out in the meantime.
+            SHELF[:] = [x for x in SHELF if x is not self.taken]
             for kept in self.out:
                 keep(kept)
 
@@ -452,9 +453,6 @@ class Move:
             self.open = False
             for k, v in zip(self.FIELDS, self.before):
                 setattr(self.sess, k, v)
-            if self.taken is not None:
-                SHELF.append(self.taken)
-                SHELF.sort(key=lambda x: x[0])
 
 
 def change_of(sess, req):
@@ -492,7 +490,7 @@ def recall(sess, req, space, move):
             move.displace()
         return
     move.take(best)
-    log(f"recalled {len(best[1].ids)} held tokens, {len(SHELF)} conversations kept")
+    log(f"recalled {len(best[1].ids)} held tokens, {len(SHELF)} conversations on the shelf")
 
 
 class Owner:
