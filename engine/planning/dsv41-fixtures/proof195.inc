@@ -52,10 +52,17 @@ template<class Clock=std::chrono::steady_clock> void proof195(){
         // First possible direct tile, then both sides of the mixed tile.
         {0,257,true,suffix195::block},{0,1629,false,suffix195::block},
         {127,2048,true,suffix195::block},
+#ifdef OWN_LAB_SHARE261
+        // A fresh prompt that starts with a tile, up to and across the mixed one.
+        {0,130,false,suffix195::zero261},{0,897,true,suffix195::zero261},{0,2305,false,suffix195::zero261},
+#endif
 #endif
     };
 #ifdef OWN_LAB_SMALL228
     bool early228=true,late228=true;
+#ifdef OWN_LAB_SHARE261
+    bool zero261=true;
+#endif
 #endif
     for(auto sample:cases){
         const unsigned held=sample.held,n=sample.n;
@@ -126,7 +133,11 @@ template<class Clock=std::chrono::steady_clock> void proof195(){
         if(sample.start){
             // The one-tile boundary checks establish parity. The longer
             // checks must also beat the control by at least ten percent.
-            auto &ok=sample.start==suffix195::block?early228:late228;
+            auto &ok=
+#ifdef OWN_LAB_SHARE261
+                sample.start==suffix195::zero261?zero261:
+#endif
+                sample.start==suffix195::block?early228:late228;
             ok=ok && parity && (tiles[1]==1?ns[1]<ns[0]:faster);
             continue;
         }
@@ -138,6 +149,9 @@ template<class Clock=std::chrono::steady_clock> void proof195(){
     enabled195=pass;
 #ifdef OWN_LAB_SMALL228
     if(pass && late228)first228=early228?suffix195::block:suffix195::late228;
+#ifdef OWN_LAB_SHARE261
+    if(first228==suffix195::block && zero261)first228=suffix195::zero261;
+#endif
     std::fprintf(stderr,"small228 proof done early=%d late=%d first=%u\n",
                  int(early228),int(late228),first228);
 #endif

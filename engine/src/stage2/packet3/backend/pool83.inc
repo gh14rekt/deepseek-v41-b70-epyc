@@ -71,6 +71,31 @@ int book87(unsigned owner,unsigned cap,unsigned busy) {
     auto next=arena83;
     int mask=next.admit(owner,cap,busy);
     if(mask<0)return mask;
+    settle87(next,owner,busy);
+    return mask;
+}
+#ifdef OWN_LAB_SHARE261
+// Every other idle conversation has been copied out. Give up their leases and
+// bring the one that is about to run to position zero. Same rows, same limit.
+bool alone261(unsigned u) {
+    if(!joined198() || u>=4 || bound76>=4)return false;
+    const auto lease=arena83.get(u);
+    if(!lease.limit || !arena83.holds(lease))return false;
+    for(unsigned i=0;i<4;++i)if(i!=u && arena83.get(i).limit){
+        const auto other=arena83.get(i);
+        guard83(other,false);
+        if(!arena83.release(other))throw std::runtime_error("261 stale lease");
+    }
+    if(!lease.begin)return true;
+    auto next=arena83;
+    const auto moved=next.reserve(u,lease.limit-kv83::Pool::page-1,1);
+    if(moved.begin || moved.limit!=lease.limit)throw std::runtime_error("261 packed lease");
+    settle87(next,u,1u<<u);
+    return true;
+}
+#endif
+private:
+void settle87(const kv83::Pool &next,unsigned owner,unsigned busy) {
     for(unsigned i=0;i<4;++i) {
         auto old=arena83.get(i);
         if(old.limit && !next.holds(old))guard83(old,false);
@@ -111,8 +136,8 @@ int book87(unsigned owner,unsigned cap,unsigned busy) {
         if(l.limit && updated.limit && updated!=l && l.owner!=owner)guard83(updated,true);
     }
     guard83(arena83.get(owner),true);
-    return mask;
 }
+public:
 void finish83() {
     if(!safe76 || !pooled83 || active36 || packed78)throw std::runtime_error("pool83 still active");
     for(unsigned u=0;u<parked76.size();++u) {

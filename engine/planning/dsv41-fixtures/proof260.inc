@@ -65,6 +65,21 @@ void proof260(){
         if(!arm){ref=std::move(w);first=slots[u].anchor;}
         else check(parity(ref,w) && first==slots[u].anchor,"260 shelf parity");
     }
+#ifdef OWN_LAB_SHARE261
+    // Eight ranks with an eighth of the rows each, against every rank with all.
+    // Short and scored sources, candidate-only layers, wide, narrow and ragged.
+    for(auto shape:std::array<std::array<unsigned,2>,3>{{{4352,5641},{1151,3009},{20480,21617}}})for(unsigned arm=0;arm<2;++arm){
+        clear();
+        ask(0,7,262,shape[0],0);
+        be.share261=arm!=0;
+        const unsigned u=ask(0,7,262,shape[1],shape[0]);
+        be.share261=true;
+        check(slots[u].visits195>=4,"261 tile coverage");
+        auto w=be.witness195(shape[1],slots[u].last195);
+        if(!arm)ref=std::move(w);
+        else check(parity(ref,w),"261 shared index parity");
+    }
+#else
     // Split index layout against the ordinary wide tile.
     for(unsigned arm=0;arm<2;++arm){
         clear();
@@ -77,6 +92,7 @@ void proof260(){
         if(!arm)ref=std::move(w);
         else check(parity(ref,w),"260 split parity");
     }
+#endif
     // Lane zero in place, then the same conversation restored into another lane.
     std::vector<int> gold;
     for(unsigned arm=0;arm<2;++arm){
@@ -104,7 +120,40 @@ void proof260(){
             check(ask(1,9,264,4353,4352)<4,"260 neighbour");
         }
     }
+#ifdef OWN_LAB_SHARE261
+    // A small resident neighbour above, then a wide one below: parked in both
+    // cases, the second time with the running lease moved down to zero.
+    std::vector<int> plain;
+    for(unsigned arm=0;arm<3;++arm){
+        clear();
+        ask(0,7,265,4352,0);
+        if(arm)ask(1,9,266,arm==1?600:4352,0);
+        const auto before=be.layout195();
+        check(arm!=1 || (before[0].limit && before[1].limit),"261 resident neighbour");
+        const unsigned u=ask(0,7,265,4481,4352,2000);
+        auto &s=slots[u];
+        const auto after=be.layout195();
+        check(!u && !lane184[0] && s.verifier217==2 && s.tail95 && !after[0].begin &&
+              !after[1].limit && !after[2].limit && !after[3].limit,"261 sole lease");
+        for(unsigned turns=0;s.rid && s.held.size()<4481+96;++turns){
+            check(turns<200,"261 decode stalled");
+            decode_turn86("solo57");
+        }
+        const auto out=s.held;
+        if(s.rid)request("C 1");
+        check(!s.tail95 && !s.verifier217,"261 release");
+        if(!arm)plain=out;
+        else {
+            check(out==plain && out.size()>4481,"261 decode parity");
+            const unsigned n=arm==1?600:4352;
+            check(ask(1,9,266,n+129,n)<4,"261 parked neighbour");
+        }
+    }
+#endif
     clear();
     checking195=proofing260=false;
+#ifdef OWN_LAB_SHARE261
+    std::fprintf(stderr,"proof261 shared=1 alone=1 decode=%zu parity=1\n",plain.size()-4481);
+#endif
     std::fprintf(stderr,"proof260 shelf=1 spaces=1 split=1 lane=1 logits=129280 decode=%zu parity=1\n",gold.size()-4481);
 }

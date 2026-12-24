@@ -1999,6 +1999,9 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
         if(v.halves!=(extra218 && suffix195::split260(begin195,force260)))
             throw std::runtime_error("260 split state");
         if(v.stride!=(v.halves?suffix195::stride260:extra218?suffix195::stride218:row148) || pos+M+64>long(v.stride))
+#elif defined(OWN_LAB_SHARE261)
+        if(v.shared!=(share261 && lane195.limit) || (v.shared && M%8) ||
+           v.stride!=(extra218 && !v.shared?suffix195::stride218:row148) || pos+M+64>long(v.stride))
 #else
         if(v.stride!=(extra218?suffix195::stride218:row148) || pos+M+64>long(v.stride))
 #endif
@@ -2143,6 +2146,8 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
             const bool half=space170[c].halves;
             if((half ? (M!=int(suffix195::align) || un!=suffix195::half260 || u0%un || u0>=unsigned(M)) :
                        (u0 || un!=unsigned(M))) || ms ||
+#elif defined(OWN_LAB_SHARE261)
+            if((space170[c].shared ? (un!=unsigned(M)/8 || u0!=un*unsigned(c)) : (u0 || un!=unsigned(M))) || ms ||
 #else
             if(u0 || un!=unsigned(M) || ms ||
 #endif
@@ -2164,6 +2169,8 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
         // Only the split tile calls with a second group. Scores restart.
         const size_t skip260=nativeTail ? u0 : 0;
 #else
+        // A shared tile also starts at row zero: marks and block lists of
+        // these rows are only ever read again by the same rank.
         constexpr size_t skip260=0;
 #endif
         uint8_t *const cnd=(one159 && dual159) ? marks159(c) : rcd+offset154+skip260*CS;
@@ -2541,6 +2548,14 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
 #endif
     if (!split) { // every token (as always)
         qrows(0, (unsigned)M, b.qi, b.wv);
+#ifdef OWN_LAB_SHARE261
+        if(nativeTail && space170[c].shared) {
+            const unsigned rows=unsigned(M)/8;
+            score_sel(rows*unsigned(c),rows,b.qi,b.wv,reinterpret_cast<int32_t*>(xarena[c]+base147));
+            lists261(c,unsigned(M),cix);
+            return;
+        }
+#endif
 #ifdef OWN_LAB_SPLIT260
         if(nativeTail && space170[c].halves)
             for(unsigned u=0;u<unsigned(M);u+=suffix195::half260)

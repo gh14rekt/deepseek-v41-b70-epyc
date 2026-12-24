@@ -28,6 +28,7 @@
     }
     Proof195 witness195(unsigned n,unsigned k) {
         assert(safe && comp_ids.size()==n && k && k<=8);
+        assert(n>=suffix195::proof_min && n<=cap183::prompt);
         ++witnesses195;
         Proof195 r;r.leases=layout195();r.history=comp_ids;r.logits.assign(129280,1.f);
         if(damage195 && witnesses195==damageAt195)r.logits.back()+=1.f;

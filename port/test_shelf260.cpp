@@ -60,6 +60,44 @@ int main(){
         y=grow(y,300,4);assert(ask(1,1,y,524288,300000)==9000 && w.lane184[1]==0);
         w.request("C "+std::to_string(rid));
     }
+#ifdef OWN_LAB_SHARE261
+    // Two residents. The one that runs gets the cards when the other rests.
+    {
+        w.shelf260.clear();
+        for(auto &s:w.slots)s={};
+        be.discard184();
+        w.total198=40ull<<20;
+        std::vector<int> x(9000,61),y(600,62),z(9000,63);
+        auto rest=[&]{for(auto &s:w.slots)s.last261-=std::chrono::seconds(60);};
+        auto stop=[&]{w.request("C "+std::to_string(rid));};
+        auto leases=[&]{int n=0;for(unsigned i=0;i<4;++i)n+=be.pool.get(i).limit!=0;return n;};
+        ask(0,1,x,131072,500);stop();
+        ask(1,2,y,65536);
+        assert(leases()==2);
+        const auto parks=be.alone,saves=be.saved198;
+        // A moment ago: both stay. Too little output: both stay. No RAM: both stay.
+        x=grow(x,20,4);assert(ask(0,1,x,131072,500)==9000 && be.alone==parks && !be.borrowed);stop();
+        rest();
+        x=grow(x,20,4);ask(0,1,x,131072,100);assert(be.alone==parks);stop();
+        rest();be.spare261=100;
+        x=grow(x,20,4);ask(0,1,x,131072,500);assert(be.alone==parks && !be.borrowed && be.saved198==saves);stop();
+        be.spare261=size_t(1)<<40;rest();
+        x=grow(x,20,4);assert(ask(0,1,x,131072,500)==9060);
+        assert(be.alone==parks+1 && be.borrowed && leases()==1 && be.saved198==saves+1);
+        // The neighbour returns while the other still decodes, exactly where it was.
+        y=grow(y,9,4);
+        assert(ask(1,2,y,65536,1)==600 && !be.borrowed && leases()==2);
+        stop();w.request("C "+std::to_string(rid-1));
+        // Displaced by a wide prompt, back above it, then alone at zero again.
+        ask(1,2,z,131072);assert(leases()==1 && w.slots[w.lane184[0]].host198);
+        rest();
+        const auto slid=be.slid;
+        x=grow(x,20,4);assert(ask(0,1,x,131072,500)==9080);
+        assert(be.slid==slid+1 && be.borrowed && leases()==1 && !w.lane184[0] && !be.pool.get(0).begin);
+        stop();
+        z=grow(z,20,4);assert(ask(1,2,z,131072)==9000);
+    }
+#endif
     // Many edited versions of one conversation must not push out a quiet one.
     {
         w.shelf260.clear();w.total198=400000;
@@ -84,7 +122,10 @@ int main(){
         v.t=grow(v.t,1+rng()%300,int(40+rng()%4));
         if(v.t.size()>60000)v.t.resize(5000);
         const unsigned owner=rng()%4;
-        const auto used=ask(owner,v.space,v.t,v.cap,rng()%4==0?(v.cap==524288?300000:500):1);
+#ifdef OWN_LAB_SHARE261
+        if(rng()%2)for(auto &s:w.slots)s.last261-=std::chrono::seconds(60);
+#endif
+        const auto used=ask(owner,v.space,v.t,v.cap,rng()%3==0?(v.cap==524288 && rng()%2?300000:500):1);
         (used?hits:misses)++;
         const auto &s=slot(owner);
         assert(s.held==v.t && be.view(w.lane184[owner])==v.t);
@@ -98,4 +139,7 @@ int main(){
     }
     assert(hits>600 && misses>50 && be.renamed260>50);
     std::printf("shelf260 PASS hits=%zu misses=%zu moves=%u\n",hits,misses,be.renamed260);
+#ifdef OWN_LAB_SHARE261
+    std::printf("alone=%u slid=%u\n",be.alone,be.slid);
+#endif
 }

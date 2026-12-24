@@ -83,3 +83,37 @@ void adopt260(unsigned u,const Slot &q){
     s.space260=item.space;s.stamp198=item.stamp;
     if(!checking195)std::fprintf(stderr,"shelf260 take positions=%zu entries=%zu\n",s.held.size(),shelf260.size());
 }
+#ifdef OWN_LAB_SHARE261
+// The borrowed verifier cache needs the arena to itself. When only this request
+// runs, copy idle conversations out and close the gap below its own lease. They
+// come back like any parked lane. Conversations used moments ago keep their
+// place: two that alternate would only pay for copies. Never drop a record or a
+// kept prefix for this, and leave everything as it is when RAM is short.
+static constexpr std::chrono::seconds idle261{15};
+void alone261(unsigned u){
+    const auto start=std::chrono::steady_clock::now();
+    const auto leases=be.layout195();
+    if(!leases[u].limit)return;
+    unsigned mask=0;
+    size_t need=0;
+    for(unsigned i=0;i<4;++i)if(i!=u && leases[i].limit){
+        const auto &s=slots[i];
+        check(!s.rid && !s.tail95 && !s.wide98,"261 active neighbour");
+        mask|=1u<<i;
+        if(s.held.empty() || s.host198)continue;
+        const size_t bytes=be.candidate198(i,s.cap,s.held,map);
+        if(!bytes || (!proofing260 && start-s.last261<idle261))return;
+        need+=be.charge261(bytes);
+    }
+    if(!mask && !leases[u].begin)return;
+    size_t used=0;
+    for(const auto &s:slots)used+=s.host198.size198();
+    for(const auto &v:shelf260)used+=v.host.size198();
+    if(need && (need>be.free260() || used+need>total198))return;
+    for(unsigned i=0;i<4;++i)if(mask&(1u<<i))save198(i,u);
+    check(be.alone261(u),"261 lease move");
+    if(!checking195)std::fprintf(stderr,"alone261 parked=%d moved=%d us=%lld\n",__builtin_popcount(mask),
+        int(leases[u].begin!=0),(long long)std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now()-start).count());
+}
+#endif

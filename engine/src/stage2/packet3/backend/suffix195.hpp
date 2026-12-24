@@ -25,6 +25,14 @@ constexpr unsigned ceiling218=293632,stride218=ceiling218+64;
 // candidate marks of all 256 rows stay resident from L20 to the last layer.
 constexpr unsigned half260=block,ceiling260=489472,stride260=ceiling260+64;
 #endif
+#ifdef OWN_LAB_SHARE261
+#if !defined(OWN_LAB_SUFFIX218) || !defined(OWN_LAB_SMALL228) || defined(OWN_LAB_SPLIT260)
+#error 261 needs the aligned short and wide tiles and replaces the split scratch
+#endif
+// Every rank scores and selects an eighth of the rows, then all lists are
+// exchanged. The scratch of one eighth fits at every position.
+constexpr unsigned ranks261=8;
+#endif
 #ifdef OWN_LAB_SMALL228
 #ifndef OWN_LAB_TILE220
 #error 228 requires the aligned 128 and 256 suffix kernels
@@ -34,9 +42,21 @@ constexpr unsigned half260=block,ceiling260=489472,stride260=ceiling260+64;
 // half-rate source. Leave the entire tile to the verifier.
 constexpr unsigned mixed228=1024, late228=mixed228+block;
 static_assert(late228/2>512 && mixed228%align==0 && block==128);
+#ifdef OWN_LAB_SHARE261
+// A fresh short prompt may begin with a tile: no history, no scored row.
+// The value stands for the first grid point in plan228, which is zero.
+constexpr unsigned zero261=1;
+constexpr bool native_at(size_t at) { return at!=mixed228; }
+#else
 constexpr bool native_at(size_t at) { return at>=block && at!=mixed228; }
+#endif
 // Commit one real ring, run one tile and retain a final verifier row.
+#ifdef OWN_LAB_SHARE261
+// One tile from zero already fills every ring slot.
+constexpr unsigned proof_min=block+2;
+#else
 constexpr unsigned proof_min=2*block+1;
+#endif
 constexpr bool index228(long at,int rows,int si,int slot,int direct,int scored,const long *lengths) {
     if(at<0 || at>=long(floor) || !native_at(size_t(at)) ||
        (rows!=int(block) && rows!=int(align)) || at%rows || !lengths ||
@@ -62,6 +82,9 @@ constexpr bool large218(size_t at) {
     static_assert(ceiling260%align==0 && ceiling260>ceiling218 && ceiling260<=cap183::prompt && stride260%64==0 &&
         3*4096ull+(4ull*half260+align)*stride260<=cap183::tail_pools*240ull*783360);
     return native_at(at) && at<=ceiling260-align && at%align==0;
+#elif defined(OWN_LAB_SHARE261)
+    static_assert(cap183::prompt%align==0 && align%(8*ranks261)==0);
+    return native_at(at) && at<=cap183::prompt-align && at%align==0;
 #else
     return native_at(at) && at<=ceiling218-align && at%align==0;
 #endif
@@ -102,10 +125,17 @@ constexpr Plan plan(size_t held,size_t n,unsigned cap,bool exclusive) {
 // A verified short extension may cross the 4096 boundary, a fresh wide
 // prompt always belongs to the existing span planner. Never rewind.
 constexpr Plan plan228(size_t held,size_t n,unsigned cap,bool exclusive,unsigned first) {
-    if(!exclusive || (first!=block && first!=late228) || held>=floor ||
+    if(!exclusive || (first!=block && first!=late228
+#ifdef OWN_LAB_SHARE261
+        && first!=zero261
+#endif
+       ) || held>=floor ||
        (!held && n>=floor) || held>=n || n-held<minimum ||
        n>cap183::prompt || n>=cap)return {};
     unsigned begin=(unsigned(held)+block-1)/block*block;
+#ifdef OWN_LAB_SHARE261
+    if(first!=zero261)
+#endif
     if(begin<first)begin=first;
     if(begin==mixed228)begin=late228;
     unsigned end=(unsigned(n)-1)/block*block;
@@ -113,7 +143,11 @@ constexpr Plan plan228(size_t held,size_t n,unsigned cap,bool exclusive,unsigned
     if(begin>=end)return {};
     return {begin,end};
 }
+#ifdef OWN_LAB_SHARE261
+static_assert(native_at(0) && large218(0) && !native_at(mixed228) && !large218(mixed228));
+#else
 static_assert(!native_at(0) && !native_at(mixed228) && !large218(mixed228));
+#endif
 #endif
 #ifdef OWN_LAB_RAGGED245
 // Consume only full eight-row groups. Keep the final verifier launch

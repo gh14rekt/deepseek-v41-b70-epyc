@@ -130,7 +130,7 @@ void extend195(unsigned owner,unsigned cap,unsigned at,const std::vector<int> &i
     if(!valid195(rows) || comp_ids.size()!=at)
         throw std::runtime_error("195 invalid cursor");
     for(int c=0;c<8;++c){
-        for(int s=0;s<4;++s)if(tlen[c][s]!=tail170::published(s,at))
+        for(int s=0;s<4;++s)if(tlen[c][s]!=(at?tail170::published(s,at):0))
             throw std::runtime_error("195 source before");
         bind170(c,rows,true);
     }

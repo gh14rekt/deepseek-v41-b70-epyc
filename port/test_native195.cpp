@@ -90,13 +90,20 @@ struct Host {
         for(int c=0;c<8;++c){
             auto &s=space170[c];
             assert(s.scores && s.marks && !s.seen);
+#ifdef OWN_LAB_SHARE261
+            // The scratch holds one eighth of the tile at the full stride.
+            const unsigned part=unsigned(rows)/8;
+            assert(s.shared && s.stride==row148);
+#else
+            const unsigned part=unsigned(rows);
             assert(s.stride==(rows==256 ? suffix195::stride218:row148));
+#endif
             for(unsigned j=0;j<8;++j){
                 assert(valid195(rows) && s.seen==j);
                 ++s.seen;
             }
-            s.scores[0]=1;s.scores[size_t(s.stride)*rows-1]=2;
-            s.marks[0]=42;s.marks[size_t(s.stride)*rows-1]=24;
+            s.scores[0]=1;s.scores[size_t(s.stride)*part-1]=2;
+            s.marks[0]=42;s.marks[size_t(s.stride)*part-1]=24;
         }
         pos+=rows;lengths(pos);
         switch(fault){
@@ -168,7 +175,12 @@ int main(){
         Host h;
         h.pos=start;h.comp_ids.resize(start);
         if(start)h.lengths(start);
+        else std::memset(h.tlen,0,sizeof h.tlen);
+#ifdef OWN_LAB_SHARE261
+        if(start==1024){
+#else
         if(!start || start==1024){
+#endif
             reject([&]{tile(h,start);});assert(!h.decodes);
         }else{
             tile(h,start);

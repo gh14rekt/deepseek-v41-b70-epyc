@@ -149,6 +149,19 @@ inline sycl::event rotate147(sycl::queue &q,const XchgP8 x,float *const *p,uint3
         XchgQ8{x}.operator()<false,true>(it,a,b,c,d,e,f,g,h,err);
     });
 }
+#ifdef OWN_LAB_SHARE261
+// Index lists of a native tile: rank m holds lists [m*n,m*n+n) of 512 words.
+inline sycl::event lists261(sycl::queue &q,const XchgP8 x,float *const *p,uint32_t *err) {
+    const unsigned n=x.hi-x.lo;
+    if(x.protect || !x.seq || x.me>=8 || x.rows!=1 || !x.spin || x.off%16 || n%512 ||
+       n<12*512 || n>16384 || x.lo!=x.me*n || x.stride!=8*n)
+        throw std::invalid_argument("261 list shape");
+    auto a=p[0], b=p[1], c=p[2], d=p[3], e=p[4], f=p[5], g=p[6], h=p[7];
+    return q.parallel_for(sycl::nd_range<1>(1024,256),[=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(32)]] {
+        XchgQ8{x}.operator()<false,true>(it,a,b,c,d,e,f,g,h,err);
+    });
+}
+#endif
 #endif
 #ifdef OWN_LAB_OWNERS176
 inline void route176(sycl::queue &q,XchgP8 x,float *const *p,uint32_t *err,

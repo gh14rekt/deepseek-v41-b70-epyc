@@ -55,6 +55,10 @@ size_t init260(size_t bytes) {
 bool fits260(size_t bytes) const {
     return bytes && bytes<=budget198 && pool260::Pool::need((bytes+TILES-1)/TILES)<=park260.left();
 }
+#ifdef OWN_LAB_SHARE261
+// What one more snapshot takes from the pool, in whole chunks on every card.
+size_t charge261(size_t bytes) const { return pool260::Pool::need((bytes+TILES-1)/TILES)*TILES*pool260::chunk; }
+#endif
 size_t free260() const { return park260.left()*TILES*pool260::chunk; }
 // A sole warm lease at offset zero may have been restored into any lane. The
 // borrowed verifier cache needs lane zero. Rename the lane: the lease keeps its

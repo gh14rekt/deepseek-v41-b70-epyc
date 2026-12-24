@@ -11,7 +11,14 @@ struct alignas(64) Space170 {
 #ifdef OWN_LAB_SPLIT260
     bool halves=false;
 #endif
+#ifdef OWN_LAB_SHARE261
+    bool shared=false;
+#endif
 } space170[TILES]{};
+#ifdef OWN_LAB_SHARE261
+// Off only for the reference arm of the boot proof.
+bool share261=true;
+#endif
 #ifdef OWN_LAB_SPLIT260
 // Set only by the boot proof: use the split layout at any wide position.
 bool force260=false;
@@ -50,6 +57,12 @@ void bind170(int c,unsigned r,bool begin) {
     const bool halves=wide && suffix195::split260(begin195,force260);
     if(halves)stride=suffix195::stride260;
 #endif
+#ifdef OWN_LAB_SHARE261
+    const bool shared=share261 && lane195.limit;
+    if(shared)stride=tail170::ss;
+    else if(wide && begin195>suffix195::ceiling218-suffix195::align)
+        throw std::runtime_error("261 unshared position");
+#endif
 #else
     constexpr bool wide=false;
 #endif
@@ -66,6 +79,9 @@ void bind170(int c,unsigned r,bool begin) {
         throw std::runtime_error("170 native scratch lease");
     const auto plan=
 #ifdef OWN_LAB_SUFFIX218
+#ifdef OWN_LAB_SHARE261
+        shared ? tail170::share261(r) :
+#endif
 #ifdef OWN_LAB_SPLIT260
         halves ? tail170::halves260(r,stride) :
 #endif
@@ -83,6 +99,9 @@ void bind170(int c,unsigned r,bool begin) {
 #ifdef OWN_LAB_SPLIT260
         s.halves=halves;
 #endif
+#ifdef OWN_LAB_SHARE261
+        s.shared=shared;
+#endif
         s.guard[0]=a;
         s.scores=reinterpret_cast<float*>(a+page);
         s.guard[1]=a+plan.mid;
@@ -95,6 +114,9 @@ void bind170(int c,unsigned r,bool begin) {
         if(!s.scores || !s.marks || s.stride!=stride ||
 #ifdef OWN_LAB_SPLIT260
            s.halves!=halves ||
+#endif
+#ifdef OWN_LAB_SHARE261
+           s.shared!=shared ||
 #endif
            s.seen!=expected170 || s.guard[0]!=a ||
            s.guard[1]!=a+plan.mid || s.guard[2]!=a+plan.total-page)

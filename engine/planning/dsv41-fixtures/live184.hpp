@@ -54,6 +54,9 @@ struct Live86 {
 #ifdef OWN_LAB_SHELF260
         uint64_t space260=0;      // workspace that produced this history, 0 when unknown
 #endif
+#ifdef OWN_LAB_SHARE261
+        std::chrono::steady_clock::time_point last261{};      // end of its latest request
+#endif
     } slots[4];
     Model &be;
     const std::vector<int32_t>& map;
@@ -310,6 +313,9 @@ struct Live86 {
         }
 #endif
         s.rid=0;
+#ifdef OWN_LAB_SHARE261
+        s.last261=std::chrono::steady_clock::now();
+#endif
 #ifdef OWN_LAB_C16_236
         unsigned alive240=0;
         for(auto &owner:slots)alive240+=unsigned(owner.rid!=0);
@@ -605,6 +611,10 @@ struct Live86 {
             }
 #endif
             q.held=std::move(old);
+#ifdef OWN_LAB_SHARE261
+            if(!busy && !lab93 && (!checking195 || proofing260) && solo57 && q.left>=128 &&
+               q.used>=floor260 && deferred184.empty())alone261(unsigned(u));
+#endif
 #ifdef OWN_LAB_SHELF260
             // A conversation restored into another lane, alone on the cards,
             // moves to lane zero and gets the larger verifier cache again.
@@ -1046,6 +1056,29 @@ struct Live86 {
 #endif
 #ifdef OWN_LAB_SHARE233
 #include "proof233.inc"
+#ifdef OWN_LAB_SHORT241
+    // Short windows beside a live decoder, on every grid the 228 gate allows.
+    void shorts241() {
+#ifdef OWN_LAB_SHARE261
+        if(first228==suffix195::zero261){
+            proof233(0,641,{256,512,640},suffix195::zero261);
+            narrow235=true;
+            proof233(0,1281,{1024,1152,1280},suffix195::zero261);
+            narrow235=false;
+        }
+#endif
+        if(first228 && first228<=suffix195::block){
+            proof233(0,385,{128,256,384},128);
+            narrow235=true;
+            proof233(0,1281,{1024,1152,1280},128);
+            narrow235=false;
+        }
+        if(first228){
+            proof233(0,1537,{1152,1280,1536},1152);
+            proof233(3000,5377,{3072,4096,5376},first228);
+        }
+    }
+#endif
 #ifdef OWN_LAB_CONE235
 #include "proof235.inc"
 #include "proof250.inc"
@@ -1251,16 +1284,7 @@ struct Live86 {
             proof233();
             narrow235=false;
 #ifdef OWN_LAB_SHORT241
-            if(first228==128){
-                proof233(0,385,{128,256,384},128);
-                narrow235=true;
-                proof233(0,1281,{1024,1152,1280},128);
-                narrow235=false;
-            }
-            if(first228){
-                proof233(0,1537,{1152,1280,1536},1152);
-                proof233(3000,5377,{3072,4096,5376},first228);
-            }
+            shorts241();
 #endif
 #ifdef OWN_LAB_BLEND242
             blend242=true;
@@ -1311,7 +1335,11 @@ struct Live86 {
         allow240=true;
 #endif
 #ifdef OWN_LAB_SHORT241
+#ifdef OWN_LAB_SHARE261
+        check(!on241 && (first228==suffix195::zero261 || first228==128 || first228==1152),"244 short proof");
+#else
         check(!on241 && (first228==128 || first228==1152),"244 short proof");
+#endif
         on241=true;
 #endif
 #ifdef OWN_LAB_BLEND242

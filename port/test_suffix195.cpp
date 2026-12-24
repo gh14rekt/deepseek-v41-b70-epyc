@@ -7,6 +7,8 @@
 using namespace suffix195;
 #ifdef OWN_LAB_SPLIT260
 static constexpr size_t top=ceiling260;
+#elif defined(OWN_LAB_SHARE261)
+static constexpr size_t top=cap183::prompt;
 #elif defined(OWN_LAB_SUFFIX218)
 static constexpr size_t top=ceiling218;
 #endif
@@ -52,10 +54,20 @@ static void test228(){
     static_assert(plan228(0,1629,65536,true,128).visits()==6);
     static_assert(!plan228(0,1629,65536,true,128).contains(1024));
     unsigned pairs=0,seen=0;
-    for(unsigned first:{128u,1152u})for(unsigned n=1;n<=4353;++n) {
+#ifdef OWN_LAB_SHARE261
+    static_assert(plan228(0,130,65536,true,zero261).visits()==1 && plan228(0,130,65536,true,zero261).contains(0));
+    static_assert(!plan228(0,128,65536,true,zero261) && !plan228(0,129,65536,false,zero261));
+    static_assert(plan228(0,897,65536,true,zero261).visits()==4 && plan228(0,2305,65536,true,zero261).begin==0);
+    static_assert(!plan228(0,4096,65536,true,zero261) && plan228(5,300,65536,true,zero261).begin==128);
+    const unsigned firsts[]={zero261,128u,1152u};
+#else
+    const unsigned firsts[]={128u,1152u};
+#endif
+    for(unsigned grid:firsts)for(unsigned n=1;n<=4353;++n) {
         for(unsigned held:{0u,1u,7u,127u,128u,129u,383u,513u,895u,896u,897u,
                            1023u,1024u,1025u,1151u,1152u,1153u,3968u,4095u,4096u,n-1}){
-            const auto v=plan228(held,n,65536,true,first);
+            const unsigned first=grid==1?0:grid;
+            const auto v=plan228(held,n,65536,true,grid);
             ++pairs;
             bool exists=false;
             if(held<floor && (held || n<floor))
@@ -86,7 +98,11 @@ static void test228(){
             lengths[i]=(a+i+1)/(si==3?1:2);
             direct+=lengths[i]<=512;
         }
+#ifdef OWN_LAB_SHARE261
+        const bool ok=a!=1024 && a%m==0;
+#else
         const bool ok=a && a!=1024 && a%m==0;
+#endif
         assert(index228(a,m,si,slot,direct,m-direct,lengths)==ok);
         assert(!index228(a,m,(si+1)%4,slot,direct,m-direct,lengths));
         assert(!index228(a,m,si,slot,m-direct,direct,lengths));
@@ -113,6 +129,10 @@ int main(){
     static_assert(split260(4352,true) && !split260(4224,true));
     static_assert(width(ceiling260-256,ceiling260+512)==256 && width(ceiling260,ceiling260+512)==128);
     static_assert(!split260(ceiling260) && !split260(ceiling260,true));
+#elif defined(OWN_LAB_SHARE261)
+    // Every aligned position up to the end of the longest prompt.
+    static_assert(width(ceiling218,ceiling218+512)==256 && width(cap183::prompt-512,cap183::prompt)==256);
+    static_assert(width(cap183::prompt-256,cap183::prompt)==128 && !large218(cap183::prompt));
 #else
     static_assert(width(ceiling218,ceiling218+512)==128);
 #endif
@@ -130,6 +150,9 @@ int main(){
 #ifdef OWN_LAB_SPLIT260
     assert(run(ceiling218-512,ceiling218+513,524288,true)==4);
     assert(run(ceiling260-512,ceiling260+513,524288,true)==6);
+#elif defined(OWN_LAB_SHARE261)
+    assert(run(ceiling218-512,ceiling218+513,524288,true)==4);
+    assert(run(cap183::prompt-1024,cap183::prompt-1,524288,true)==4);
 #else
     assert(run(ceiling218-512,ceiling218+513,524288,true)==6);
 #endif

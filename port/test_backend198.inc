@@ -63,9 +63,25 @@
     size_t budget=size_t(1)<<50;
     unsigned renamed260=0;
     bool force260=false;
+#ifdef OWN_LAB_SHARE261
+    bool share261=true;
+    unsigned alone=0,slid=0;
+    // Same contract as the backend: the others leave, the last one moves to zero.
+    bool alone261(unsigned u){
+        assert(safe && !active && !borrowed && !core);
+        const auto l=pool.get(u);
+        assert(l.limit);
+        for(unsigned i=0;i<4;++i)if(i!=u && pool.get(i).limit)assert(pool.release(pool.get(i)));
+        ++alone;
+        if(l.begin){++slid;const auto n=pool.reserve(u,l.limit-257,1);assert(!n.begin && n.limit==l.limit);}
+        return true;
+    }
+#endif
     size_t init260(size_t n){budget=n;return n;}
     bool fits260(size_t n)const{return n>0;}
-    size_t free260()const{return 0;}
+    size_t spare261=size_t(1)<<40;
+    size_t free260()const{return spare261;}
+    size_t charge261(size_t n)const{return n;}
     const std::vector<int> &view(unsigned u)const{return u==owner?comp_ids:saved[u];}
     bool relabel260(unsigned u){
         assert(safe && !active && !borrowed && !core);

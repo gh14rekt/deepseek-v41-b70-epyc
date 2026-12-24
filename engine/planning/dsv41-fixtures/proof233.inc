@@ -32,7 +32,11 @@ void proof233(unsigned at=4096, unsigned n=4737,
     const auto saved_first=first228;
     if(grid){
         check(n%8==1 && n>at && at%8==0 && !on241 && grid>=first228 &&
-              (grid==128 || grid==1152),"241 preflight shape");
+              (grid==128 || grid==1152
+#ifdef OWN_LAB_SHARE261
+               || grid==suffix195::zero261
+#endif
+              ),"241 preflight shape");
         first228=grid;
         const auto plan=suffix195::plan228(at,n,131072,true,grid);
         check(bool(plan),"241 empty proof plan");

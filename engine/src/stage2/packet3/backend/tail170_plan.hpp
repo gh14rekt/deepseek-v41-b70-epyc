@@ -75,6 +75,13 @@ inline Space halves260(unsigned r,size_t stride) {
 }
 #endif
 #endif
+#ifdef OWN_LAB_SHARE261
+// Scores and marks of the rows of one rank, at the full stride.
+inline Space share261(unsigned r) {
+    if(r<96 || r>256 || r%8)throw std::runtime_error("261 shared scratch");
+    return {page+4*ss*(r/8),3*page+5*ss*(r/8)};
+}
+#endif
 inline Space scratch(unsigned r) {
     if(!r || r>255)throw std::runtime_error("170 scratch rows");
     return {page+4*ss*r,3*page+5*ss*r};
