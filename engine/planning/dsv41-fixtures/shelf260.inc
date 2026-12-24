@@ -45,9 +45,28 @@ void stash260(unsigned u){
     s=Slot{};
     stale260=false;
 }
-// Bring back the longest kept prefix of this request, if it beats what the
-// lane holds now. From here on it is an ordinary parked lane.
-void adopt260(unsigned u,const Slot &q){
+// The longest kept prefix of this request, if it beats what the lane holds now.
+// Reads only: the request may still have to wait, or be refused or cancelled.
+static constexpr size_t none264=size_t(-1);
+size_t pick264(unsigned u,const Slot &q)const{
+    if(!q.space260)return none264;
+    const auto now=std::chrono::steady_clock::now();
+    auto prefix=[&](const std::vector<int> &held,int client,uint64_t space){
+        return space==q.space260 && client==q.client185 && !held.empty() && held.size()<q.input.size() &&
+               std::equal(held.begin(),held.end(),q.input.begin());
+    };
+    const auto &s=slots[u];
+    size_t best=prefix(s.held,s.client185,s.space260)?s.held.size():0;
+    size_t pick=none264;
+    for(size_t i=0;i<shelf260.size();++i){
+        const auto &v=shelf260[i];
+        if(now-v.used<=keep260 && v.held.size()>best && prefix(v.held,v.client,v.space)){best=v.held.size();pick=i;}
+    }
+    return pick;
+}
+// The request is admitted. Bring its pick back into the lane. From here on it
+// is an ordinary parked lane. Call only with the pick of this same request.
+void adopt260(unsigned u,const Slot &q,size_t pick){
     const auto now=std::chrono::steady_clock::now();
     {
         // An edited, regenerated or compacted history leaves its predecessor
@@ -57,25 +76,18 @@ void adopt260(unsigned u,const Slot &q){
         const size_t common=size_t(std::mismatch(r.held.begin(),r.held.begin()+long(n),q.input.begin()).first-r.held.begin());
         stale260=q.space260 && r.space260==q.space260 && r.client185==q.client185 && common>=floor260 && common>=r.held.size()/2;
     }
+    Shelf260 item;
+    if(pick!=none264){
+        check(pick<shelf260.size(),"264 shelf pick");
+        item=std::move(shelf260[pick]);
+        shelf260.erase(shelf260.begin()+long(pick));
+    }
     std::erase_if(shelf260,[&](const Shelf260 &v){return now-v.used>keep260;});
-    if(!q.space260)return;
-    auto prefix=[&](const std::vector<int> &held,int client,uint64_t space){
-        return space==q.space260 && client==q.client185 && !held.empty() && held.size()<q.input.size() &&
-               std::equal(held.begin(),held.end(),q.input.begin());
-    };
-    auto &s=slots[u];
-    size_t best=prefix(s.held,s.client185,s.space260)?s.held.size():0;
-    size_t pick=shelf260.size();
-    for(size_t i=0;i<shelf260.size();++i)
-        if(shelf260[i].held.size()>best && prefix(shelf260[i].held,shelf260[i].client,shelf260[i].space)){
-            best=shelf260[i].held.size();pick=i;
-        }
-    if(pick==shelf260.size())return;
-    Shelf260 item=std::move(shelf260[pick]);
-    shelf260.erase(shelf260.begin()+long(pick));
+    if(pick==none264)return;
     // The present occupant may still live on the cards. Copy it out first.
     if(slots[0].tail95)release184(slots[0]);
     stash260(u);
+    auto &s=slots[u];
     s.host198=std::move(item.host);
     s.host198.owner=owner198(u);
     s.held=std::move(item.held);

@@ -106,6 +106,45 @@ int main(){
         for(int i=0;i<30;i++){busy.push_back(1);busy[8000]=600+i;ask(0,3,busy,524288);}
         assert(ask(0,3,grow(quiet,5,2),524288)==9000);
     }
+    // A request that has to wait changes nothing until it is admitted.
+    for(int end=0;end<3;++end){
+        w.shelf260.clear();
+        for(int i=0;i<4;++i){w.slots[i]={};w.lane184[i]=i;}
+        be.discard184();
+        w.total198=40ull<<20;
+        std::vector<int> x(9000,71),y(9000,72),z(9000,73);
+        ask(0,1,x,524288,300000);w.request("C "+std::to_string(rid));
+        ask(0,1,y,524288);                                      // x is on the shelf, y in the lane
+        assert(ask(1,2,z,524288,300000)==0 && slot(1).rid && be.borrowed);
+        const auto saves=be.saved198;
+        const auto stamp=w.shelf260.at(0).used;
+        x=grow(x,300,4);
+        w.request("W 1 0 1");
+        std::string s="D 9001 524288 0 300000 0 "+std::to_string(x.size());
+        for(int v:x)s+=" "+std::to_string(v);
+        w.request(s);
+        auto intact=[&]{
+            return w.shelf260.size()==1 && w.shelf260[0].held==std::vector<int>(9000,71) && w.shelf260[0].used==stamp &&
+                   slot(0).held==y && !slot(0).rid && slot(1).rid && be.borrowed && be.saved198==saves;
+        };
+        assert(w.deferred184.size()==1 && intact());
+        w.receive(false);                                         // still no room
+        assert(w.deferred184.size()==1 && intact());
+        if(!end){
+            w.request("C 9001");assert(w.deferred184.empty() && intact());
+            w.request("C "+std::to_string(rid));
+            assert(ask(0,1,grow(y,20,4),524288)==9000);           // the lane is still warm
+            assert(ask(0,1,x,524288)==9000 && w.shelf260.size()==1);
+        } else {
+            if(end==2)w.shelf260[0].used-=std::chrono::hours(7);  // expired while waiting
+            w.request("C "+std::to_string(rid));
+            w.receive(false);
+            assert(w.deferred184.empty() && slot(0).rid==9001 && slot(0).used==(end==1?9000u:0u));
+            assert(w.shelf260.size()==1 && w.shelf260[0].held==y);
+            while(slot(0).rid && slot(0).anchor<0)w.prefill(w.lane184[0],true);
+            assert(slot(0).held==x);w.request("C 9001");
+        }
+    }
     w.total198=1000000;
     // Random traffic against a reference. Reuse is always an exact own prefix.
     std::mt19937 rng(260);

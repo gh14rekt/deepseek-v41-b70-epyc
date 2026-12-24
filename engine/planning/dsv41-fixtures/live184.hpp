@@ -458,7 +458,10 @@ struct Live86 {
 #ifdef OWN_LAB_SHELF260
         q.space260=spaces260[ext];
         stale260=false;
-        if(!required223 && !lab93 && (!checking195 || proofing260))adopt260(u,q);
+        // Choose now, move after admission. A queued, refused or cancelled
+        // request must leave the lane, the shelf and the borrowed cache alone.
+        const bool shelf264=!required223 && !lab93 && (!checking195 || proofing260);
+        const size_t choice264=shelf264?pick264(unsigned(u),q):none264;
 #endif
         // Exact extension only. Re-evaluate the pending last token, never
         // truncate compressed KV or trust a client-provided prefix length.
@@ -466,13 +469,19 @@ struct Live86 {
 #ifdef OWN_LAB_TUNE233
         if(!busy && !checking195)mode233();
 #endif
-        const bool same=!lab93 && slots[u].client185==q.client185 &&
 #ifdef OWN_LAB_SHELF260
+        const bool taken264=choice264!=none264;
+        const int kept264=taken264?shelf260[choice264].cap:slots[u].cap;
+        // A pick is an exact prefix of the same client class and workspace.
+        const bool same=taken264 || (!lab93 && slots[u].client185==q.client185 &&
             slots[u].space260==q.space260 &&
+#else
+        const int kept264=slots[u].cap;
+        const bool same=(!lab93 && slots[u].client185==q.client185 &&
 #endif
             !old.empty() &&
-            old.size()<q.input.size() && std::equal(old.begin(),old.end(),q.input.begin());
-        bool extending=same && serve184::fits185(slots[u].cap,n,q.left);
+            old.size()<q.input.size() && std::equal(old.begin(),old.end(),q.input.begin()));
+        bool extending=same && serve184::fits185(kept264,n,q.left);
 #ifdef OWN_LAB_PARK198
         if(required223 && (busy || !extending || old.size()!=size_t(required223) ||
            slots[u].host198 || !be.candidate198(u,slots[u].cap,old,map)))
@@ -482,7 +491,7 @@ struct Live86 {
         // enqueue. Re-evaluate the exact input and physical cap on replay.
         if(busy && !lab93) {
             static_assert(kv83::Pool::page==256);
-            const unsigned candidate=extending?unsigned(slots[u].cap):
+            const unsigned candidate=extending?unsigned(kept264):
                 serve184::physical234(q.client185,n,q.left,false);
             unsigned need=serve184::booked234(candidate);
             bool elastic=q.client185==524288;
@@ -519,6 +528,9 @@ struct Live86 {
         // On contention, drain and discard the borrowed cache before
         // rebinding any tail. The committed KV lease stays in the pool.
         if(slots[0].tail95)release184(slots[0]);
+#ifdef OWN_LAB_SHELF260
+        if(shelf264)adopt260(unsigned(u),q,choice264);
+#endif
 #ifdef OWN_LAB_CARRY216
         // Grow only a sole, joined, resident 512K client at offset zero. An
         // exact short suffix can keep its committed rows, rings and anchors.

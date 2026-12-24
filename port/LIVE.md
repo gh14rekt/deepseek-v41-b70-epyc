@@ -10,7 +10,7 @@ On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 
 
 ## Profile 262
 
-- **Conversation shelf.** A conversation that loses its owner slot can stay in host RAM and return bit for bit, in any slot. The pool takes 96 GiB of pinned memory at start. Set another whole number of GiB with `SHELF_GIB` at build time. The adapter keeps a conversation only when a trusted gateway sends `X-B70-Space`, a workspace number of 15 lowercase hexadecimal characters. A prompt never finds a conversation of another workspace. Without the header nothing is shelved.
+- **Conversation shelf.** A conversation that loses its owner slot can stay in host RAM and return bit for bit, in any slot. The pool takes 96 GiB of pinned memory at start. Set another whole number of GiB with `SHELF_GIB` at build time. The adapter keeps a conversation only when a trusted gateway sends `X-B70-Space`, a workspace number of 15 lowercase hexadecimal characters. A prompt never finds a conversation of another workspace. Without the header nothing is shelved. The shelf changes only when a request is admitted: one that is refused or cancelled while it waits leaves every conversation where it was.
 - **Shared index scoring.** In native tiles each card scores an eighth of the rows and the cards exchange the lists.
 - **A free pool for a sole request.** Idle neighbours move to host RAM, so the only active request gets the larger verifier cache.
 - **Exact wide appends.** A sole request with at least 4,096 held rows reads a long append in spans of up to 4,096 rows. They use the arithmetic of native tiles, so logits and state stay identical.
