@@ -2462,6 +2462,12 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
             if(!wide154 || offset154 || !blh)throw std::runtime_error("154 mask geometry");
             rebuild154(c,pos,rcd,blh+32*unsigned(range36.slot)*block148);
         }
+#ifdef OWN_LAB_WIDE262
+        else if(L>20 && !wide154 && mixed262() && remask262) {
+            if(!blh)throw std::runtime_error("262 mask geometry");
+            rebuild154(c,pos,rcd+offset154,blh+32*unsigned(range36.slot)*block148,true);
+        }
+#endif
 #endif
 #else
         if(ms || ccm)throw std::runtime_error("index147 rows");

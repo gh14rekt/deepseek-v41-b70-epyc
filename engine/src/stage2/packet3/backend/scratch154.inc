@@ -46,16 +46,26 @@ void guard_scratch154(long rid,bool end) {
 // Rebuild even that fallback's bytes on the in-order queue before each
 // read. There is no cross-visit mask dependency beyond the short tier.
 // Aligned global vector stores do not straddle any block boundaries.
-void rebuild154(int c,long pos,uint8_t *dst,const int32_t *blocks) {
+// The marks of short slots share this buffer. A last span across 16384 has
+// live slots of both kinds, and the long ones overwrite the short marks. Such
+// a short slot restores its own marks from its list before every later read.
+#ifdef OWN_LAB_WIDE262
+bool mixed262() const {
+    const auto g=grid171();
+    return span120+1==spans120() && g.start(int(span120))<16384 && g.end()>16384;
+}
+#endif
+void rebuild154(int c,long pos,uint8_t *dst,const int32_t *blocks,bool narrow=false) {
+    const size_t stride=narrow?short154:row148;
     constexpr unsigned WG=256;
     const unsigned start=unsigned(pos)+32*c;
-    if(pos<16384 || start+32>row148-64 || !blocks || !dst)
+    if((pos<16384)!=narrow || start+32>stride-64 || !blocks || !dst)
         throw std::runtime_error("154 long mask");
-    ++scratch154[c].rebuilt;
+    if(!narrow)++scratch154[c].rebuilt;
     auto e=qs[c].parallel_for(sycl::nd_range<1>(32*WG,WG),[=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(16)]] {
         const unsigned r=it.get_group(0), tid=it.get_local_id(0);
         const unsigned n=start+r+1, nb=(n+7)/8;
-        auto *d=dst+size_t(r)*row148;
+        auto *d=dst+size_t(r)*stride;
         auto *list=blocks+size_t(r)*block148;
         for(unsigned j=tid;j<nb;j+=WG){
             for(unsigned k=0;k<8;++k)d[8*j+k]=0;

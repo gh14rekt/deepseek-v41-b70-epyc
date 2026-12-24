@@ -9,7 +9,7 @@ using namespace suffix195;
 static constexpr size_t top=ceiling260;
 #elif defined(OWN_LAB_SHARE261)
 static constexpr size_t top=cap183::prompt;
-#elif defined(OWN_LAB_SUFFIX218)
+#else
 static constexpr size_t top=ceiling218;
 #endif
 static unsigned run(size_t a,size_t b,unsigned cap,bool one) {

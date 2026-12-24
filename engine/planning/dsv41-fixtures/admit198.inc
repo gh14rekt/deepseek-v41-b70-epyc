@@ -98,4 +98,7 @@ int admit198(unsigned u,unsigned cap,unsigned busy,bool restore){
 #ifdef OWN_LAB_SHELF260
 #include "shelf260.inc"
 #include "proof260.inc"
+#ifdef OWN_LAB_WIDE262
+#include "proof262.inc"
+#endif
 #endif

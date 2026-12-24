@@ -82,7 +82,7 @@ void end176(long rid) {
         auto &v=owners176[c];
 #ifdef OWN_LAB_CAP183
         unsigned proofs=rid==1080 || (!c && rid==1070)?blocks171():0u;
-        v.n.end(alternate?pre171(spans120()):0,proofs,alternate?serve184::active(rid).aligned/256:0,serve184::active(rid).aligned/256);
+        v.n.end(alternate?pre171(spans120()):0,proofs,alternate?blocks171():0,blocks171());
 #else
         unsigned proofs=rid==1080 || (!c && rid==1070)?128u:0u;
         v.n.end(alternate?spans120()*16:0,proofs);
@@ -117,7 +117,7 @@ uint32_t exchange176(int c,int l) {
        ((l==14)?(range36.pass!=1 || range36.begin!=14 || range36.end!=15):!range36.prefix()))
         throw std::runtime_error("176 exchange overlap");
 #ifdef OWN_LAB_CAP183
-    owners176[c].n.visit(pos,l,pre171(span120+1));
+    owners176[c].n.visit(int(pos-base262()),l,pre171(span120+1));
 #else
     owners176[c].n.visit(pos,l);
 #endif

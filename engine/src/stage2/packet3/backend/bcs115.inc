@@ -54,7 +54,17 @@ int width171() const {return grid171().live(span120);}
 unsigned blocks171() const {return unsigned(grid171().blocks);}
 unsigned pre171(unsigned at) const {return unsigned(grid171().before(at));}
 unsigned omit171(unsigned at) const {return 36u*pre171(early167(at));}
-long start171(unsigned at) const {return long(pre171(at))*256;}
+long start171(unsigned at) const {return grid171().start(int(at));}
+// An append keeps the committed history below this position. No list of an
+// index layer is short there, and ledgers count blocks from this point.
+long base262() const {return grid171().base;}
+unsigned fills262() const {
+#ifdef OWN_LAB_CAP183
+    return base262()?0u:serve184::fills186(blocks171());
+#else
+    return 0;
+#endif
+}
 #ifdef OWN_LAB_CAP183
 unsigned groups184() const {return serve184::active(request115).full();}
 unsigned completed184() const {
@@ -68,7 +78,8 @@ unsigned ordinal184() const {
     return span120-offset;
 }
 #endif
-unsigned old171() const {return deep167()?blocks171()-16:0u;}
+unsigned last262() const {return unsigned(grid171().last());}
+unsigned old171() const {return deep167()?blocks171()-last262():0u;}
 #endif
 unsigned span120=0;
 #ifdef OWN_LAB_X1173
@@ -516,7 +527,7 @@ void finish115(long rid) {
         require115(v.issued==v.joined && v.joined==count119() &&
 #endif
 #ifdef OWN_LAB_SKIP161
-                   v.fused==full161(),"coverage");
+                   v.fused==(o.shared_mode56?full161():0u),"coverage");
 #else
                    v.fused==(fused120()?640*spans120():0),"coverage");
 #endif

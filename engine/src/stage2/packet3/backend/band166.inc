@@ -23,13 +23,13 @@ bool band166() const {
 #endif
 }
 unsigned offset166(int L) const {
-    return L>=22 && band166() ? Band166::start(L) : 0u;
+    return L>=22 && band166() ? unsigned(grid171().band(L)) : 0u;
 }
 unsigned lost166(int after) const {
-    return band166()?Band166::prior(after):0u;
+    return band166()?unsigned(grid171().lost(after)):0u;
 }
 unsigned first166(int L) const {
-    return L>=22 && band166() && span120+1==spans120() ? Band166::start(L) : 0u;
+    return L>=22 && band166() && span120+1==spans120() ? unsigned(grid171().band(L)) : 0u;
 }
 bool omit166() {
     const auto &r=range36;
@@ -38,11 +38,18 @@ bool omit166() {
     if(r.begin>=40 || r.end!=r.begin+1 || r.slot<0 || r.slot>=16 ||
        (r.pass!=1 && r.pass!=2) || !Plan164::enabled(request115))
         throw std::runtime_error("166 unsupported visit");
-    Band166::validate(r.begin,start,o.q4_batch44);
+    const auto g262=grid171();
+    if(g262.last()==16)Band166::validate(r.begin,start,o.q4_batch44);
+    else if(start%2 || start>=unsigned(g262.last()) || o.q4_batch44!=1 || int(start)!=g262.band(r.begin^1) ||
+            start*256+Band166::need(r.begin)>unsigned(g262.last())*256)
+        throw std::runtime_error("262 unsafe first slot");
     if(unsigned(r.slot)>=start)return false;
     if(!skip_head || pos+256>dr_keep_from)throw std::runtime_error("166 live head or draft");
 #ifdef OWN_LAB_SPAN171
-    Band166::omit(removed166,r.begin,r.pass,r.slot,pos,grid171().end());
+    if(g262.last()==16)Band166::omit(removed166,r.begin,r.pass,r.slot,pos,g262.end());
+    else if(removed166!=2*lost166(r.begin)+(r.pass-1)*start+unsigned(r.slot) ||
+            pos!=g262.at(span120,r.slot) || pos+256>g262.end()-long(Band166::need(r.begin)))
+        throw std::runtime_error("262 live visit dropped");
 #else
     Band166::omit(removed166,r.begin,r.pass,r.slot,pos,long(spans120())*4096);
 #endif

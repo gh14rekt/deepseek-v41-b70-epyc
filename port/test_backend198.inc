@@ -1,7 +1,18 @@
     struct Store198{
         std::vector<int> copy;
-        unsigned ext=9,owner=9,cap=0;
+        unsigned owner=9,cap=0;
+#ifdef OWN_LAB_SHELF260
+        // Size only. A misreported record must be refused.
+        struct Fake{
+            size_t n=0;long d=0;
+            void resize(size_t k){n=k;}
+            size_t size()const{return size_t(long(n)+d);}
+            bool empty()const{return !size();}
+            void misreport(long k){d+=k;}
+        } data;
+#else
         std::vector<char> data;
+#endif
         uint64_t generation=0;
         size_t mocked=0;
         size_t size198() const {return mocked?mocked:copy.size()*4;}
@@ -26,13 +37,13 @@
         auto &data=u==owner?comp_ids:saved[u];
         if(load){
             if(lease.generation<=s.generation)throw std::runtime_error("198 stale snapshot");
-            assert(ext==s.ext && s.copy==held && s.cap==cap);
+            assert(ext==s.owner && s.copy==held && s.cap==cap);
             data=std::move(s.copy);
             s=Store198{};
             ++loaded198;
         }else{
             assert(data==held);
-            s.copy=data;s.ext=ext;s.generation=lease.generation;
+            s.copy=data;s.generation=lease.generation;
             s.owner=ext;s.cap=cap;s.data.resize(data.size());
             data.assign(data.size(),-1);
             ++saved198;

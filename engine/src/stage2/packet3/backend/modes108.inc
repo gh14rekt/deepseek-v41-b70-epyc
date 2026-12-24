@@ -9,6 +9,10 @@ static bool lab108() {
 #include "bcs115.inc"
 #endif
 int depth108=0;
+#ifdef OWN_LAB_WIDE262
+bool coarse262=false;   // boot measurement only: the arithmetic of fresh prompts
+bool remask262=true;    // boot measurement only: false repeats the old reads
+#endif
 bool balanced108=false,coop108=false;
 struct alignas(64) Counts108 {
     uint64_t dp=0,shared=0,wire=0,decode=0;
@@ -130,11 +134,18 @@ void arm108(long rid) {
     if(mode>8)throw std::runtime_error("unknown 108 mode");
     constexpr bool fp32wire111=false;
 #endif
+#ifdef OWN_LAB_WIDE262
+    // An append must equal the native tiles bit for bit. Those use the exact
+    // expert and shared kernels, so its spans do too. Fresh prompts keep theirs.
+    const bool exact262=serve184::active(rid).base!=0 && !coarse262;
+#else
+    constexpr bool exact262=false;
+#endif
     balanced108=mode==5;
     coop108=mode==6;
-    o.q4_dpas42=o.down85=(fp32wire111 || mode==1 || mode==4 || mode==5);
+    o.q4_dpas42=o.down85=!exact262 && (fp32wire111 || mode==1 || mode==4 || mode==5);
     o.wire85=(mode==2 || mode==4 || mode==5);
-    o.shared_mode56=(fp32wire111 || mode==3 || mode==4 || mode==5 || mode==6)?2:0;
+    o.shared_mode56=!exact262 && (fp32wire111 || mode==3 || mode==4 || mode==5 || mode==6)?2:0;
 #ifdef OWN_LAB_BCS115
     arm115(rid);
 #ifdef OWN_LAB_OWNER146
@@ -268,6 +279,36 @@ void cancel184(){
     std::fprintf(stderr,"184 early cancellation checked and drained at span %u\n",span120);
     clean184();
 }
+#ifdef OWN_LAB_WIDE262
+bool poison262=false;   // boot proof only: old upper windows become garbage
+bool sole262() const {
+    const auto l=arena83.get(0);
+    return safe76 && !bound76 && !l.begin && l.limit && !l.owner && !arena83.get(1).limit &&
+           !arena83.get(2).limit && !arena83.get(3).limit;
+}
+// The last span of an append is complete. Run every coverage check of a full
+// prompt, give the scratch back and leave a joined owner without a borrowed
+// cache. The remaining rows continue on the ordinary tiles and verifier.
+void close262(){
+    const long rid=request115;
+    if(!serve184::booted || rid!=serve184::fast || !base262() || !safe76 || !use115 || !span98.limit ||
+       borrowed95.limit || packed78 || active36 || mt_heads || mt_n || bound76 || skip_head ||
+       span120!=spans120() || pos!=grid171().end() || comp_ids.size()!=size_t(pos) || !eng_ahead.empty())
+        throw std::runtime_error("262 unfinished append");
+    const long end=pos;
+    finishCore170(rid);
+    for(int c=0;c<8;++c) {
+        if(decode62[c].ready || un37[c].bound || un37[c].live || un37[c].next || !qs[c].is_in_order() ||
+           (stats[c].dp42==count108[c].dp)==coarse262 || (stats[c].shared56_calls==count108[c].shared)==coarse262)
+            throw std::runtime_error("262 layout or arithmetic");
+        for(int s=0;s<4;++s)if(tlen[c][s]!=tail170::published(s,unsigned(end)))
+            throw std::runtime_error("262 publication");
+    }
+    end98(rid);
+    snapshot93(rid,"end");
+    clean184();
+}
+#endif
 void clean184(){
     if(!safe76 || span98.limit || borrowed95.limit || use115 || active36 || packed78 ||
        !cone164.passed || cone164.started || cone164.ready)

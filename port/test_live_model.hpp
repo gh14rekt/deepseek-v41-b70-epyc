@@ -74,7 +74,7 @@ struct Model {
         auto before=comp_ids.size();auto after=before+256*grid.live(grid.cursor(before));
         assert(after<=in.size() && in.size()==unsigned(grid.end()));
         comp_ids.insert(comp_ids.end(),in.begin()+before,in.begin()+after);
-        return 23;
+        return after==in.size()?23:-1;
     }
     int32_t native170(long p,const std::vector<int>& input,const std::vector<int32_t>&,int32_t f){
         assert(core && safe && f==23 && p==profile);
@@ -85,6 +85,20 @@ struct Model {
         }
         assert(comp_ids==input);return 24;
     }
+#ifdef OWN_LAB_WIDE262
+    bool poison262=false,coarse262=false,remask262=true;
+#ifndef OWN_LAB_CONE235
+    bool rule235=false;
+#endif
+    unsigned closed262=0;
+    bool sole262()const{return safe && !owner && pool.get(0).limit && !pool.get(0).begin && !pool.get(1).limit && !pool.get(2).limit && !pool.get(3).limit;}
+    void close262(){
+        assert(safe && core && active && !borrowed && !owner && profile==serve184::fast);
+        const auto &p=serve184::active(profile);
+        assert(p.base>=4096 && p.base%256==0 && comp_ids.size()==p.aligned && p.aligned<p.tokens);
+        core=active=false;++closed262;clean184();
+    }
+#endif
     void end98(long p){assert(core && active && safe && p==profile);core=false;completed++;}
     std::vector<float> logits76(){return std::vector<float>(129280,1.f);}
     void borrow95(long p){assert(owner==0 && !core && p==profile && active && !borrowed);borrowed=true;}

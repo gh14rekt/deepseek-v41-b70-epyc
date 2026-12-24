@@ -102,10 +102,10 @@ void next152(){
 // Compare the full native unpack before any prepared value is consumed in
 // the excluded proof. All measured paths preserve the same H2D byte count.
 bool use152(int c,unsigned mask) {
-    if(!ahead152() || !active146() || pos==0)return false;
+    if(!ahead152() || !active146() || pos==base262())return false;
     auto &v=look152[(pos/256)&1];
     if(!range36.prefix() || pos%256 || pos!=v.pos || mask!=3 || packed78 || v.rank[c].issued ||
-       readers152[c].blocks+1!=uint64_t(pos/256) || eng_t0!=0)
+       readers152[c].blocks+1!=uint64_t((pos-base262())/256) || eng_t0!=0)
         throw std::runtime_error("152 stale");
     ++readers152[c].blocks;
     return true;

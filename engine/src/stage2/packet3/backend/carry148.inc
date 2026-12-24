@@ -127,11 +127,7 @@ void end148(long rid) {
 #endif
 #ifdef OWN_LAB_PUBLISH167
 #ifdef OWN_LAB_SPAN171
-#ifdef OWN_LAB_CAP183
-    const unsigned count=deep167()?16u-serve184::fills186(blocks171()):blocks171()-2;
-#else
-    const unsigned count=deep167()?16u:blocks171()-2;
-#endif
+    const unsigned count=deep167()?last262()-fills262():blocks171()-(base262()?0u:2u);
 #else
     const unsigned count=deep167()?16u:16*spans120()-2;
 #endif
@@ -143,14 +139,18 @@ void end148(long rid) {
 #else
     constexpr bool cut=false;
 #endif
+#ifdef OWN_LAB_SPAN171
+    const unsigned late=4u*last262()
+#else
     const unsigned late=64u
+#endif
 #ifdef OWN_LAB_BAND166
         -offset166(24)-offset166(28)-offset166(32)-offset166(36)
 #endif
         ;
 #ifdef OWN_LAB_SPAN171
-    unsigned past=0,over=blocks171()>64?blocks171()-64:0;
-    for(int l=24;l<=36;l+=4)past+=cut?std::min(over,16u-offset166(l)):over;
+    unsigned past=0,over=unsigned(grid171().from(16384));
+    for(int l=24;l<=36;l+=4)past+=cut?std::min(over,last262()-offset166(l)):over;
 #else
     const unsigned past=cut?(spans120()>4?late:0u):16*(spans120()>4?spans120()-4:0)*4;
 #endif

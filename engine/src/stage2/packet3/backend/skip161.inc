@@ -75,9 +75,14 @@ bool short161(int c) {
        r.begin!=39 || r.end!=40 || !u.bound || px_run[c] || packed78 || virtual81>=0 ||
        mx_ready[c] || s39_blk || !ring[c][39] || o.q4_span46!=16)
         throw std::runtime_error("161 invalid tail");
-    const unsigned kind=Shape161::early(request115,spans120(),span120,r.slot,r.pass,
 #ifdef OWN_LAB_SPAN171
-                                       grid171().shifted(span120,pos),long(spans120())*4096-128,dr_skip,skip_head);
+    const unsigned shift262=span120+1==spans120()?16u-last262():0u;
+#else
+    constexpr unsigned shift262=0;
+#endif
+    const unsigned kind=Shape161::early(request115,spans120(),span120,r.slot+shift262,r.pass,
+#ifdef OWN_LAB_SPAN171
+                                       grid171().shifted(span120,pos)+256L*shift262,long(spans120())*4096-128,dr_skip,skip_head);
 #else
                                        pos,dr_keep_from,dr_skip,skip_head);
 #endif
@@ -135,7 +140,7 @@ void end161(long rid) {
     const auto skipped=16*dropped161(),
 #endif
 #ifdef OWN_LAB_SPAN171
-               proof=Shape161::prove(rid)?blocks171()-16:0u;
+               proof=Shape161::prove(rid)?blocks171()-last262():0u;
 #else
                proof=Shape161::prove(rid)?16*(spans120()-1):0u;
 #endif

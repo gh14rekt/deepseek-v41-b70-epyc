@@ -49,7 +49,7 @@ void pack168(int c,const float *from) {
     auto &v=hold168[c];
     if(!range36.prefix() || un37[c].bound || !from)throw std::runtime_error("168 pack phase");
 #ifdef OWN_LAB_SPAN171
-    v.t.put171(range36.slot,pos,pre171(span120),width171());
+    v.t.put171(range36.slot,pos-base262(),pre171(span120),width171());
 #else
     v.t.put(range36.slot,pos);
 #endif
@@ -169,7 +169,7 @@ const float *eng168(int c,int layer,const float *native,size_t &stride) {
         if(!un37[c].bound || range36.begin!=14 || range36.end!=15 || range36.pass!=1)
             throw std::runtime_error("168 gate phase");
 #ifdef OWN_LAB_SPAN171
-        v.t.get171(range36.slot,pos,pre171(span120),width171());
+        v.t.get171(range36.slot,pos-base262(),pre171(span120),width171());
 #else
         v.t.get(range36.slot,pos);
 #endif
@@ -279,7 +279,11 @@ void end168(long rid) {
             if(tlen[c][s]!=pos/2 || src_len[s] || synced[c][s] || !h_ik[s].empty() ||
                !h_ckv[s].empty() || !ckv_mirror[c][s] || !ik_mirror[c][s])
                 throw std::runtime_error("168 sources");
+#ifdef OWN_LAB_SPAN171
+            const auto start=pos-((s>=2 || first36()<=9)?256L*last262():256L);
+#else
             const auto start=pos-((s>=2 || first36()<=9)?4096:256);
+#endif
             for(int t=0;t<256;t++)if(mlen[c][s][t]!=(start+t+1)/2)
                 throw std::runtime_error("168 final lengths");
         }

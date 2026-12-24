@@ -22,9 +22,14 @@ void fresh164(bool fresh) {
     v.started=true;
     for(int c=0;c<8;c++)for(int l=20;l<40;l++) {
         if(!ring[c][l])throw std::runtime_error("164 missing ring");
-        // reset_sequence cleared all rows. In the alternate proof fill
+        // reset_sequence cleared all rows, or an append left its own history
+        // here. No later span may read it. In the alternate proof fill
         // omitted historical windows with a distinct finite bit pattern.
-        if(request115==1080)qs[c].memset(ring[c][l],0x34,128*512*2);
+        if(request115==1080
+#ifdef OWN_LAB_WIDE262
+           || (poison262 && last262()==16)
+#endif
+           )qs[c].memset(ring[c][l],0x34,128*512*2);
     }
 }
 void start164(long base,long n) {
@@ -39,7 +44,7 @@ void start164(long base,long n) {
         throw std::runtime_error("164 prompt state");
 #ifdef OWN_LAB_SPAN171
     if(base!=start171(span120) || n!=grid171().end() || dr_keep_from!=n-128 ||
-       (span120+1==spans120() && width171()!=16))
+       (span120+1==spans120() && width171()!=int(last262())))
         throw std::runtime_error("171 span geometry");
     Plan164::block(span120,spans120(),long(span120)*4096,long(spans120())*4096,
                    long(spans120())*4096-128,v.spans==0);

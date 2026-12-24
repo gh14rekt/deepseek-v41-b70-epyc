@@ -175,8 +175,9 @@ int32_t chunk36(const std::vector<int> &tokens, const std::vector<int32_t> &map,
             if(!grouped || span!=16 || !o.start70 || count!=472+32*(15-first36()) || prefixes!=16 || tails!=2 ||
                removed166!=344 || result<0 || base+span_tokens!=n)
 #else
-            if(!grouped || span!=16 || !o.start70 || count!=440+32*(15-first36()) || prefixes!=16 || tails!=2 ||
-               removed166!=376 || result<0 || base+span_tokens!=n)
+            const int lost262=int(lost166(40));
+            if(!grouped || span!=int(last262()) || !o.start70 || count!=(51+2*(15-first36()))*span-2*lost262 ||
+               prefixes!=span || tails!=span-int(first166(39)) || removed166!=unsigned(2*lost262) || result<0 || base+span_tokens!=n)
 #endif
                 throw std::runtime_error("166 missing final chunk");
         } else

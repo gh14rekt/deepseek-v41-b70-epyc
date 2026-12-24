@@ -135,7 +135,8 @@ void bind76(unsigned user,bool fresh,bool prefill,unsigned quantum,unsigned inpu
     if(fresh) reset_sequence();
 #ifdef OWN_LAB_CONE164
 #ifdef OWN_LAB_CAP183
-    if(prefill && span98.limit)fresh164(fresh);
+    // The first span of an append enters over a live sequence.
+    if(prefill && span98.limit)fresh164(fresh || (base262() && pos==base262() && !span120));
 #else
     if(prefill)fresh164(fresh);
 #endif

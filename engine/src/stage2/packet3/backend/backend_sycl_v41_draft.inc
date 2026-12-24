@@ -98,7 +98,13 @@ void dr_capture(int L, int c) {
 #ifdef OWN_Q4_XL
     if(active36 && o.dr_last){
         auto &v=stats[c];
-        if(pos+128!=dr_keep_from || mt_n!=256 || (virtual81>=0 ? range36.slot%2!=1 : range36.slot!=o.q4_span46-1) ||
+        if(pos+128!=dr_keep_from || mt_n!=256 || (virtual81>=0 ? range36.slot%2!=1 : range36.slot!=
+#ifdef OWN_LAB_WIDE262
+            (request115?width171():o.q4_span46)
+#else
+            o.q4_span46
+#endif
+            -1) ||
            range36.pass!=(o.q4_tail47?1:0) || v.capture47!=unsigned(L-37) || v.inject47)
             throw std::runtime_error("draft47 capture order");
         ++v.capture47;

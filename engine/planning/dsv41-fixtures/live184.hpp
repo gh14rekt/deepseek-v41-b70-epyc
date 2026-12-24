@@ -2,6 +2,7 @@
 #include <cerrno>
 #include <chrono>
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <poll.h>
 #include <unistd.h>
@@ -28,6 +29,10 @@ struct Live86 {
 #endif
 #endif
         size_t used=0;
+#ifdef OWN_LAB_WIDE262
+        bool wide262=false;       // admitted alone: long appends may run in spans
+        unsigned spans262=0;
+#endif
 #ifdef OWN_LAB_SUFFIX195
         suffix195::Plan window195{};
         unsigned visits195=0,steps195=0,last195=0;
@@ -686,6 +691,9 @@ struct Live86 {
 #endif
 #endif
 #endif
+#ifdef OWN_LAB_WIDE262
+        q.wide262=on262 && q.used && !u && exclusive195 && solo57 && (!checking195 || proofing262);
+#endif
         const serve184::Shape plan(n,q.left,q.cap,!busy,!q.used);
         if(plan.spans){
             check(!q.used && !busy && q.held.empty(),"184 solo state");
@@ -815,8 +823,59 @@ struct Live86 {
         send(line);
         if(why)end(s,why);
     }
+#ifdef OWN_LAB_WIDE262
+    bool on262=false,proofing262=false;
+    // One pass of at most five spans over the committed history of the only
+    // owner. It ends in the same joined state as native tiles, so a cancel or
+    // a second client takes effect between passes, as between two tiles.
+    bool append262(int u,Slot &s,bool solo) {
+        if(!s.wide262)return false;
+        if(u || !solo || !deferred184.empty()){s.wide262=false;return false;}
+        if(s.used%256)return false;
+        const auto plan=serve184::Shape::extend(unsigned(s.used),unsigned(s.input.size()),unsigned(s.left),unsigned(s.cap),true);
+        if(!plan.spans || !be.sole262()){s.wide262=false;return false;}
+        check(plan.base==s.used && plan.aligned<s.input.size() && !s.wide98 && !s.tail95 && s.anchor<0 &&
+              s.aligned.empty() && s.held.size()==s.used,"262 append state");
+        const auto t=std::chrono::steady_clock::now();
+        const std::vector<int> core(s.input.begin(),s.input.begin()+plan.aligned);
+        serve184::select(plan);
+        be.bind76(0,false,true,2048);
+        be.drain76();
+        be.arm101(serve184::fast,true);
+        be.arm106(serve184::fast,true);
+        be.snapshot93(serve184::fast,"start");
+        be.begin98(serve184::fast);
+        const auto began=std::chrono::steady_clock::now();
+        int32_t next=-1;
+        for(unsigned i=0;i<plan.spans;++i){
+            be.bind76(0,false,true,4096);
+            be.dr_keep_from=long(core.size())-128;
+            next=be.chunk36(core,map,256,true);
+            be.drain76();
+            check((next>=0)==(i+1==plan.spans),"262 span head");
+        }
+        const auto ended=std::chrono::steady_clock::now();
+        be.close262();
+        s.used=plan.aligned;
+        s.spans262+=plan.spans;
+        auto us=[](auto a,auto b){return (long long)std::chrono::duration_cast<std::chrono::microseconds>(b-a).count();};
+        std::fprintf(stderr,"wide262 base=%u rows=%u spans=%u us=%lld enter=%lld leave=%lld\n",plan.base,plan.aligned-plan.base,
+            plan.spans,us(began,ended),us(t,began),us(ended,std::chrono::steady_clock::now()));
+#ifdef OWN_LAB_PARK198
+        if(s.progress207){
+            send("@@J "+std::to_string(s.rid)+" "+std::to_string(s.used));
+            s.next207=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
+        }
+#endif
+        s.held.insert(s.held.end(),s.input.begin()+s.held.size(),s.input.begin()+s.used);
+        return true;
+    }
+#endif
     void prefill(int u,bool solo) {
         auto &s=slots[u];
+#ifdef OWN_LAB_WIDE262
+        if(append262(u,s,solo))return;
+#endif
         int32_t next=-1;
 #ifdef OWN_LAB_SAMPLE231
         int verifier231=0;
@@ -1262,6 +1321,10 @@ struct Live86 {
         boot184();
 #ifdef OWN_LAB_SUFFIX195
         proof195();
+#ifdef OWN_LAB_WIDE262
+        // Long appends are compared with those tiles, so this comes next.
+        if(enabled195)proof262();
+#endif
 #ifdef OWN_LAB_PARK198
         proof198();
 #ifdef OWN_LAB_SHARE233

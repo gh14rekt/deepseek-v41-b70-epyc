@@ -110,29 +110,21 @@ void end147(long rid) {
             // cr=2 at L2/8/14, cr=1 at L20 and its four reuses.
 #ifdef OWN_LAB_PUBLISH167
             if(deep167() && i==3) {
-#ifdef OWN_LAB_CAP183
-                if(v.used[i]!=16u-serve184::fills186(blocks))throw std::runtime_error("167 final L20 queries");
-#else
-                if(v.used[i]!=16)throw std::runtime_error("167 final L20 queries");
-#endif
+                if(v.used[i]!=last262()-fills262())throw std::runtime_error("167 final L20 queries");
                 count+=v.used[i];
                 continue;
             }
 #endif
-            if(v.used[i]!=(cut && i>=4?16u
+            if(v.used[i]!=(cut && i>=4?last262()
 #ifdef OWN_LAB_BAND166
                 -offset166(4*i+8)
 #endif
-                :blocks-(i<3?4:2)))throw std::runtime_error("index147 layer coverage");
+                :blocks-(base262()?0u:i<3?4u:2u)))throw std::runtime_error("index147 layer coverage");
             count+=v.used[i];
         }
-        if(v.fills!=(cut?14u:22u)
+        if(v.fills!=(base262()?0u:cut?14u:22u)
 #ifdef OWN_LAB_PUBLISH167
-#ifdef OWN_LAB_CAP183
-           -(deep167()?2u-serve184::fills186(blocks):0u)
-#else
-           -(deep167()?2u:0u)
-#endif
+           -(deep167() && !base262()?2u-fills262():0u)
 #endif
             || v.sent!=(share147()?count:0) ||
            v.checks!=(proof147()?count:0) || v.query!=(localq147()?count:0))

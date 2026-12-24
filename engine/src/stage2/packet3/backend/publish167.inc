@@ -103,7 +103,7 @@ void finish167(long rid) {
 #endif
            un37[c].resident_groups!=(22-first36())*spans120()-layers167(spans120()) || zdirty167(c))
             throw std::runtime_error("167 length or retirement");
-        for(int t=0;t<256;t++)if(mlen[c][3][t]!=pos-4096+t+1)
+        for(int t=0;t<256;t++)if(mlen[c][3][t]!=pos-256L*last262()+t+1)
             throw std::runtime_error("167 final slot-zero mirror");
         if(save || compare) {
 #ifdef OWN_LAB_CAP183

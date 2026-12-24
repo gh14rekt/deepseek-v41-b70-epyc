@@ -76,7 +76,8 @@ constexpr Slice features186(unsigned r) {
 // request identifier. Only a leading span may be short. Limit the native
 // suffix to two visits. At least one full span survives the causal trim.
 struct Shape {
-    unsigned tokens,output,capacity,aligned,spans;
+    // A span plan starts at base. Everything below it is committed history.
+    unsigned tokens,output,capacity,aligned,spans,base=0;
     constexpr Shape(unsigned n,unsigned budget,unsigned cap,bool exclusive,bool fresh) :
         tokens(n),output(budget),capacity(cap),aligned(0),spans(0){
         if(!n || !budget || n>cap || budget>cap-n ||
@@ -87,8 +88,28 @@ struct Shape {
             aligned=n/256*256;spans=(aligned+4095)/4096;
         }
     }
-    constexpr unsigned first()const{return aligned ? 1+(aligned/256-1)%16 : 0;}
-    constexpr unsigned full()const{return aligned/4096;}
+#ifdef OWN_LAB_WIDE262
+    static constexpr unsigned floor262=4096,pass262=64,least262=4;
+    // An exact extension of a joined owner alone on the cards. The leading
+    // rows up to the grid run on the ordinary path before the first span.
+    // A last span is complete, so no upper layer reads old windows. An append
+    // below one span is a single short one, whose upper layers do read them.
+    static constexpr Shape extend(unsigned held,unsigned n,unsigned budget,unsigned cap,bool exclusive) {
+        Shape s(n,budget,cap,exclusive,false);
+        if(!exclusive || held<floor262 || held>=n || s.spans || n>cap183::prompt)return s;
+        // Leave at least one row for the verifier, which owns the head. At most
+        // 79 blocks per pass and never a rest shorter than one full span.
+        const unsigned from=(held+255)/256*256;
+        unsigned to=(n-1)/256*256;
+        if(to<from || to-from<least262*256)return s;
+        if(to-from>=(pass262+16)*256)to=from+pass262*256;
+        s.base=from;s.aligned=to;s.spans=(to-from+4095)/4096;
+        return s;
+    }
+#endif
+    constexpr unsigned blocks()const{return (aligned-base)/256;}
+    constexpr unsigned first()const{return aligned ? 1+(blocks()-1)%16 : 0;}
+    constexpr unsigned full()const{return (aligned-base)/4096;}
     constexpr unsigned offset()const{return spans-full();}
     constexpr unsigned block(unsigned i)const{
         if(i>=spans)throw std::out_of_range("184 span");
@@ -123,7 +144,7 @@ inline constexpr long fast=1100;
 inline bool booted=false;
 inline Shape current{1,1,65536,false,false};
 inline void select(Shape s) {
-    if(!s.spans || !s.full())throw std::runtime_error("184 empty plan");
+    if(!s.spans || (!s.full() && !s.base))throw std::runtime_error("184 empty plan");
     current=s;
 }
 inline const Shape &active(long request) {
