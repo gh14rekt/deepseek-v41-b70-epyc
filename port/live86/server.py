@@ -397,18 +397,64 @@ def space_of(request):
     return 0
 
 
-def shelve(sess, prompt=None):
-    """Move an owner's present conversation out before another one replaces it.
+def own_space(sess, space):
+    """A held conversation serves only its own workspace. Older workers do not tell them apart."""
+    return sess.space == space or not getattr(WORKER, "spaces", False)
+
+
+def keep(kept):
+    """Put a displaced conversation on the shelf, once.
     A predecessor of an edited or compacted conversation leaves first when the list is full."""
-    if sess.space and sess.ids and len(sess.ids) > 4096 and sess.epoch == WORKER.epoch:
-        kept = Session()
-        for k in ("ids", "raw", "msgs", "mode", "epoch", "space"):
-            setattr(kept, k, getattr(sess, k))
-        kept.stale = prompt is not None and 2 * first_diff(prompt, sess.raw) >= len(sess.raw)
-        SHELF.append((time.monotonic(), kept))
-        while len(SHELF) > SHELF_MAX:
-            SHELF.remove(next((v for v in SHELF if v[1].stale), SHELF[0]))
-    sess.clear()
+    if kept.epoch != WORKER.epoch:
+        return
+    SHELF[:] = [x for x in SHELF if x[1].space != kept.space or x[1].mode != kept.mode or x[1].ids != kept.ids]
+    SHELF.append((time.monotonic(), kept))
+    while len(SHELF) > SHELF_MAX:
+        SHELF.remove(next((v for v in SHELF if v[1].stale), SHELF[0]))
+
+
+class Move:
+    """Changes of one owner's conversation on behalf of one request, held under the owner lock.
+    The shelf takes the displaced ones when the worker admits the request. A request that was refused or
+    cancelled before that leaves both the owner and the shelf as they were."""
+    FIELDS = ("ids", "raw", "msgs", "mode", "epoch", "space")
+
+    def __init__(self, sess):
+        self.sess, self.open = sess, True
+        self.before = [getattr(sess, k) for k in self.FIELDS]
+        self.out, self.taken = [], None
+
+    def displace(self, prompt=None):
+        sess = self.sess
+        if sess.space and len(sess.ids) > 4096 and sess.epoch == WORKER.epoch:
+            kept = Session()
+            for k in self.FIELDS:
+                setattr(kept, k, getattr(sess, k))
+            kept.stale = prompt is not None and 2 * first_diff(prompt, sess.raw) >= len(sess.raw)
+            self.out.append(kept)
+        sess.clear()
+
+    def take(self, item):
+        SHELF.remove(item)
+        self.taken = item
+        self.displace()
+        for k in self.FIELDS:
+            setattr(self.sess, k, getattr(item[1], k))
+
+    def commit(self):
+        if self.open:
+            self.open = False
+            for kept in self.out:
+                keep(kept)
+
+    def rollback(self):
+        if self.open:
+            self.open = False
+            for k, v in zip(self.FIELDS, self.before):
+                setattr(self.sess, k, v)
+            if self.taken is not None:
+                SHELF.append(self.taken)
+                SHELF.sort(key=lambda x: x[0])
 
 
 def change_of(sess, req):
@@ -423,7 +469,7 @@ def change_of(sess, req):
     return f"; messages {len(sess.msgs)}/{len(req.input)} agree"
 
 
-def recall(sess, req, space):
+def recall(sess, req, space, move):
     """Under the owner lock. Pick the longest conversation of this workspace that the request continues."""
     now = time.monotonic()
     SHELF[:] = [(t, v) for t, v in SHELF if now - t < SHELF_S and v.epoch == WORKER.epoch]
@@ -443,13 +489,10 @@ def recall(sess, req, space):
             best = item
     if best is None:
         if not same:
-            shelve(sess)
+            move.displace()
         return
-    SHELF.remove(best)
-    shelve(sess)
+    move.take(best)
     log(f"recalled {len(best[1].ids)} held tokens, {len(SHELF)} conversations kept")
-    for k in ("ids", "raw", "msgs", "mode", "epoch", "space"):
-        setattr(sess, k, getattr(best[1], k))
 
 
 class Owner:
@@ -695,13 +738,13 @@ class PreparedPrompt:
     either in place. Recheck both identities under the owner lock. Even
     identical text can have different token boundaries after generation.
     """
-    __slots__ = ("owner", "epoch", "tokenizer", "mode", "prompt", "raw", "held", "tail")
+    __slots__ = ("owner", "epoch", "tokenizer", "mode", "prompt", "raw", "held", "tail", "space")
 
-    def __init__(self, owner, mode, prompt):
+    def __init__(self, owner, mode, prompt, space=0):
         self.owner, self.epoch, self.tokenizer = owner, WORKER.epoch, TOK
-        self.mode, self.prompt = mode, prompt
+        self.mode, self.prompt, self.space = mode, prompt, space
         s = owner.session
-        self.held = s.ids if self.extends(s, mode, prompt) else None
+        self.held = s.ids if own_space(s, space) and self.extends(s, mode, prompt) else None
         self.raw = s.raw if self.held is not None else b""
         self.tail = None
 
@@ -715,14 +758,14 @@ class PreparedPrompt:
             None, self.tokenizer.encode, self.prompt[len(self.raw):])
         return len(self.held or ()) + len(self.tail)
 
-    def valid(self, owner, mode, prompt):
+    def valid(self, owner, mode, prompt, space=0):
         if (self.owner is not owner or self.epoch != WORKER.epoch or self.tokenizer is not TOK
-                or self.mode != mode or self.prompt is not prompt or self.tail is None):
+                or self.mode != mode or self.prompt is not prompt or self.space != space or self.tail is None):
             return False
         s = owner.session
         if self.held is None:
-            return not self.extends(s, mode, prompt)
-        return s.epoch == self.epoch and s.mode == mode and s.ids is self.held and s.raw is self.raw
+            return not (own_space(s, space) and self.extends(s, mode, prompt))
+        return own_space(s, space) and s.epoch == self.epoch and s.mode == mode and s.ids is self.held and s.raw is self.raw
 
 
 def require_continuation(ready, owner, *, locked=False):
@@ -768,6 +811,7 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
                 raise Gone()
     finally:
         owner.waiting -= 1
+    move = None
     try:
         if ctl["gone"].done():
             raise Gone()
@@ -789,23 +833,24 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
         if sess.epoch is not None and sess.epoch != WORKER.epoch:
             sess.clear()
         space = ctl.get("space", 0)
+        move = Move(sess)
         # The preceding job may have finished while this request was
         # waiting. Restore exact historic answers against this state now.
         request = ctl.get("parsed")
         if request is not None:
             request.refresh()
             if getattr(WORKER, "spaces", False) and not strict:
-                recall(sess, request, space)
+                recall(sess, request, space, move)
                 request.refresh()
             prompt_bytes = request.prompt
         prepared = ctl.pop("prepared", None)
-        current = prepared is not None and prepared.valid(owner, mode, prompt_bytes)
+        current = prepared is not None and prepared.valid(owner, mode, prompt_bytes, space)
         if strict:
             require_continuation(current and prepared.held is not None, owner, locked=True)
         if not current:
-            prepared = PreparedPrompt(owner, mode, prompt_bytes)
+            prepared = PreparedPrompt(owner, mode, prompt_bytes, space)
             await prepared.encode()
-            if WORKER.state != "ready" or not prepared.valid(owner, mode, prompt_bytes):
+            if WORKER.state != "ready" or not prepared.valid(owner, mode, prompt_bytes, space):
                 raise WorkerError("worker changed during tokenization")
         old_count = len(prepared.held or ())
         if prepared.held is not None:
@@ -839,12 +884,11 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
         prev_epoch = WORKER.epoch
         WORKER.last_owner = owner
         # An elastic request can wait for capacity without touching this
-        # owner's slot. Keep exact answer identities until admission.
-        prior = (sess.ids, sess.raw, sess.msgs, sess.mode, sess.epoch)
-        held_space = sess.space
+        # owner's slot. Move holds the exact answer identities until admission.
         if prepared.held is None and getattr(WORKER, "spaces", False):
-            shelve(sess, prompt_bytes)  # the worker keeps the replaced conversation, so do we
+            move.displace(prompt_bytes)  # the worker keeps the replaced conversation, so do we
         sess.ids, sess.raw, sess.msgs, sess.mode, sess.epoch = [], b"", [], None, None  # unknown until @@END
+        sent = False
         try:
             report = dynamic and progress is not None and getattr(WORKER, "progress", False)
             # Conditional requests still validate both the full prefix and its length.
@@ -853,6 +897,7 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
             tm["context_limit"] = maxctx
             if getattr(WORKER, "spaces", False):
                 await WORKER.send(f"W {rid} {owner.idx} {space}")
+            sent = True
             await WORKER.send(f"{frame} {owner.idx} {max_new} {len(stops)} " + " ".join(map(str, stops)) +
                               f" {len(ids)} " + " ".join(map(str, ids)))
             while end is None:
@@ -887,6 +932,7 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
                         await WORKER.send(f"C {rid}")
                     continue
                 if kind == "P":
+                    move.commit()
                     kv = dict(x.split("=", 1) for x in data if "=" in x)
                     tm["reused"] = int(kv.get("reused", 0))
                     tm["prefill"] = int(kv.get("prefill", len(ids)))
@@ -914,6 +960,10 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
                     code = data[1] if len(data) > 1 else None
                 elif kind == "LOST":
                     raise WorkerError("the worker connection was lost during the request")
+        except BaseException:
+            if sent:
+                move.commit()  # the worker's slot is unknown, so is the owner's
+            raise
         finally:
             WORKER.queues.pop(rid, None)
         tm["total_s"] = round(time.time() - t0, 3)
@@ -923,8 +973,9 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
                       (end == "error" and (strict or not issued) and
                        code in ("continuation_unavailable", "busy", "context_busy", "toolong"))))
         if untouched:
-            sess.ids, sess.raw, sess.msgs, sess.mode, sess.epoch = prior
-            sess.space = held_space
+            move.rollback()
+        else:
+            move.commit()
         if end == "error":
             log(f"[{owner.name}] rid {rid} error {code}")
             return end, code, ids, gen, tm
@@ -956,6 +1007,8 @@ async def run_job(owner: Owner, prompt_bytes: bytes, mode, max_new_req, stop_ids
             f"end {end}{' (client/stop cancel)' if cancelled_by_us else ''}")
         return end, code, ids, gen, tm
     finally:
+        if move is not None:
+            move.rollback()  # refused before the worker saw it; otherwise already settled
         ACTIVE_CTX.pop(owner.idx, None)
         owner.lock.release()
 
@@ -1068,7 +1121,8 @@ class Answer:
 class Req:
     """One parsed generation request, independent of the API it came in on."""
 
-    def __init__(self, owner, msgs, thinking, effort, tools, response_format, max_new, stops, stream):
+    def __init__(self, owner, msgs, thinking, effort, tools, response_format, max_new, stops, stream, space=0):
+        self.space = space
         self.owner, self.thinking, self.effort, self.tools = owner, thinking, effort, tools
         self.mode = ("thinking" if thinking else "chat", str(effort), json.dumps(tools, sort_keys=True),
                      json.dumps(response_format, sort_keys=True))
@@ -1083,7 +1137,7 @@ class Req:
         # Messages are published by replacement, never by in-place edit.
         if self.render_source is session.msgs and self.render_epoch == epoch:
             return
-        if session.epoch == epoch:
+        if session.epoch == epoch and own_space(session, self.space):
             self.msgs, self.known = merge_known(session, self.input, self.mode)
         else:
             self.msgs = self.known = self.input
@@ -1127,13 +1181,13 @@ async def precheck(req: Req, model, strict=False):
         return None
     if isinstance(req, Req):
         req.refresh()
-    prepared = PreparedPrompt(req.owner, req.mode, req.prompt)
+    prepared = PreparedPrompt(req.owner, req.mode, req.prompt, getattr(req, "space", 0))
     if strict:
         require_continuation(prepared.held is not None, req.owner)
     n = await prepared.encode()
     # Do not reject a queued request based on a stale rendering. The
     # definitive check runs under its owner lock, even after an epoch change.
-    current = (WORKER.state == "ready" and prepared.valid(req.owner, req.mode, req.prompt)
+    current = (WORKER.state == "ready" and prepared.valid(req.owner, req.mode, req.prompt, prepared.space)
                and (not isinstance(req, Req) or req.render_source is req.owner.session.msgs))
     if strict:
         require_continuation(current, req.owner)
@@ -1231,7 +1285,7 @@ async def drive_with_progress(request, req: Req, emit, progress):
     Returns the emitter's response."""
     model = str(emit.body.get("model", ""))
     strict = request.headers.get("X-B70-Require-Continuation") == "1"
-    space = space_of(request)
+    space = req.space
     sampling = parse_sampling(emit.body)
     if sampling and WORKER.state == "ready" and WORKER.info.get("maxctx") != 524288:
         raise jerr(web.HTTPBadRequest, "this worker does not support sampling", code="sampling_unavailable")
@@ -1418,7 +1472,7 @@ async def chat_completions(request: web.Request):
         stops = [stops]
     stops = [s for s in stops if isinstance(s, str) and s][:4]
     req = Req(owner, norm_messages(msgs), thinking, effort, tools, body.get("response_format"), mx, stops,
-              bool(body.get("stream")))
+              bool(body.get("stream")), space_of(request))
     return await drive(request, req, OpenAIEmit(request, body, str(body.get("model") or model_name()), thinking))
 
 
@@ -1645,13 +1699,13 @@ async def messages(request: web.Request):
     if not isinstance(mx, int) or mx < 1:
         raise jerr(web.HTTPBadRequest, "max_tokens (a positive integer) is required")
     stops = [s for s in (body.get("stop_sequences") or []) if isinstance(s, str) and s][:4]
-    req = Req(owner, msgs, thinking, effort, tools, None, mx, stops, bool(body.get("stream")))
+    req = Req(owner, msgs, thinking, effort, tools, None, mx, stops, bool(body.get("stream")), space_of(request))
     return await drive(request, req, AnthropicEmit(request, body, str(body.get("model") or model_name())))
 
 
 async def count_tokens(request: web.Request):
     owner, body, thinking, effort, tools, msgs = await anth_request(request)
-    req = Req(owner, msgs, thinking, effort, tools, None, None, [], False)
+    req = Req(owner, msgs, thinking, effort, tools, None, None, [], False, space_of(request))
     n = len(await asyncio.get_running_loop().run_in_executor(None, TOK.encode, req.prompt))
     return web.json_response({"input_tokens": n})
 
