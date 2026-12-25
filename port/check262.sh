@@ -31,10 +31,10 @@ pids=()
 for t in shelf260 park198 suffix195 alone261 cone261 wide262; do run_test "$t" -DOWN_LAB_FULLBOOT & pids+=($!); done
 run_test native195 -DOWN_LAB_FULLBOOT -Ibuild/native262 -DOWN_LAB_CONFIRM169 & pids+=($!)
 OUT=native267 run_test native195 -DOWN_LAB_FULLBOOT -Ibuild/native262 -DOWN_LAB_CONFIRM169 -DOWN_LAB_SHARE233 \
-    -DOWN_LAB_CONE235 -DOWN_LAB_RAGGED245 -DOWN_LAB_HEAD267=${HEAD_ROWS:-96} & pids+=($!)
+    -DOWN_LAB_CONE235 -DOWN_LAB_RAGGED245 -DOWN_LAB_HEAD267=${HEAD_ROWS:-24} & pids+=($!)
 live=(-DOWN_LAB_SAMPLE231 -DOWN_LAB_SHARE233 -DOWN_LAB_CONE235 -DOWN_LAB_PROMOTE234
       -DOWN_LAB_SHORT241 -DOWN_LAB_BLEND242 -DOWN_LAB_RAGGED245 -DOWN_LAB_ROWS250=3276
-      -DOWN_LAB_HEAD267=${HEAD_ROWS:-96})
+      -DOWN_LAB_HEAD267=${HEAD_ROWS:-24})
 run_test live262 "${live[@]}" & pids+=($!)
 OUT=live262-full run_test live262 "${live[@]}" -DOWN_LAB_FULLBOOT & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
