@@ -171,7 +171,7 @@ void push173(int c,tp8::XchgP8 op,unsigned mix){
     const unsigned pp=mix+128*c,co=mix+2048+512*c;
     auto src=direct.p[c][c];
     for(unsigned k=1;k<8;++k){
-        auto dst=direct.p[c][(c+k)%8];
+        auto dst=direct.p[c][order265::peer(unsigned(c),k,order265::first)];
         check115(zeCommandListAppendMemoryCopyRegion(v.copy,dst+op.off+op.lo,&region,pitch,pitch*256,
                  src+op.off+op.lo,&region,pitch,pitch*256,nullptr,0,nullptr),"173 OA");
         check115(zeCommandListAppendMemoryCopyRegion(v.copy,dst+pp,&pair,4096,8192,
@@ -193,7 +193,7 @@ void push173(int c,tp8::XchgP8 op,unsigned mix){
     }
     check115(zeCommandListAppendBarrier(v.copy,nullptr,0,nullptr),"173 payload barrier");
     for(unsigned k=1;k<8;++k)
-        check115(zeCommandListAppendMemoryCopy(v.copy,direct.p[c][(c+k)%8]+tags115+16*c,tag,
+        check115(zeCommandListAppendMemoryCopy(v.copy,direct.p[c][order265::peer(unsigned(c),k,order265::first)]+tags115+16*c,tag,
                  64,nullptr,0,nullptr),"173 arrival tag");
 #ifdef OWN_LAB_X2178
     if(carry178(c)){

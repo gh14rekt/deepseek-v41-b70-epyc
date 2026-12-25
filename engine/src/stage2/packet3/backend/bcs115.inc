@@ -408,7 +408,7 @@ void push115(int c,tp8::XchgP8 op,bool x4) {
 #endif
     const ze_copy_region_t region={0,0,0,width*4,op.rows,1};
     for(unsigned k=1;k<8;++k){
-        const unsigned dst=(c+k)%8;
+        const unsigned dst=order265::peer(unsigned(c),k,order265::copies);
         auto p=direct.p[c][dst]+op.off+op.lo;
         auto src=direct.p[c][c]+op.off+op.lo;
         check115(zeCommandListAppendMemoryCopyRegion(v.copy,p,&region,pitch,pitch*op.rows,
@@ -436,7 +436,7 @@ void push115(int c,tp8::XchgP8 op,bool x4) {
     check115(zeCommandListAppendBarrier(v.copy,nullptr,0,nullptr),"payload barrier");
 #endif
     for(unsigned k=1;k<8;++k){
-        auto dst=direct.p[c][(c+k)%8]+(x4?tagsX4:tags115)+16*c;
+        auto dst=direct.p[c][order265::peer(unsigned(c),k,order265::copies)]+(x4?tagsX4:tags115)+16*c;
         check115(zeCommandListAppendMemoryCopy(v.copy,dst,local+source115,64,nullptr,0,nullptr),"arrival tag");
     }
     v.op=op;

@@ -9,8 +9,8 @@ constexpr unsigned routebytes=(cards-1)*r*pieces*k*4, gatebytes=(cards-1)*panel*
 constexpr unsigned oldbytes=cards*routebytes;
 static_assert(k==3200 && panel%16==0 && panel*8<=7u*m*2304 && (slab%32)==0);
 static_assert(routebytes==5734400 && gatebytes==4591104 && oldbytes==45875200);
-constexpr unsigned routed(unsigned me,unsigned step,unsigned cell) {
-    return (((me+step)&7u)*r*pieces+cell/k)*w+me*k+cell%k;
+constexpr unsigned routed(unsigned me,unsigned to,unsigned cell) {
+    return (to*r*pieces+cell/k)*w+me*k+cell%k;
 }
 constexpr unsigned row(unsigned rank,unsigned inner,unsigned li) {
     return ((rank*r+inner)*pieces+li)*w;
