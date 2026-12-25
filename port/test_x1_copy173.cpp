@@ -1,5 +1,6 @@
 // CPU transfer model of the 173 host launch path. Verifies region geometry,
 // remote plane preservation and tag checking. Not a SYCL or timing test.
+#include "order265.hpp"
 #include "x1_plan173.hpp"
 #include <cassert>
 #include <cstdint>

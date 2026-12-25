@@ -12,7 +12,7 @@ int main() {
         for(unsigned s=0;s<cards;++s) {
             geometry(s,64,w,pieces*m,s*k,(s+1)*k,1,false,64,slab+64);
             for(unsigned cell=0;cell<r*pieces*k;cell+=4) {
-                unsigned i=routed(s,(d+8-s)%8,cell);
+                unsigned i=routed(s,d,cell);
                 assert(i%4==0 && i>=row(d,0,0) && i+3<row(d+1,0,0));
                 assert(i==row(d,cell/(2*k),(cell/k)%2)+s*k+(cell%k));
                 for(unsigned j=0;j<4;++j)assert(++used[i+j-row(d,0,0)]==1);
