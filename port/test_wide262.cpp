@@ -57,6 +57,12 @@ int main() {
         assert(!s.base && int(s.blocks())==b && int(s.spans)==g.spans);
     }
     assert(!Shape::extend(8192,20000,128,524288,false).spans);
+    // The edge depends on where the held prefix ends, not only on the new rows.
+    const auto routed=[](unsigned held,unsigned rows){return Shape::extend(held,held+rows,128,524288,true);};
+    assert(!routed(309760,1024).spans && routed(309760,1025).spans==1 && !routed(309761,1025).spans);
+    assert(!routed(315456,306).spans);
+    const auto turn=routed(309748,3888); // 12 rows to the grid, 15 blocks, 36 rows for the tail
+    assert(turn.spans==1 && turn.base==309760 && turn.aligned==313600 && turn.blocks()==15);
     assert(throws([]{Geometry(16,0,4095);}) && throws([]{Geometry(3,0,8192);}) && throws([]{Geometry(15);}) && throws([]{Geometry(16,0,2048);}) && throws([]{Geometry(16,0,-256);}));
     assert(throws([]{Geometry(17,0,int(cap183::prompt)-4096);}) && throws([]{Geometry(32,3,4096);}));
     assert(throws([]{Shape::extend(8192,524288,1,524288,true);}));
