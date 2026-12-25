@@ -55,8 +55,18 @@ static void checkMixed(){
     assert(!s(0).rid && s(0).held==held);
     w.request("S! 152 0.9 1 2 65536 0 1 0 4 7 7 7 7");
     assert(!s(0).rid && s(0).held==held && w.deferred184.empty());
+    // N adds min_p. Zero, more than one or a missing third number is refused.
+    for(const char *bad:{"N 160 0.9 1 0 65536 0 1 0 4 7 7 7 7","N 161 0.9 1 1.5 65536 0 1 0 4 7 7 7 7","N 162 0 1 0.1 65536 0 1 0 4 7 7 7 7",
+                         "N 163 0.9 1 -0.1 65536 0 1 0 4 7 7 7 7","N 164 0.9 1 65536 0 1 0 4 7 7 7 7","N! 165 0.9 1 0.1 2 65536 0 1 0 4 7 7 7 7"}){
+        w.request(bad);
+        assert(!s(0).rid && s(0).held==held && w.deferred184.empty());
+    }
+    w.request("N+ 166 0.9 0.8 0.25 65536 1 1 0 3 7 7 7");
+    assert(s(1).rid==166 && s(1).progress207 && s(1).sampling231.enabled() && s(1).sampling231.temperature==0.9f &&
+           s(1).sampling231.top_p==0.8f && s(1).sampling231.min_p==0.25f);
+    advance(1);
     w.request("S! 153 0.9 1 3 65536 0 1 0 4 7 7 7 7");
-    assert(s(0).rid==153 && s(0).sampling231.enabled() && s(0).used==3);
+    assert(s(0).rid==153 && s(0).sampling231.enabled() && s(0).used==3 && s(0).sampling231.min_p==0.f);
     advance(0);
     assert(!s(0).rid && s(0).held==std::vector<int>(4,7));
 

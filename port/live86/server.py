@@ -15,7 +15,7 @@ It is based on legacy85/server/server.py (serve-1). The changes from serve-1 are
   * Tool results are put in tool_calls order before rendering, on every path (M4).
   * finish_reason is "length" when a tool-call block is cut off. The stop-string scan is incremental (L1, L2).
   * Loopback only, Host header checked, keys only in the Authorization / x-api-key headers (never in URLs).
-  * Greedy by default. Profile 250 accepts optional temperature and top_p when sampling231 is enabled.
+  * Greedy by default. Profile 250 accepts optional temperature, top_p and min_p when sampling231 is enabled.
   * Two front-ends over one driver: OpenAI /v1/chat/completions (OpenCode, the chat page) and Anthropic Messages
     /v1/messages + /v1/messages/count_tokens (DSH). Listing at /v1/models and /models (DSH reads <origin>/models).
     Dynamic worker uses a shared 512K pool. Legacy model IDs retain 128K.
@@ -27,6 +27,7 @@ Wire (ASCII, '\n'-terminated, decimal ids), agreed with Codex in steve85-wire / 
   Dynamic worker: D <rid> <context> <owner> <max_new> <nstop> [stop ids...] <length> [ids...]
   Profile 250: S, S+ and S! take temperature and top_p immediately after <rid>,
                then the same fields as D, D+ and D! respectively. See ../LIVE.md.
+               N, N+ and N! take min_p as a third number. Only sent to a worker that announces minp=1.
   worker -> adapter:  @@READY proto=1 slots=<n> maxctx=<n> eos=<id>
                       @@J <rid> <done>                       (optional D+ job, completed prompt tokens including reuse)
     in (conditional)  D! <rid> <required-held> <context> <owner> <max-new> <stop-count> <stops...> <n> <ids...>
@@ -326,6 +327,7 @@ class Worker:
                 self.conditional = info.get("conditional") == "1"
                 self.elastic234 = info.get("elastic234") == "1" and self.info["maxctx"] == 524288
                 self.spaces = info.get("spaces") == "1" and self.info["maxctx"] == 524288
+                self.minp = info.get("minp") == "1" and self.info["maxctx"] == 524288
                 self.last_owner = None
                 bad = [o for o in OWNERS if o >= self.info["slots"]]
                 if bad:
@@ -1247,14 +1249,16 @@ async def drive(request, req: Req, emit):
 
 
 def parse_sampling(body):
-    """Only a positive temperature opts into sampling, even with top_p present."""
+    """Only a positive temperature opts into sampling, even with top_p or min_p present."""
     if not CFG.get("sampling231"):
         return None
-    t, p = body.get("temperature"), body.get("top_p")
+    t, p, m = body.get("temperature"), body.get("top_p"), body.get("min_p")
     if t is None:
         t = 0
     if p is None:
         p = 1
+    if m is None:
+        m = 0
     # Worker inputs are binary32. Do not silently turn a positive value into zero.
     if type(t) not in (int, float) or not (t == 0 or 2**-126 <= t <= 2):
         raise jerr(web.HTTPBadRequest, "temperature must be 0 or a positive finite float up to 2",
@@ -1262,7 +1266,15 @@ def parse_sampling(body):
     if type(p) not in (int, float) or not (2**-126 <= p <= 1):
         raise jerr(web.HTTPBadRequest, "top_p must be a positive finite float up to 1",
                    code="invalid_top_p")
-    return (float(t), float(p)) if t else None
+    if type(m) not in (int, float) or not (m == 0 or 2**-126 <= m <= 1):
+        raise jerr(web.HTTPBadRequest, "min_p must be 0 or a positive finite float up to 1",
+                   code="invalid_min_p")
+    return (float(t), float(p), float(m)) if t else None
+
+
+def check_min_p(sampling):
+    if sampling[2] and not getattr(WORKER, "minp", False):
+        raise jerr(web.HTTPBadRequest, "this worker does not support min_p", code="sampling_unavailable")
 
 
 def worker_frame(rid, maxctx, dynamic, report, required, sampling):
@@ -1273,7 +1285,10 @@ def worker_frame(rid, maxctx, dynamic, report, required, sampling):
     op = "!" if required else "+" if report else ""
     hold = f" {required}" if required else ""
     if sampling:
-        t, p = sampling
+        check_min_p(sampling)            # again here: the worker may have come up after the request
+        t, p, m = sampling
+        if m:
+            return f"N{op} {rid} {t:.17g} {p:.17g} {m:.17g}{hold} {maxctx}"
         return f"S{op} {rid} {t:.17g} {p:.17g}{hold} {maxctx}"
     return f"D{op} {rid}{hold} {maxctx}"
 
@@ -1287,6 +1302,8 @@ async def drive_with_progress(request, req: Req, emit, progress):
     sampling = parse_sampling(emit.body)
     if sampling and WORKER.state == "ready" and WORKER.info.get("maxctx") != 524288:
         raise jerr(web.HTTPBadRequest, "this worker does not support sampling", code="sampling_unavailable")
+    if sampling and WORKER.state == "ready":
+        check_min_p(sampling)
     prepared = await precheck(req, model, strict)
     ctl = {"model": model, "progress": progress, "prepared": prepared, "strict_extension": strict,
            "sampling": sampling, "space": space}
@@ -1721,8 +1738,10 @@ def model_entries():
             "sampling": "greedy only; temperature/top_p/top_k/seed are ignored"}
     if CFG.get("sampling231") and ctx == 524288:
         base["sampling"] = ("Greedy when temperature is omitted or zero. Sampling uses temperature (0,2] "
-                            "and global top_p (0,1], default 1. Positive parameters are normal "
-                            "binary32 values. top_k and seed are ignored.")
+                            "and global top_p (0,1], default 1. " +
+                            ("min_p [0,1], default 0, drops tokens below that share of the most likely one, "
+                             "after temperature. " if getattr(WORKER, "minp", False) else "") +
+                            "Positive parameters are normal binary32 values. top_k and seed are ignored.")
     if ctx == 524288:
         return [dict(base, id=variant(k, chat), name=f"DeepSeek V4.1 Flash · {k}K " +
                      ("Chat" if chat else "Thinking"), context_window=k*1024, context_length=k*1024,

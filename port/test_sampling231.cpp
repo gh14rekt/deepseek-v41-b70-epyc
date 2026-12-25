@@ -5,7 +5,7 @@
 #include <numeric>
 
 namespace {
-int oracle(const std::vector<float>& logits, float t, float p, double u) {
+int oracle(const std::vector<float>& logits, float t, float p, double u, float m=0.f) {
     std::vector<int> order(logits.size());
     std::iota(order.begin(),order.end(),0);
     std::stable_sort(order.begin(),order.end(),[&](int a,int b){return logits[a]>logits[b];});
@@ -20,7 +20,16 @@ int oracle(const std::vector<float>& logits, float t, float p, double u) {
         while(k<order.size() && prefix<p*mass) prefix+=weight(order[k++]);
         order.resize(k);
         mass=prefix;
-    }else std::iota(order.begin(),order.end(),0);
+    }
+    if(m>0.f){
+        // after top_p, relative to the most likely token
+        size_t k=0;
+        while(k<order.size() && double(weight(order[k]))>=double(m)) ++k;
+        order.resize(k);
+        mass=0.;
+        for(auto i:order) mass+=weight(i);
+    }
+    if(p==1.f) std::sort(order.begin(),order.end());
     const long double cut=u*mass;
     long double cdf=0.;
     for(int i:order) if(cut<(cdf+=weight(i))) return i;
@@ -45,6 +54,12 @@ int main(){
                     const double u=double(random()>>11)*0x1p-53;
                     assert(draw(logits.data(),length,t,p,u)==oracle(logits,t,p,u));
                     ++checks;
+                    static constexpr float shares[]={1e-9f,.01f,.05f,.3f,1.f};
+                    for(size_t j=0;j<(length==n?1:5);++j){
+                        const float m=shares[(j+checks/2)%5];
+                        assert(draw(logits.data(),length,t,p,u,nullptr,m)==oracle(logits,t,p,u,m));
+                        ++checks;
+                    }
                 }
             }
         }
@@ -54,6 +69,12 @@ int main(){
     assert(draw(ties,5,1.f,0.5f,0.5)==2);
     assert(draw(ties,5,1.f,1.f,0.0)==1);
     assert(draw(ties,5,1.f,1.f,0.99999)==4);
+    // min_p: 9 stays with 10 only while exp(-1) reaches the share
+    const float two[]={9,10,-INFINITY};
+    assert(draw(two,3,1.f,1.f,0.,nullptr,.36f)==0 && draw(two,3,1.f,1.f,0.,nullptr,.37f)==1);
+    assert(draw(two,3,2.f,1.f,0.,nullptr,.6f)==0 && draw(two,3,2.f,1.f,0.,nullptr,.61f)==1);
+    assert(draw(ties,5,1.f,1.f,0.99999,nullptr,1.f)==4 && draw(ties,5,1.f,.5f,0.99999,nullptr,1.f)==2);
+    assert(!valid(1,1,-.1f) && !valid(1,1,1.1f) && !valid(1,1,NAN) && valid(1,1,1));
     int rejected=0;
     for(auto bad:{NAN,INFINITY,-INFINITY}){
         try{(void)draw(&bad,1,1,1,0.1);}
@@ -69,7 +90,7 @@ int main(){
     // Prove the shortcut returns the exact reference selection, including
     // ties and tiny tails, and otherwise falls back using the same uniform.
     std::vector<float> sharp(n,-25.f);
-    int hits=0, full=0;
+    int hits=0, full=0, hits266=0, full266=0;
     for(int trial=0;trial<22;++trial){
         for(auto &x:sharp)x=-16.1f-float(random()%1500)/100.f;
         if(trial==0)std::fill(sharp.begin(),sharp.end(),-INFINITY);
@@ -87,11 +108,26 @@ int main(){
                     if(fast>=0){++hits;assert(fast==ref);}
                     else ++full;
                     assert(checked(sharp.data(),n,t,p,unit,head)==ref);
+                    static constexpr float shares[]={1e-9f,1.1e-7f,1.3e-7f,.001f,.05f,.5f,1.f};
+                    for(int j=0;j<2;++j){            // every share meets every other setting over the trials
+                        const float m=shares[(hits266+full266)%7];
+                        const int fast266=bounded(sharp.data(),n,t,p,unit,head,nullptr,m);
+                        const int ref266=draw(sharp.data(),n,t,p,unit,nullptr,m);
+                        if(fast266>=0){++hits266;assert(fast266==ref266);}
+                        else ++full266;
+                        assert(checked(sharp.data(),n,t,p,unit,head,nullptr,m)==ref266);
+                    }
                 }
             }
         }
     }
-    assert(hits>100 && full>100);
+    assert(hits>100 && full>100 && hits266>500 && full266>100);
+    // A stream uses one uniform per token, with min_p or without.
+    a.start(1,.9f); b.start(1,.9f,.2f);
+    assert(a.min_p==0.f && b.min_p==.2f);
+    a.rng.seed(266); b.rng.seed(266);
+    for(int k=0;k<64;++k){ (void)a.sample(sharp.data(),n); (void)b.sample(sharp.data(),n); }
+    assert(a.rng==b.rng);
     sharp.assign(n,-30.f);
     sharp[0]=sharp[n-1]=0.f;
     try{(void)checked(sharp.data(),n,1.f,1.f,.5,n-1); assert(false);}
@@ -102,5 +138,6 @@ int main(){
         catch(const std::invalid_argument&){}
     }
     std::printf("bounded choice %d certified, %d full reference, zero differences\n",hits,full);
+    std::printf("with min_p %d certified, %d full reference, zero differences\n",hits266,full266);
     std::printf("sampling231 %zu oracle checks including 100 full vocabulary draws, ties, masks and stream lifetime OK\n",checks);
 }

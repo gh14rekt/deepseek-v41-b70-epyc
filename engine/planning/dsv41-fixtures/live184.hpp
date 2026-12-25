@@ -385,12 +385,15 @@ struct Live86 {
         // Take no lease, queue or parking action on a failed condition.
         int required223=0;
 #ifdef OWN_LAB_SAMPLE231
-        // S, S+ and S! carry two numbers on this private channel. The
-        // adapter never forwards a seed. D frames keep their exact layout.
-        float temperature231=0.f, top_p231=1.f;
-        if(op=="S" || op=="S+" || op=="S!") {
+        // S, S+ and S! carry two numbers on this private channel, N, N+ and N!
+        // a third, min_p. The adapter never forwards a seed. D frames keep
+        // their exact layout.
+        float temperature231=0.f, top_p231=1.f, min_p266=0.f;
+        const bool third266=op=="N" || op=="N+" || op=="N!";
+        if(op=="S" || op=="S+" || op=="S!" || third266) {
             if(limit!=524288 || !(in>>temperature231>>top_p231) ||
-               !sample231::valid(temperature231,top_p231) || !temperature231)
+               (third266 && (!(in>>min_p266) || !(min_p266>0.f))) ||
+               !sample231::valid(temperature231,top_p231,min_p266) || !temperature231)
                 return error("badreq");
             op[0]='D';
         }
@@ -451,7 +454,7 @@ struct Live86 {
         // Entropy acquisition can throw. Leave existing KV and leases
         // untouched if a fresh request cannot obtain a private stream.
         if(temperature231>0.f) {
-            try { q.sampling231.start(temperature231,top_p231); }
+            try { q.sampling231.start(temperature231,top_p231,min_p266); }
             catch(const std::exception&) { return error("sampling_unavailable"); }
         }
 #endif
@@ -1479,6 +1482,9 @@ struct Live86 {
         std::string ready="@@READY proto=1 slots=4 maxctx="+std::to_string(limit)+" eos="+std::to_string(eos);
 #ifdef OWN_LAB_PARK198
         if(limit==524288)ready+=" progress=1 conditional=1";
+#ifdef OWN_LAB_SAMPLE231
+        if(limit==524288)ready+=" minp=1";
+#endif
 #ifdef OWN_LAB_ELASTIC234
         if(limit==524288)ready+=" elastic234=1";
 #ifdef OWN_LAB_SHELF260

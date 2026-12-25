@@ -58,7 +58,7 @@ The full build is `build/bin/own_run_v41_262_full`. The short start does not cho
 
 ## Requests and sampling
 
-Send newline-terminated, space-separated frames. Use decimal integers except for the two sampling parameters. In the grammar below, replace `body` with the fields on the first line. Only the remaining lines are wire commands.
+Send newline-terminated, space-separated frames. Use decimal integers except for the sampling parameters. In the grammar below, replace `body` with the fields on the first line. Only the remaining lines are wire commands.
 
 ```text
 body = capacity owner output_budget stop_count [stops...] input_count input_tokens...
@@ -68,11 +68,14 @@ D! request_number required_held_rows body
 S  request_number temperature top_p body
 S+ request_number temperature top_p body
 S! request_number temperature top_p required_held_rows body
+N  request_number temperature top_p min_p body
+N+ request_number temperature top_p min_p body
+N! request_number temperature top_p min_p required_held_rows body
 C  request_number
 ```
 
 - Use unique positive request numbers and owners 0–3. Supply the entire input on every turn. Choose 65,536, 131,072, 262,144 or 524,288 as the combined input and output budget. Allow at least one output token.
-- `D` uses greedy selection. On profiles 250 and 262, `S` samples from the global distribution with temperature in (0, 2] and top-p in (0, 1]. The offline benchmark assigns a different meaning to `S`. Keep the two clients separate.
+- `D` uses greedy selection. On profiles 250 and 262, `S` samples from the global distribution with temperature in (0, 2] and top-p in (0, 1]. `N` adds min-p in (0, 1]: it keeps only tokens whose probability, after temperature, is at least that share of the most likely token's. With top-p, the shorter of the two lists counts. Send `N` only to a worker that announces `minp=1` on `@@READY`. The offline benchmark assigns a different meaning to `S`. Keep the two clients separate.
 - A `+` asks for progress. A `!` requires an exact resident continuation with the specified held row count and an idle worker. Failure returns `continuation_unavailable` without starting a cold prefill. The final emitted token is evaluated again on extension. Use the committed held count, which excludes that token.
 - `C` cancels a queued or active request. The worker reports actual prefix reuse in `@@P`, generated tokens in `@@T` and completion in `@@END`. Wait for the terminal frame before reusing the owner.
 
@@ -80,7 +83,7 @@ C  request_number
 
 Keep the worker protocol, model logs and credentials private. Run the [adapter](live86/server.py) on loopback with `--config` pointing to a private JSON file. Supply `gguf` (first shard), `tokhelper`, `libdir` and `keys`. Choose a worker connection via `--worker-cmd`, `--worker-unix` or `--worker-fifo`. The latter two require a private directory with mode 0700. The keys file must be private (mode 0600) with a `keys` array of entries carrying an integer `owner` and a distinct random `key` of at least 16 characters. Authorize each owner on the server. Provide your own tokenizer helper, its libraries and credentials.
 
-For profiles 250 and 262 set `"sampling231": true` in the local adapter config to enable sampling. Verify the advertised settings at `/v1/models` after readiness. An absent or zero `temperature` keeps greedy selection. Positive values must be normal binary32 numbers. `top_p` defaults to 1. The adapter ignores `seed` and `top_k`. Leave sampling disabled with older workers.
+For profiles 250 and 262 set `"sampling231": true` in the local adapter config to enable sampling. Verify the advertised settings at `/v1/models` after readiness. An absent or zero `temperature` keeps greedy selection. Positive values must be normal binary32 numbers. `top_p` defaults to 1. `min_p` defaults to 0, which switches it off; a worker without it refuses a positive value. The adapter ignores `seed` and `top_k`. Leave sampling disabled with older workers.
 
 A successful chat completion may advertise `X-B70-Continuation: 1`. For a retry that is useful only on a strict hit, send `X-B70-Require-Continuation: 1`. Handle a refused continuation explicitly. The adapter checks whether a prepared prompt still belongs to the current session when its turn arrives, and preserves a previous valid answer when a queued request is cancelled before admission.
 

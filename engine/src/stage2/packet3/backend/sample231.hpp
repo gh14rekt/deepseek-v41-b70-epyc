@@ -12,8 +12,11 @@
 #include <vector>
 
 namespace sample231 {
-inline bool valid(float t, float p) {
-    return t >= 0.f && t <= 2.f && p > 0.f && p <= 1.f;
+// min_p keeps the tokens whose probability, after temperature, is at least that
+// share of the most likely token's. top_p is taken over the whole distribution.
+// Both keep a prefix of the same order, so together they keep the shorter one.
+inline bool valid(float t, float p, float m=0.f) {
+    return t >= 0.f && t <= 2.f && p > 0.f && p <= 1.f && m >= 0.f && m <= 1.f;
 }
 
 // Negative infinity masks a token. The same lower-ID tie break as tp_argmax
@@ -32,8 +35,8 @@ inline int maximum(const float *x, std::size_t n) {
     return id;
 }
 
-inline int draw(const float *x, std::size_t n, float t, float p, double unit, const int *expected=nullptr) {
-    if (!valid(t,p) || !(unit >= 0. && unit < 1.))
+inline int draw(const float *x, std::size_t n, float t, float p, double unit, const int *expected=nullptr, float m=0.f) {
+    if (!valid(t,p,m) || !(unit >= 0. && unit < 1.))
         throw std::invalid_argument("invalid sampling parameters");
     const int best = maximum(x,n);
     if (expected && best != *expected) throw std::runtime_error("231 target head mismatch");
@@ -55,6 +58,20 @@ inline int draw(const float *x, std::size_t n, float t, float p, double unit, co
             if (p < 1.f) buckets[bucket(gap)]+=w;
         }
         total+=chunk;
+    }
+    if (p == 1.f && m > 0.f) {
+        // Weights are relative to the best token. One running sum in token
+        // order, so that the shortcut below adds the same terms.
+        double kept=0.;
+        for (std::size_t i=0; i<n; ++i) if (weight[i]>=double(m)) kept+=weight[i];
+        const double cut=unit*kept;
+        int last=best;
+        double cdf=0.;
+        for (int i=0; i<int(n); ++i) if (weight[i]>=double(m)) {
+            last=i; cdf+=weight[i];
+            if (cut<cdf) return i;
+        }
+        return last;
     }
     if (p == 1.f) {
         const double cut = unit*total;
@@ -89,8 +106,9 @@ inline int draw(const float *x, std::size_t n, float t, float p, double unit, co
         });
         double prefix=0.;
         std::size_t count=0;
-        while (count<ids.size() && prefix<target) prefix+=weight[ids[count++]];
-        if (prefix<target && edge<63) { edge=63; continue; }
+        bool low=false;
+        while (count<ids.size() && prefix<target && !(low=weight[ids[count]]<double(m))) prefix+=weight[ids[count++]];
+        if (prefix<target && !low && edge<63) { edge=63; continue; }
         const double cut=unit*prefix;
         double cdf=0.;
         for (std::size_t j=0; j<count; ++j) {
@@ -104,9 +122,9 @@ inline int draw(const float *x, std::size_t n, float t, float p, double unit, co
 // Fast path for a peaked TP8 target. A result is accepted only if every
 // completion of the unknown tail mass gives the same choice. Otherwise we
 // use the full reference above, with the original uniform (no second draw).
-inline int bounded(const float *x, std::size_t n, float t, float p, double unit, int head, bool *dense=nullptr) {
+inline int bounded(const float *x, std::size_t n, float t, float p, double unit, int head, bool *dense=nullptr, float m=0.f) {
     if (!x || n!=129280 || head<0 || std::size_t(head)>=n || !std::isfinite(x[head]) ||
-        !valid(t,p) || !(t>0.f && unit>=0. && unit<1.))
+        !valid(t,p,m) || !(t>0.f && unit>=0. && unit<1.))
         return -1;
     struct Candidate { int id; double weight; };
     std::array<Candidate,2048> a;
@@ -135,6 +153,21 @@ inline int bounded(const float *x, std::size_t n, float t, float p, double unit,
         sum+=w;
         a[k++]={i,w};
     }
+    if(p==1.f && m>0.f) {
+        // Every omitted weight is below exp(-16). Above that the kept set is
+        // complete, and the result is the reference's, sum for sum.
+        if(double(m)<1.2e-7)return -1;
+        double kept=0.;
+        for(int i=0;i<k;++i)if(a[i].weight>=double(m))kept+=a[i].weight;
+        const double cut=unit*kept;
+        int last=head;
+        double cdf=0.;
+        for(int i=0;i<k;++i)if(a[i].weight>=double(m)) {
+            last=a[i].id; cdf+=a[i].weight;
+            if(cut<cdf)return last;
+        }
+        return last;
+    }
     // A second outer bound tightens the interval on spread-out rows.
     // The remaining omissions have gap >= 20*T, exp(-20) < 2.07e-9.
     const double tail=double(near)*1.13e-7+double(n-k-near)*2.07e-9;
@@ -157,32 +190,45 @@ inline int bounded(const float *x, std::size_t n, float t, float p, double unit,
     // reference weights, ordering and lower-ID tie break within the prefix.
     const double lo=double(p)*sum-slack, limit=double(p)*(sum+tail)+slack;
     if(limit<1.)return head;
-    if(limit>=sum)return -1;
+    if(limit>=sum && !(double(m)>=1.2e-7))return -1;
     std::sort(a.begin(),a.begin()+k,[&](const Candidate& l,const Candidate& r){
         return x[l.id]>x[r.id] || (x[l.id]==x[r.id] && l.id<r.id);
     });
     double prefix=0.;
     for(int i=0;i<k;++i) {
         if(prefix>=lo)return -1;
-        prefix+=a[i].weight;
-        if(prefix>limit) {
+        // The nucleus certainly goes on here. min_p ends the list first.
+        const bool low=a[i].weight<double(m);
+        if(!low)prefix+=a[i].weight;
+        if(low || prefix>limit) {
+            const int end=low?i:i+1;
             const double cut=unit*prefix;
             double cdf=0.;
-            for(int j=0;j<=i;++j) {
+            for(int j=0;j<end;++j) {
                 cdf+=a[j].weight;
                 if(cut<cdf)return a[j].id;
             }
-            return a[i].id;
+            return a[end-1].id;
         }
+    }
+    // Everything not in the list is below min_p, so the list ends here too.
+    if(double(m)>=1.2e-7 && prefix<lo) {
+        const double cut=unit*prefix;
+        double cdf=0.;
+        for(int j=0;j<k;++j) {
+            cdf+=a[j].weight;
+            if(cut<cdf)return a[j].id;
+        }
+        return a[k-1].id;
     }
     return -1;
 }
 struct Counts {
     unsigned certified=0, dense=0, uncertain=0;
 };
-inline int checked(const float *x,std::size_t n,float t,float p,double unit,int head,Counts *counts=nullptr) {
+inline int checked(const float *x,std::size_t n,float t,float p,double unit,int head,Counts *counts=nullptr,float m=0.f) {
     bool dense=false;
-    const int id=bounded(x,n,t,p,unit,head,&dense);
+    const int id=bounded(x,n,t,p,unit,head,&dense,m);
     if(id>=0){
         if(counts)++counts->certified;
         return id;
@@ -191,29 +237,29 @@ inline int checked(const float *x,std::size_t n,float t,float p,double unit,int 
         if(dense)++counts->dense;
         else ++counts->uncertain;
     }
-    return draw(x,n,t,p,unit,&head);
+    return draw(x,n,t,p,unit,&head,m);
 }
 
 // One independently seeded stream travels with the logical request. Switching
 // owners, speculative widths, or physical KV lanes cannot consume its draws.
 struct Stream {
-    float temperature=0.f, top_p=1.f;
+    float temperature=0.f, top_p=1.f, min_p=0.f;
     Counts counts;
     std::mt19937_64 rng;
     bool enabled() const { return temperature>0.f; }
-    void start(float t, float p) {
-        if (!valid(t,p)) throw std::invalid_argument("invalid sampling parameters");
-        temperature=t; top_p=p; counts={};
+    void start(float t, float p, float m=0.f) {
+        if (!valid(t,p,m)) throw std::invalid_argument("invalid sampling parameters");
+        temperature=t; top_p=p; min_p=m; counts={};
         if (!enabled()) return;
         std::random_device rd;
         std::seed_seq seed{rd(),rd(),rd(),rd()};
         rng.seed(seed);
     }
     int sample(const float *x,std::size_t n,int head) {
-        return checked(x,n,temperature,top_p,double(rng() >> 11)*0x1p-53,head,&counts);
+        return checked(x,n,temperature,top_p,double(rng() >> 11)*0x1p-53,head,&counts,min_p);
     }
     int sample(const float *x,std::size_t n) {
-        return draw(x,n,temperature,top_p,double(rng() >> 11)*0x1p-53);
+        return draw(x,n,temperature,top_p,double(rng() >> 11)*0x1p-53,nullptr,min_p);
     }
 };
 }
