@@ -16,7 +16,7 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 | First token after adding 3,888 tokens to a 310K conversation | 8.06 s | 7.67 s | 7.71 s |
 | Writing, 23 answers of 300 or more tokens | 78.8 tok/s | 79.7 tok/s | 79.8 tok/s |
 
-These are single runs through the HTTP adapter on one machine, one request at a time. Reading speed is the number of new tokens divided by the time to the first token. All 47 requests of the comparison gave the same answers on all three releases. Release 267 does not touch the reading of fresh prompts, so the small differences to 266 there are variation between runs.
+These are single runs through the HTTP adapter on one machine, one request at a time. Reading speed is the number of new tokens divided by the time to the first token. All 47 requests of the comparison gave the same answers on all three releases. Release 267 does not touch the reading of fresh prompts, so we take the small differences to 266 there for variation between runs, though that is not proved.
 
 **What 267 changed**
 
