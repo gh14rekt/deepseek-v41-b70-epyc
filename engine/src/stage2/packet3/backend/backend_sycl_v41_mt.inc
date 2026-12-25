@@ -4453,7 +4453,7 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         } else {
             group_run[c]={b.ids,n,0};
             if(!replay103)launch_local<ops41sycl::ExpertGroupPM::LM>(c, ops41sycl::ExpertGroupPM::items(n),
-                ops41sycl::ExpertGroupPM{n,8}, static_cast<const uint32_t *>(b.ids),egrp[c]);
+                ops41sycl::ExpertGroupPM{n,group_cap()}, static_cast<const uint32_t *>(b.ids),egrp[c]);
         }
         ++stats[c].grouped_layers;
     }
@@ -4565,7 +4565,7 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
         z.layer=L;
         z.next={u.ids+1536*next,1536,0};
         launch_local<ops41sycl::ExpertGroupPM::LM>(c,ops41sycl::ExpertGroupPM::items(1536),
-            ops41sycl::ExpertGroupPM{1536,8},z.next.raw,(next&1) ? z.odd : egrp[c]);
+            ops41sycl::ExpertGroupPM{1536,group_cap()},z.next.raw,(next&1) ? z.odd : egrp[c]);
         z.sample=o.trace48;
         projection37(c,L,next,0,u.slots[next].xn,b.expg,true);
         projection37(c,L,next,1,u.slots[next].xn,b.expu,true);

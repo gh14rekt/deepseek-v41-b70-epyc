@@ -93,12 +93,150 @@ template<int K,int R,unsigned Slots=N> struct Tile {
     }
 };
 
+// The full 256-row prompt tile. It adds the same products in the same order as
+// Tile, so every output row keeps its bits. The operands trade places. Up to 16
+// activation rows form the packed operand and the weights stay plain rows, which
+// needs one read of each activation row and unpacks a weight block for 16 rows.
+constexpr unsigned CAP=16;
+constexpr unsigned WG=NE+(N-NE)/CAP; // upper bound as for NG
+static_assert(CAP==G::CAP && WG==456);
+constexpr unsigned input_rows(int K){ return K==2304 ? 7*N/6 : N/6; }
+constexpr unsigned sixth(unsigned v){ return v*10923u>>16; }
+static_assert([]{ for(unsigned i=0;i<N;++i) if(sixth(i)!=i/6)return false; return true; }());
+template<int K,int R> struct Wide {
+    static constexpr int WR=16, COLS=R/WR, BLK=K/32;
+    static constexpr size_t RB=17;
+    static_assert((K==5120 && R==288) || (K==2304 && R==640));
+    static_assert(BLK%4==0 && (WG*COLS)%8==0);
+    const uint8_t *w;
+    const H *a;
+    const uint32_t *grp,*map;
+    float *out;
+    const uint8_t *cold;
+    unsigned hot,nexp;
+    void operator()(sycl::nd_item<1> it) const SYCL_ESIMD_KERNEL {
+        const unsigned gid=it.get_global_linear_id(),g=gid/COLS,col=gid%COLS;
+        if(g>=grp[0])return;
+        const unsigned cnt=grp[G::CNT+g];
+        simd<uint32_t,16> slot=block_load<uint32_t,16>(grp+G::SLOT+g*G::CAP,properties{alignment<4>});
+        const uint32_t first=slot[0];
+        if(first>=N)return;
+        unsigned expert=map ? map[first] : grp[G::EXP+g];
+        if(expert>=nexp)return; // checked by prepare
+        // Lanes past the last row repeat the first one and store nothing.
+        const simd<uint32_t,16> lane(0,1);
+        slot.merge(first,lane>=cnt || slot>=N);
+        simd<uint32_t,16> row=(slot*10923u)>>16;
+        if constexpr(K==2304)row+=slot; // six routed rows, then one shared row
+        row*=uint32_t(K*sizeof(H));
+        const uint8_t *bank=w;
+        if(cold && expert>=hot){bank=cold;expert-=hot;}
+        const uint8_t *wt=bank+(size_t(expert)*R+col*WR)*BLK*RB;
+        const size_t low=size_t(input_rows(K))*K;
+        simd<float,256> acc=0.0f,res=0.0f;
+        const simd<uint32_t,WR> step(0,BLK*RB);
+        #pragma unroll 1
+        for(int b4=0;b4<BLK;b4+=4){
+            // Four native blocks span exactly 17 aligned dwords.
+            simd<uint32_t,17*WR> words;
+            #pragma unroll
+            for(int r=0;r<WR;++r)
+                words.template select<16,1>(17*r)=block_load<uint32_t,16>(
+                    reinterpret_cast<const uint32_t*>(wt+r*(BLK*RB)+RB*b4),properties{alignment<4>});
+            words.template select<WR,17>(16)=gather<uint32_t,WR>(reinterpret_cast<const uint32_t*>(wt+RB*b4)+16,step);
+            auto bytes=words.template bit_cast_view<uint8_t>();
+            #pragma unroll
+            for(int q=0;q<4;++q){
+                simd<uint16_t,16*WR> code,base;
+                simd<uint16_t,WR> scale=bytes.template select<WR,68>(17*q);
+                scale=(scale-uint16_t(113))*uint16_t(1024);
+                #pragma unroll
+                for(int r=0;r<WR;++r){
+                    code.template select<16,1>(16*r)=bytes.template select<16,1>(68*r+17*q+1);
+                    base.template select<16,1>(16*r)=uint16_t(scale[r]);
+                }
+                #pragma unroll
+                for(int h=0;h<2;++h){
+                    simd<uint16_t,16*WR> qv=(code>>(4*h))&uint16_t(15),mag=qv&uint16_t(7);
+                    simd<uint16_t,16*WR> bits=base+(mag<<9);
+                    bits.merge(base,mag==1);
+                    bits|=(qv&uint16_t(8))<<12;
+                    bits.merge(uint16_t(0),mag==0);
+                    auto weight=bits.template bit_cast_view<H>();
+                    const H *x=a+32*(b4+q)+16*h;
+                    simd<uint32_t,128> hi=gather<uint32_t,128,8>(reinterpret_cast<const uint32_t*>(x),row);
+                    simd<uint32_t,128> lo=gather<uint32_t,128,8>(reinterpret_cast<const uint32_t*>(x+low),row);
+                    #pragma unroll
+                    for(int s=0;s<2;++s){
+                        simd<H,128> wv=weight.template select<128,1>(128*s);
+                        acc.template select<128,1>(128*s)=xmx::dpas<8,8,float,float,H,H>(
+                            simd<float,128>(acc.template select<128,1>(128*s)),simd<H,256>(hi.template bit_cast_view<H>()),wv);
+                        res.template select<128,1>(128*s)=xmx::dpas<8,8,float,float,H,H>(
+                            simd<float,128>(res.template select<128,1>(128*s)),simd<H,256>(lo.template bit_cast_view<H>()),wv);
+                    }
+                }
+            }
+        }
+        acc+=res*(1.0f/2048);
+        const simd_mask<16> live=lane<cnt;
+        slot*=uint32_t(R*sizeof(float));
+        #pragma unroll
+        for(int s=0;s<2;++s)
+            scatter<float,128,8>(out+col*WR+8*s,slot,simd<float,128>(acc.template select<128,1>(128*s)),live);
+    }
+};
+
+// Split every activation row once. The first WG*CAP items also check the groups.
+template<int K> struct Split {
+    static constexpr unsigned ROWS=input_rows(K);
+    static_assert(size_t(ROWS)*K>=WG*CAP);
+    const float *x;
+    const uint32_t *grp,*map;
+    unsigned nexp;
+    H *a;
+    unsigned *bad;
+    void fail() const {
+        sycl::atomic_ref<unsigned,sycl::memory_order::relaxed,sycl::memory_scope::device,
+                         sycl::access::address_space::global_space>(*bad).store(1);
+    }
+    void operator()(sycl::id<1> idx) const {
+        const unsigned j=idx[0],row=j/K,g=j/CAP,t=j%CAP;
+        if(grp[0]>WG)fail();
+        else if(g<grp[0]){
+            const unsigned cnt=grp[G::CNT+g];
+            const unsigned slot=t<cnt?grp[G::SLOT+g*G::CAP+t]:0;
+            if(!cnt || cnt>CAP || slot>=N || (!t && (map ? map[slot] : grp[G::EXP+g])>=nexp))fail();
+        }
+        // The seventh row of each block belongs to the shared expert.
+        if(K==2304 && row%7==6)return;
+        const float f=x[j];
+        if(!sycl::isfinite(f) || sycl::fabs(f)>65504.f)fail();
+        const H upper(f);
+        a[j]=upper;
+        a[size_t(ROWS)*K+j]=H((f-float(upper))*2048.f);
+    }
+};
+
 template<int K,int R,unsigned Slots=N> inline void enqueue(sycl::queue &q,const uint8_t *w,const float *x,const uint32_t *grp,
                     const uint32_t *map,float *out,const uint8_t *cold,unsigned hot,unsigned nexp,
                     H *a,unsigned *bad,bool prepare,const uint8_t *retained=nullptr) {
     static_assert(Slots==N || Slots==36 || Slots==48);
     constexpr unsigned Groups=Slots==N?NG:48;
     static_assert((Groups*(R/16))%8==0);
+    if constexpr(Slots==N){
+        if(retained)throw std::runtime_error("DPAS42 prompt tile with a retained bank");
+        const sycl::nd_range<1> range(WG*Wide<K,R>::COLS,8);
+        const Split<K> split{x,grp,map,nexp,a,bad};
+        const Wide<K,R> rows{w,a,grp,map,out,cold,hot,nexp};
+#ifdef OWN_LAB_FLOW172
+        if(prepare)flow172::note("@pack",q.parallel_for(sycl::range<1>(size_t(Split<K>::ROWS)*K),split));
+        flow172::note(K==2304?"@down":"@gateUp",q.parallel_for(range,rows));
+#else
+        if(prepare)q.parallel_for(sycl::range<1>(size_t(Split<K>::ROWS)*K),split);
+        q.parallel_for(range,rows);
+#endif
+        return;
+    }
 #ifdef OWN_LAB_FLOW172
     if(prepare) flow172::note("@pack",q.parallel_for(sycl::range<1>(Groups*8*K),[=](sycl::id<1> idx){
         unsigned j=idx[0],g=j/(8*K);

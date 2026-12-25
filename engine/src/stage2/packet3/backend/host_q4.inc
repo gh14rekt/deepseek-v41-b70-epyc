@@ -814,6 +814,8 @@ struct alignas(64) GroupRun {
     const float *input42=nullptr;
     const uint32_t *map42=nullptr;
 } group_run[TILES];
+// The FP32 projections take groups of 8 rows, the prompt tiles on XMX 16.
+unsigned group_cap() const { return active36 && o.q4_dpas42 ? dpas42::CAP : 8u; }
 sycl::half *scratch42[TILES]={};
 unsigned *error42[TILES]={};
 void project42(int c,GroupRun &run,const uint32_t *grp,bool per_slot,const uint8_t *w,const float *x,const uint32_t *map,float *out,
