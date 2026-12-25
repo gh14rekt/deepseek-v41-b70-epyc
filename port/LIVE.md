@@ -8,6 +8,17 @@ Measure time from request submission to first token, including time queued. For 
 
 On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 s solo and 18.078 s beside a decoder. In the mixed case the other stream's p95 gap was 0.670 s and its largest gap was 1.008 s. The [profile 250 results](evidence/live250/README.md) include controls, a growth test beyond 256K and measurement limitations.
 
+## Release 266
+
+Releases count the whole package, profiles describe the engine settings. Release 266 runs profile 262 with these changes since release 263:
+
+- **Groups of 16 prompt rows.** In prompt tiles the [XMX expert kernel](../engine/src/stage2/packet3/kernels/dpas42.hpp) unpacks a block of weights once for up to 16 rows and splits each row once. The arithmetic is unchanged. `OWN_DP42`, which covered only the gate and up projections, is retired and refused.
+- **Pairwise copy rounds.** The cards visit their peers in the [order](../engine/src/stage2/packet3/backend/order265.hpp) 3, 7, 6, 1, 2, 5, 4, combined with the card number by exclusive or. In every round the cards form pairs. On the reference board this avoids copies that share a PCIe root port. Bytes and destinations stay the same. Another board may prefer another order, and only speed depends on it.
+- **Shelf moves at admission.** See the conversation shelf below.
+- **min-p sampling.** See [requests and sampling](#requests-and-sampling).
+
+Fresh prompts of 29K to 310K tokens were read at 1,306 tok/s, up from 1,112. Appends of 306 to 30,002 tokens reached the first token 0 to 6% sooner. Decode speed did not change noticeably. All 47 answers matched release 263. [Measurements](evidence/live266/README.md).
+
 ## Profile 262
 
 - **Conversation shelf.** A conversation that loses its owner slot can stay in host RAM and return bit for bit, in any slot. The pool takes 96 GiB of pinned memory at start. Set another whole number of GiB with `SHELF_GIB` at build time. The adapter keeps a conversation only when a trusted gateway sends `X-B70-Space`, a workspace number of 15 lowercase hexadecimal characters. A prompt never finds a conversation of another workspace. Without the header nothing is shelved. The shelf changes only when a request is admitted: one that is refused or cancelled while it waits leaves every conversation where it was.

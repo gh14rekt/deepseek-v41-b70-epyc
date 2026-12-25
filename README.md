@@ -2,6 +2,30 @@
 
 This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://github.com/steveseguin/deepseek-v4.1-flash-b70/tree/3c50ad6e724853d9bca567157d480b8fe6054ac7). It targets two AMD EPYC processors, eight 32 GB B70 cards and the [Unsloth 1214 UD-Q4_K_XL GGUF](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF) with Q8_0 DSpark. The model exceeds aggregate VRAM. A fixed subset of experts stays on the GPUs while the rest stream from host memory.
 
+## The live worker today
+
+**Release 266** is the engine that serves our users. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. Compared with release 263 it reads fresh prompts about 17% faster and returns the same answers.
+
+| Workload | Release 263 | Release 266 |
+|---|---:|---:|
+| Reading a fresh prompt of 29K tokens | 1,057 tok/s | **1,231 tok/s** |
+| Reading a fresh prompt of 116K tokens | 1,109 tok/s | **1,292 tok/s** |
+| Reading a fresh prompt of 310K tokens | 1,124 tok/s | **1,304 tok/s** |
+| First token after adding 306 tokens to a 315K conversation | 1.96 s | 1.90 s |
+| First token after adding 3,888 tokens to a 310K conversation | 8.06 s | 7.67 s |
+| Writing, 23 answers of 300 or more tokens | 78.8 tok/s | 79.7 tok/s |
+
+These are single runs through the HTTP adapter on one machine, one request at a time. Reading speed is the number of new tokens divided by the time to the first token. All 47 requests of the comparison gave the same answers on both releases. [All 47 measurements and their limits](port/evidence/live266/README.md).
+
+What changed since 263:
+
+- **Faster expert kernels.** One unpacked block of weights now serves up to 16 prompt rows instead of being read again for every 8.
+- **A better order for card-to-card copies.** Cards talk in pairs, so they no longer compete for the same PCIe root. The kernels alone gave little, because the cards then waited for these copies.
+- **Safer conversation shelf.** A request that is refused or cancelled while it waits leaves every stored conversation where it was.
+- **min-p sampling**, next to temperature and top-p.
+
+What it does not improve: writing speed, and short additions to a long conversation. Those spend most of their time outside the parts that became faster.
+
 ## Continuing a conversation
 
 The [live TP8 worker](port/LIVE.md) defaults to profile **262**. It supports four owners, exact prefix reuse across turns, idle KV snapshots in host RAM, a shared 512K context pool and optional temperature, top-p and min-p sampling. Short requests can share the pool even when both clients select 512K. A request that grows to the full budget needs the pool to itself.
@@ -9,6 +33,8 @@ The [live TP8 worker](port/LIVE.md) defaults to profile **262**. It supports fou
 In a [paired workload](port/evidence/live250/README.md), appending 4,097 tokens to a 16K prefix during another answer took 18.08 s to the first token, down from 82.46 s. The other stream's largest gap between frames rose from 0.20 s to 1.01 s. The [live guide](port/LIVE.md) explains when requests queue, how to observe [progress](port/LIVE.md#optional-progress) and how much RAM to reserve. The offline measurements below use their own executables and inputs.
 
 ## Fresh prompts on a loaded eight-card worker
+
+These are earlier offline measurements. For the current service see [the live worker today](#the-live-worker-today).
 
 The largest prefill gain came from identifying which earlier layer outputs can affect the first answer and subsequent decode. Every input token contributes to long-range memory. For older groups of 4,096 tokens, computation can stop once layer 20 publishes the last compressed source. Upper layers need only a suffix of the final group. This avoids most of the trips to host RAM for late expert weights.
 
