@@ -754,11 +754,10 @@ int main(int argc, char **argv) {
                 !opt.q4_uq || opt.tp!=8 || opt.q4_block!=256)die("invalid E2b increment");
             opt.q4_batch44=v[0]-'0';
         }
-        if (auto v=std::getenv("OWN_DP42")) {
-            if(std::strcmp(v,"1") || opt.q4_split36!=4 || opt.q4_hash37 || !opt.q4_tile2 ||
-               opt.q4_groups!=2 || opt.tp!=8) die("DPAS42 needs TP8 E2b");
-            opt.q4_dpas42=true;
-        }
+        // Groups hold up to 16 rows on XMX. The FP32 down kernel takes 8, so
+        // XMX for gate and up alone would leave down rows unwritten.
+        if (std::getenv("OWN_DP42"))
+            die("OWN_DP42 is retired, XMX covers gate, up and down together");
         if(auto v=std::getenv("OWN_SPAN46")) {
             if(std::strcmp(v,"8") || opt.q4_split36!=4 || opt.q4_hash37 || opt.q4_dpas42 ||
                 opt.q4_groups!=2 || opt.tp!=8 || opt.q4_block!=256 || !opt.q4_uq)
