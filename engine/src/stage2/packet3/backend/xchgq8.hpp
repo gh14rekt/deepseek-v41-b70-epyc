@@ -156,11 +156,16 @@ inline sycl::event rotate147(sycl::queue &q,const XchgP8 x,float *const *p,uint3
     });
 }
 #ifdef OWN_LAB_SHARE261
+#ifdef OWN_LAB_HEAD267
+constexpr unsigned least261=OWN_LAB_HEAD267/8*512;
+#else
+constexpr unsigned least261=12*512;
+#endif
 // Index lists of a native tile: rank m holds lists [m*n,m*n+n) of 512 words.
 inline sycl::event lists261(sycl::queue &q,const XchgP8 x,float *const *p,uint32_t *err) {
     const unsigned n=x.hi-x.lo;
     if(x.protect || !x.seq || x.me>=8 || x.rows!=1 || !x.spin || x.off%16 || n%512 ||
-       n<12*512 || n>16384 || x.lo!=x.me*n || x.stride!=8*n)
+       n<least261 || n>16384 || x.lo!=x.me*n || x.stride!=8*n)
         throw std::invalid_argument("261 list shape");
     const unsigned plan=order265::kernels;
     auto a=p[0], b=p[1], c=p[2], d=p[3], e=p[4], f=p[5], g=p[6], h=p[7];

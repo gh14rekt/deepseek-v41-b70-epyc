@@ -6,6 +6,9 @@ unsigned begin195=0;
 #ifdef OWN_LAB_RAGGED245
 unsigned target245=0;
 #endif
+#ifdef OWN_LAB_HEAD267
+unsigned lead267=0;      // rows of a head that starts off the 128-row grid
+#endif
 #ifdef OWN_LAB_CONE235
 // Only the guarded path can change the layer bound. All unvalidated requests use 40.
 bool rule235=false,probe235=false,log235=false;
@@ -59,13 +62,22 @@ void record235(unsigned at,unsigned rows,int blocks) {
 #endif
 bool valid195(unsigned rows,bool closing=false) const {
     return lane195.limit && (
+#ifdef OWN_LAB_HEAD267
+        lead267 ? (rows==lead267 && !target245 && begin195>=suffix195::floor && rows>=suffix195::least267 &&
+                   !(begin195%suffix195::keep245) && begin195%suffix195::block+rows==suffix195::block) :
+#endif
 #ifdef OWN_LAB_RAGGED245
         target245 ? (rows && lane195.limit>kv83::Pool::page &&
                      rows==suffix195::ragged245(begin195,target245,lane195.limit-kv83::Pool::page)) :
 #endif
         (rows==suffix195::block || (rows==suffix195::align && suffix195::large218(begin195)))) && !span98.limit &&
         !request115 && !borrowed95.limit && !active36 && pooled83 &&
-        suffix195::native_at(begin195) && begin195%suffix195::block==0 &&
+        suffix195::native_at(begin195) &&
+#ifdef OWN_LAB_HEAD267
+        (lead267 || begin195%suffix195::block==0) &&
+#else
+        begin195%suffix195::block==0 &&
+#endif
         begin195<=cap183::prompt-rows && begin195+rows<lane195.limit &&
         bound76==lane195.owner && arena83.holds(lane195) &&
         pos==long(begin195+(closing?rows:0u));
@@ -74,6 +86,9 @@ bool valid195(unsigned rows,bool closing=false) const {
 // Grouping and two-row dispatch must agree on all three expert projections.
 // Validate the admitted range in the same live lease at both call sites.
 bool grouped245(unsigned rows) const {
+#ifdef OWN_LAB_HEAD267
+    if(lead267)return rows==lead267 && !(rows%8) && partial170 && !mt_heads && valid195(rows);
+#endif
     return target245 && rows>=96 && rows<=120 && !(rows%8) && partial170 &&
            !mt_heads && valid195(rows);
 }
@@ -85,6 +100,9 @@ void extend195(unsigned owner,unsigned cap,unsigned at,const std::vector<int> &i
 #ifdef OWN_LAB_RAGGED245
                ,unsigned tail245=0
 #endif
+#ifdef OWN_LAB_HEAD267
+               ,unsigned head267=0
+#endif
 #endif
                ) {
 #ifdef OWN_LAB_RAGGED245
@@ -92,7 +110,18 @@ void extend195(unsigned owner,unsigned cap,unsigned at,const std::vector<int> &i
          tail245!=suffix195::ragged245(at,input.size(),cap))))
         throw std::runtime_error("245 geometry");
 #endif
+#ifdef OWN_LAB_HEAD267
+    if(lead267 || (head267 && (small235 || tail245 || probe235 ||
+         head267!=suffix195::head267(at,input.size(),cap))))
+        throw std::runtime_error("267 geometry");
+    const unsigned grid=head267?suffix195::keep245:0;
+#else
+    constexpr unsigned grid=0;
+#endif
     const unsigned rows=
+#ifdef OWN_LAB_HEAD267
+        head267?head267:
+#endif
 #ifdef OWN_LAB_RAGGED245
         tail245?tail245:
 #endif
@@ -108,9 +137,9 @@ void extend195(unsigned owner,unsigned cap,unsigned at,const std::vector<int> &i
        o.tp!=8 || g.h!=5120 || g.hd!=512 || !o.cache62_on || !o.head ||
        !suffix195::native_at(at) ||
 #ifdef OWN_LAB_RAGGED245
-       at%(tail245?suffix195::block:rows) ||
+       at%(grid?grid:tail245?suffix195::block:rows) ||
 #else
-       at%rows ||
+       at%(grid?grid:rows) ||
 #endif
        at>cap183::prompt-rows ||
        at+rows>=input.size() || input.size()>cap183::prompt || input.size()>=cap ||
@@ -126,6 +155,9 @@ void extend195(unsigned owner,unsigned cap,unsigned at,const std::vector<int> &i
     begin195=at;
 #ifdef OWN_LAB_RAGGED245
     target245=tail245?unsigned(input.size()):0u;
+#endif
+#ifdef OWN_LAB_HEAD267
+    lead267=head267;
 #endif
     if(!valid195(rows) || comp_ids.size()!=at)
         throw std::runtime_error("195 invalid cursor");
@@ -149,7 +181,12 @@ void extend195(unsigned owner,unsigned cap,unsigned at,const std::vector<int> &i
     }
 #endif
 #ifdef OWN_LAB_CONE235
-    const int blocks235=rule235 ? cone235::blocks(long(input.size())-long(at+rows)) : 40;
+    // A head always runs every layer, whatever follows it.
+    const int blocks235=
+#ifdef OWN_LAB_HEAD267
+        lead267 ? 40 :
+#endif
+        rule235 ? cone235::blocks(long(input.size())-long(at+rows)) : 40;
     if(end235 || blocks235<cone235::full || blocks235>40)throw std::runtime_error("235 tile bound");
     end235=blocks235==40 ? 0 : blocks235;
     int32_t next=-1;
@@ -194,6 +231,9 @@ void extend195(unsigned owner,unsigned cap,unsigned at,const std::vector<int> &i
     begin195=0;
 #ifdef OWN_LAB_RAGGED245
     target245=0;
+#endif
+#ifdef OWN_LAB_HEAD267
+    lead267=0;
 #endif
 #ifdef OWN_LAB_CONE235
     if(probe235)record235(at,rows,blocks235);

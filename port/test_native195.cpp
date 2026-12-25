@@ -15,6 +15,9 @@
 #include "shape184.hpp"
 #include "tail170_plan.hpp"
 #include "suffix195.hpp"
+#ifdef OWN_LAB_CONE235
+#include "cone235.hpp"
+#endif
 #ifdef OWN_LAB_TILE220
 namespace ops41sycl {
 struct RUGrp { static constexpr unsigned MAXU=1536,CAP=16; };
@@ -72,6 +75,9 @@ struct Host {
         for(auto &v:decode62)v.ready=false;
     }
     void drain76(){assert(!safe76);safe76=true;dr_keep_from=-1;}
+#ifdef OWN_LAB_CONE235
+    static int isrc_for(int l){return l<20?l/7:3+(l-20)/4;}
+#endif
     enum Fault{none,lost_owner,short_rank,bad_guard,skip_visit,overrun,cache_taken,failed_head,late_position} fault=none;
     unsigned decodes=0,underreport=0;
     void lengths(unsigned n){
@@ -85,7 +91,14 @@ struct Host {
         if(underreport==3)--stats[0].tiled_calls;
 #endif
         ++decodes;
-        assert(!safe76 && partial170 && valid195(rows) && unsigned(rows)==suffix195::width(pos,4600) && dr_keep_from==4472);
+        assert(!safe76 && partial170 && valid195(rows) && 
+#ifdef OWN_LAB_HEAD267
+               (lead267 ? unsigned(rows)==lead267 && grouped245(rows) && !grouped245(rows-8) && !end235 : !grouped245(rows)) &&
+               (lead267 ||
+#else
+               (
+#endif
+                unsigned(rows)==suffix195::width(pos,4600)) && dr_keep_from==4472);
         assert(comp_ids.size()==size_t(pos+rows) && first[0]==pos);
         for(int c=0;c<8;++c){
             auto &s=space170[c];
@@ -242,5 +255,40 @@ int main(){
         }
         assert(h.checked==20);
     }
+#ifdef OWN_LAB_HEAD267
+    // Heads end on the grid. Every other start or length is refused before
+    // anything runs, and a fault inside the head is not accepted either.
+    auto head=[&](Host &h,unsigned at,unsigned rows,unsigned n=4600){
+        h.pos=at;h.comp_ids.resize(at);h.lengths(at);
+        std::vector<int> v(input.begin(),input.begin()+n);
+        h.extend195(2,131072,at,v,map,false,0,rows);
+    };
+    for(unsigned rows=suffix195::least267;rows<=120;rows+=8){
+        Host h;const auto initial=h.layout195();
+        h.rule235=true;
+        head(h,4224-rows,rows);
+        assert(h.decodes==1 && h.pos==4224 && !h.lead267 && !h.lane195.limit && !h.begin195 && h.safe76 && h.layout195()==initial);
+        for(auto &s:h.space170)assert(!s.scores && !s.seen);
+        h.rule235=false;                          // the double counts 40 layers
+        tile(h,4224);
+        assert(h.decodes==2 && h.pos==4352);
+    }
+    for(auto bad:std::vector<std::array<unsigned,3>>{{4104,112,4600},{4105,119,4600},{4224,128,4600},{4224,120,4600},
+            {3976,120,4600},{4104,120,4352},{4224-suffix195::least267+8,suffix195::least267-8,4600}}){
+        Host h;
+        reject([&]{head(h,bad[0],bad[1],bad[2]);});assert(!h.decodes);
+    }
+    for(auto f:{Host::lost_owner,Host::short_rank,Host::bad_guard,Host::skip_visit,Host::overrun,Host::failed_head,Host::late_position}){
+        Host h;h.fault=f;
+        reject([&]{head(h,4104,120);});assert(h.decodes==1);
+    }
+    {
+        Host h;
+        reject([&]{h.extend195(2,131072,4104,input,map,false,96,120);});
+        reject([&]{h.extend195(2,131072,4104,input,map,true,0,120);});
+        h.probe235=true;reject([&]{head(h,4104,120);});assert(!h.decodes);
+    }
+    std::fprintf(stderr,"267 heads, refusals and faults OK\n");
+#endif
     std::fprintf(stderr,"195 native lease, scratch boundaries, 25 failure paths, all-rank readback and guard failures OK\n");
 }

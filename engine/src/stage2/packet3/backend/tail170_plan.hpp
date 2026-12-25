@@ -76,9 +76,15 @@ inline Space halves260(unsigned r,size_t stride) {
 #endif
 #endif
 #ifdef OWN_LAB_SHARE261
+#ifdef OWN_LAB_HEAD267
+constexpr unsigned least261=OWN_LAB_HEAD267;
+#else
+constexpr unsigned least261=96;
+#endif
+static_assert(least261>=8 && least261<=96 && least261%8==0);
 // Scores and marks of the rows of one rank, at the full stride.
 inline Space share261(unsigned r) {
-    if(r<96 || r>256 || r%8)throw std::runtime_error("261 shared scratch");
+    if(r<least261 || r>256 || r%8)throw std::runtime_error("261 shared scratch");
     return {page+4*ss*(r/8),3*page+5*ss*(r/8)};
 }
 #endif

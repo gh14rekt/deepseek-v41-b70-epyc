@@ -16,6 +16,10 @@ int main(){
     w.on233=false;w.enabled195=true;w.first228=128;
     w.proof239();
     w.proof245();
+#ifdef OWN_LAB_HEAD267
+    w.proof267();
+    assert(be.heads267==(120-suffix195::least267)/8+4 && !w.on267 && !w.proofing267);
+#endif
     w.on233=true;w.on245=true;be.rule235=true;
     w.proof260();
     assert(be.renamed260>=1 && be.alone>=1);
@@ -69,6 +73,32 @@ int main(){
         while(!be.closed262)w.prefill(w.lane184[0],true);
         w.prefill(w.lane184[0],false);assert(!lane(0).wide262 && be.closed262==1 && lane(0).used>5120+16384);
         all(0);assert(be.closed262==1 && be.comp_ids==std::vector<int>(40001,7));
+#ifdef OWN_LAB_HEAD267
+        {
+            const unsigned least=suffix195::least267;
+            auto heads=[&](unsigned held,unsigned added,unsigned want,unsigned before,int alone=-1){
+                reset();be.heads267=0;w.on267=true;
+                go(1,0,held,1);all(0);assert(!be.heads267);
+                go(2,0,held+added,1);
+                for(int i=0;lane(0).rid && lane(0).anchor<0;++i)w.prefill(w.lane184[0],i!=alone);
+                assert(be.heads267==want && lane(0).heads267==want && be.comp_ids==std::vector<int>(held+added,7));
+                if(want)assert(lane(0).steps195>=before && !lane(0).head267);
+                w.on267=false;
+            };
+            heads(8200,400,1,0);                      // starts at a multiple of eight
+            heads(8201,400,1,1);                      // one short group first
+            heads(8201,5000,1,1);assert(be.closed262>=1);     // spans follow
+            heads(8320-least,least+129,1,0);          // shortest head and shortest append
+            heads(8320-least,least+128,0,0);              // no native tile would follow
+            heads(8320-least+1,400,0,0);              // too short after the first group
+            heads(8192,400,0,0);                      // already on the grid
+            heads(3000,2000,0,0);                     // below the floor
+            heads(8201,400,0,0,0);                    // a second client from the start
+            heads(8201,400,0,0,1);                    // and one arriving before the head
+            // Off by default and never for a second owner that is not alone.
+            reset();be.heads267=0;go(1,0,8200,1);all(0);go(2,0,8600,1);all(0);assert(!be.heads267);
+        }
+#endif
         // A resident neighbour keeps its lease: no spans beside it.
         reset();go(1,0,5001,1);all(0);go(2,1,600,1);all(1);go(3,0,12001,1);all(0);
         assert(!be.closed262 && lane(0).held.size()==12001);

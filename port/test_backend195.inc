@@ -1,5 +1,5 @@
 #ifdef OWN_LAB_CONE235
-    unsigned target245=0;
+    unsigned target245=0,lead267=0,heads267=0;
     bool rule235=false,probe235=false,log235=false;
     int end235=0;
     struct Tile235 {
@@ -37,14 +37,21 @@
     void extend195(unsigned user,unsigned cap,unsigned at,const std::vector<int>& input,
                    const std::vector<int32_t>& map
 #ifdef OWN_LAB_CONE235
-                   ,bool small235=false,unsigned tail245=0
+                   ,bool small235=false,unsigned tail245=0,unsigned head267=0
 #endif
                    ) {
-        assert(!borrowed && safe && !active && !core && suffix195::native_at(at) && at%128==0);
+        assert(!borrowed && safe && !active && !core && suffix195::native_at(at));
+#ifdef OWN_LAB_HEAD267
+        assert(head267 ? (!small235 && !tail245 && head267==suffix195::head267(at,input.size(),cap) &&
+                          at%8==0 && (at+head267)%128==0) : at%128==0);
+        heads267+=head267!=0;
+#else
+        assert(at%128==0);
+#endif
         const auto lease=pool.get(user);
         const auto rows=
 #ifdef OWN_LAB_CONE235
-            tail245?tail245:small235?suffix195::block:
+            head267?head267:tail245?tail245:small235?suffix195::block:
 #endif
             suffix195::width(at,input.size());
 #ifdef OWN_LAB_RAGGED245

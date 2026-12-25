@@ -53,6 +53,12 @@ struct Live86 {
         bool ragged245=false,rshared245=false;
         unsigned tails245=0;
 #endif
+#ifdef OWN_LAB_HEAD267
+        // The rows before the first native tile may run as one tile of their
+        // own. Admitted alone only, at most once per request.
+        bool head267=false;
+        unsigned heads267=0;
+#endif
 #endif
         uint64_t native_ns195=0;
 #endif
@@ -225,6 +231,16 @@ struct Live86 {
            s.held.size()!=s.used || s.window195.contains(s.used))return 0;
         return suffix195::ragged245(s.used,s.input.size(),unsigned(s.cap));
     }
+#ifdef OWN_LAB_HEAD267
+    bool on267=false,proofing267=false;
+    // Rows of a head at this position, or zero.
+    static unsigned ready267(const Slot &s,size_t at) {
+        if(!s.head267 || s.wide98 || s.tail95 || s.anchor>=0 || !s.aligned.empty() ||
+           s.held.size()!=s.used || !s.window195 || at>=s.window195.begin)return 0;
+        const unsigned rows=suffix195::head267(at,s.input.size(),unsigned(s.cap));
+        return rows && at+rows==s.window195.begin ? rows : 0u;
+    }
+#endif
 #endif
 #ifdef OWN_LAB_CONE235
     bool narrow235=false;
@@ -696,6 +712,10 @@ struct Live86 {
                     (exclusive195 || shared233);
         q.rshared245=q.ragged245 && shared233;
 #endif
+#ifdef OWN_LAB_HEAD267
+        q.head267=on267 && exclusive195 && solo57 && bool(q.window195) && q.used>=suffix195::floor &&
+                  (!checking195 || proofing267);
+#endif
 #ifdef OWN_LAB_SMALL228
 #ifdef OWN_LAB_SHORT241
         // Short windows under contention: the same per-owner tile contract as SHARE233, on the grid proved by
@@ -951,10 +971,30 @@ struct Live86 {
 #ifdef OWN_LAB_RAGGED245
         if((!solo || !deferred184.empty()) && !s.rshared245)s.ragged245=false;
 #endif
+#ifdef OWN_LAB_HEAD267
+        if(!solo || !deferred184.empty())s.head267=false;
+#endif
 #ifdef OWN_LAB_SHARE233
         if((!solo || !deferred184.empty()) && !s.shared233)s.window195={};
 #else
         if(!solo || !deferred184.empty())s.window195={};
+#endif
+#ifdef OWN_LAB_HEAD267
+        if(const unsigned rows267=block?0u:ready267(s,s.used)) {
+            const auto t=std::chrono::steady_clock::now();
+            be.extend195(unsigned(u),unsigned(s.cap),unsigned(s.used),s.input,map,false,0,rows267);
+            const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now()-t).count();
+            s.native_ns195+=ns;
+            ++s.heads267;
+            s.used+=rows267;
+            s.head267=false;
+            check(s.window195.contains(s.used) && s.anchor<0 && next<0,"267 head end");
+            if(!checking195)std::fprintf(stderr,"head267 rows=%u verify=%u us=%lld\n",rows267,s.steps195,(long long)ns/1000);
+#ifdef OWN_LAB_SHARE233
+            tile233=true;
+#endif
+        }else
 #endif
         if(s.window195.contains(s.used)) {
 #ifdef OWN_LAB_CONE235
@@ -1019,6 +1059,11 @@ struct Live86 {
 #ifdef OWN_LAB_TILE220
             if(s.window195 && s.used<s.window195.begin)
                 k=std::min(k,int(s.window195.begin-s.used));
+#endif
+#ifdef OWN_LAB_HEAD267
+            // Stop at a multiple of eight when a head can start there.
+            if(const size_t next267=(s.used+7)/8*8; next267!=s.used && ready267(s,next267))
+                k=std::min(k,int(next267-s.used));
 #endif
             for(int j=0;j<k;++j)be.comp_ids.push_back(map.at(s.input[s.used+j]));
             int32_t pred[8];
@@ -1165,6 +1210,9 @@ struct Live86 {
 #include "proof250.inc"
 #ifdef OWN_LAB_RAGGED245
 #include "proof245.inc"
+#endif
+#ifdef OWN_LAB_HEAD267
+#include "proof267.inc"
 #endif
 #include "proof239.inc"
 #endif
@@ -1340,6 +1388,9 @@ struct Live86 {
         be.rule235=proofing233=proofing245=true;
         proof233(4096,4729,{4352,4608,4728},0,true);        // shared tiles beside a decoder
         be.rule235=proofing233=proofing245=false;
+#ifdef OWN_LAB_HEAD267
+        proof267(true);
+#endif
     }
 #endif
     int run(const std::string &mode) {
@@ -1384,6 +1435,9 @@ struct Live86 {
             proof235();
 #ifdef OWN_LAB_RAGGED245
             proof245();
+#endif
+#ifdef OWN_LAB_HEAD267
+            proof267();
 #endif
             be.rule235=true;
             proofing233=true;
@@ -1464,6 +1518,10 @@ struct Live86 {
 #ifdef OWN_LAB_RAGGED245
         check(!on245 && !proofing245,"244 tail proof");
         on245=true;
+#endif
+#ifdef OWN_LAB_HEAD267
+        check(!on267 && !proofing267,"267 service state");
+        on267=true;
 #endif
         on233=true;
         be.rule235=true;

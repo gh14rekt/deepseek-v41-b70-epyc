@@ -77,7 +77,7 @@ void lists261(int c,unsigned rows,int32_t *dst) {
     auto &a=xp8[c];
     const unsigned n=rows/8*512;
     if(!partial170 || !lane195.limit || request115 || borrowed95.limit || span98.limit || !dst ||
-       rows%8 || rows<96 || rows>256 || !base147 || base147%16 || o.xchgp8!=3 ||
+       rows%8 || rows<tail170::least261 || rows>256 || !base147 || base147%16 || o.xchgp8!=3 ||
        size_t(base147)+words147>direct.words || direct.p[c][c]!=xarena[c] || !qs[c].is_in_order() ||
        !a.end || (base147<a.end && a.begin<base147+words147) || xseq[c]==UINT32_MAX ||
        pipe48[c].armed || ow146[c].armed)

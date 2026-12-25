@@ -165,6 +165,26 @@ static_assert(ragged245(8192,8192+128,65536)==120 && ragged245(8192,8192+121,655
               ragged245(8200,8200+120,65536)==0 && ragged245(4000,4120,65536)==0 &&
               ragged245(1024,1144,65536)==0 && ragged245(8192,8312,8312)==0);
 #endif
+#ifdef OWN_LAB_HEAD267
+#ifndef OWN_LAB_RAGGED245
+#error 267 needs the grouped partial tiles
+#endif
+// Lead-in of an append: one tile from a multiple of eight to the next grid
+// point, in place of verifier groups. Only when a native tile follows, so that
+// everything from the grid on is planned as before. The rows never cross a
+// 128-row boundary. The value of the flag is the shortest head.
+constexpr unsigned least267=OWN_LAB_HEAD267;
+static_assert(least267>=keep245 && least267<block && least267%keep245==0);
+constexpr unsigned head267(size_t at,size_t n,unsigned cap) {
+    if(at<floor || at%keep245 || at%block==0 || n>cap183::prompt || n>=cap || n<=at)return 0;
+    const unsigned rows=block-unsigned(at%block);
+    return rows<least267 || n-at<=rows+block ? 0u : rows;
+}
+static_assert(head267(8192,8192+400,65536)==0 && head267(8200,8200+249,65536)==120 &&
+              head267(8200,8200+248,65536)==0 && head267(8201,8201+400,65536)==0 &&
+              head267(4088,4088+400,65536)==0 && head267(8200,8200+400,8600)==0 &&
+              head267(8320-least267,8320+129,65536)==least267 && head267(8320-least267+8,8320+129,65536)==0);
+#endif
 static_assert(block==128 && align%block==0 && block%8==0);
 static_assert(3*4096ull+5ull*(cap183::prompt+64)*block<=cap183::tail_pools*240ull*783360);
 }
