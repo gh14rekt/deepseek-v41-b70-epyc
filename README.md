@@ -4,27 +4,34 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 
 ## The live worker today
 
-**Release 266** is the engine that serves our users. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. Compared with release 263 it reads fresh prompts about 17% faster and returns the same answers.
+**Release 267** is the engine that serves our users. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. Two releases on one day made it faster without changing an answer: 266 reads fresh prompts about 16 to 17% faster than 263, and 267 answers sooner after a short addition to a long conversation.
 
-| Workload | Release 263 | Release 266 |
-|---|---:|---:|
-| Reading a fresh prompt of 29K tokens | 1,057 tok/s | **1,231 tok/s** |
-| Reading a fresh prompt of 116K tokens | 1,109 tok/s | **1,292 tok/s** |
-| Reading a fresh prompt of 310K tokens | 1,124 tok/s | **1,304 tok/s** |
-| First token after adding 306 tokens to a 315K conversation | 1.96 s | 1.90 s |
-| First token after adding 3,888 tokens to a 310K conversation | 8.06 s | 7.67 s |
-| Writing, 23 answers of 300 or more tokens | 78.8 tok/s | 79.7 tok/s |
+| Workload | Release 263 | Release 266 | Release 267 |
+|---|---:|---:|---:|
+| Reading a fresh prompt of 29K tokens | 1,057 tok/s | 1,231 tok/s | 1,204 tok/s |
+| Reading a fresh prompt of 116K tokens | 1,109 tok/s | 1,292 tok/s | 1,293 tok/s |
+| Reading a fresh prompt of 310K tokens | 1,124 tok/s | 1,304 tok/s | 1,295 tok/s |
+| First token after adding 306 tokens to a 315K conversation | 1.96 s | 1.90 s | **1.52 s** |
+| First token after adding 306 tokens to a 276K conversation | 3.03 s | 2.96 s | **2.40 s** |
+| First token after adding 3,888 tokens to a 310K conversation | 8.06 s | 7.67 s | 7.71 s |
+| Writing, 23 answers of 300 or more tokens | 78.8 tok/s | 79.7 tok/s | 79.8 tok/s |
 
-These are single runs through the HTTP adapter on one machine, one request at a time. Reading speed is the number of new tokens divided by the time to the first token. All 47 requests of the comparison gave the same answers on both releases. [All 47 measurements and their limits](port/evidence/live266/README.md).
+These are single runs through the HTTP adapter on one machine, one request at a time. Reading speed is the number of new tokens divided by the time to the first token. All 47 requests of the comparison gave the same answers on all three releases. Release 267 does not touch the reading of fresh prompts, so the small differences to 266 there are variation between runs.
 
-What changed since 263:
+**What 267 changed**
+
+- **One tile for the lead-in.** The engine reads added text in blocks that start at multiples of 128 tokens. The first tokens of an addition, up to the next such point, used to go through a slower path eight at a time. Now one tile covers them. The gain depends on where the conversation happens to end: nothing close to a block edge, up to 0.7 s far from it. In 29 paired turns at about 320K tokens of context the first token came after 1.70 s instead of 2.06 s on average.
+
+**What 266 changed**
 
 - **Faster expert kernels.** One unpacked block of weights now serves up to 16 prompt rows instead of being read again for every 8.
 - **A better order for card-to-card copies.** Cards talk in pairs, so they no longer compete for the same PCIe root. The kernels alone gave little, because the cards then waited for these copies.
 - **Safer conversation shelf.** A request that is refused or cancelled while it waits leaves every stored conversation where it was.
 - **min-p sampling**, next to temperature and top-p.
 
-What it does not improve: writing speed, and short additions to a long conversation. Those spend most of their time outside the parts that became faster.
+**What has not improved:** writing speed, and additions while another client is being served. The new lead-in tile runs only when the request has the cards to itself.
+
+Measurements and their limits: [release 267](port/evidence/live267/README.md), [release 266](port/evidence/live266/README.md).
 
 ## Continuing a conversation
 

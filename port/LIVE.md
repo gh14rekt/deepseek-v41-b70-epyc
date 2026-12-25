@@ -8,9 +8,19 @@ Measure time from request submission to first token, including time queued. For 
 
 On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 s solo and 18.078 s beside a decoder. In the mixed case the other stream's p95 gap was 0.670 s and its largest gap was 1.008 s. The [profile 250 results](evidence/live250/README.md) include controls, a growth test beyond 256K and measurement limitations.
 
+## Release 267
+
+Releases count the whole package, profiles describe the engine settings. Release 267 still runs profile 262. It adds one change to release 266:
+
+- **One tile for the lead-in.** Native tiles start at multiples of 128 rows. An append rarely does, and its first rows used to go through the verifier eight at a time. From the first multiple of eight a [single tile](../engine/src/stage2/packet3/backend/extend195.inc) now covers them. It always runs all 40 layers and leaves the same logits, KV rows and draft state.
+
+It runs once per request, and only if the request is alone, holds at least 4,096 rows, has 24 or more such rows and a native tile follows them. Otherwise the append runs as in release 266. `HEAD_ROWS` sets the shortest lead-in at build time, as a multiple of 8.
+
+In 29 paired turns at about 320K rows of context the first token came after 1.70 s instead of 2.06 s on average, with the same answers. [Measurements](evidence/live267/README.md).
+
 ## Release 266
 
-Releases count the whole package, profiles describe the engine settings. Release 266 runs profile 262 with these changes since release 263:
+Release 266 runs profile 262 with these changes since release 263:
 
 - **Groups of 16 prompt rows.** In prompt tiles the [XMX expert kernel](../engine/src/stage2/packet3/kernels/dpas42.hpp) unpacks a block of weights once for up to 16 rows and splits each row once. The arithmetic is unchanged. `OWN_DP42`, which covered only the gate and up projections, is retired and refused.
 - **Pairwise copy rounds.** The cards visit their peers in the [order](../engine/src/stage2/packet3/backend/order265.hpp) 3, 7, 6, 1, 2, 5, 4, combined with the card number by exclusive or. In every round the cards form pairs. On the reference board this avoids copies that share a PCIe root port. Bytes and destinations stay the same. Another board may prefer another order, and only speed depends on it.
@@ -24,7 +34,6 @@ Fresh prompts of 29K to 310K tokens were read at 1,306 tok/s, up from 1,112. App
 - **Conversation shelf.** A conversation that loses its owner slot can stay in host RAM and return bit for bit, in any slot. The pool takes 96 GiB of pinned memory at start. Set another whole number of GiB with `SHELF_GIB` at build time. The adapter keeps a conversation only when a trusted gateway sends `X-B70-Space`, a workspace number of 15 lowercase hexadecimal characters. A prompt never finds a conversation of another workspace. Without the header nothing is shelved. The shelf changes only when a request is admitted: one that is refused or cancelled while it waits leaves every conversation where it was.
 - **Shared index scoring.** In native tiles each card scores an eighth of the rows and the cards exchange the lists.
 - **A free pool for a sole request.** Idle neighbours move to host RAM, so the only active request gets the larger verifier cache.
-- **One tile for the lead-in.** Native tiles start at multiples of 128 rows. An append rarely does, and its first rows used to go through the verifier eight at a time. From the first multiple of eight a single tile now covers them, with the same logits and state. It needs a request that is alone, at least 4,096 held rows, 24 or more such rows and a native tile after them. `HEAD_ROWS` sets the shortest one at build time.
 - **Exact wide appends.** A sole request with at least 4,096 held rows reads a long append in spans of up to 4,096 rows. They use the arithmetic of native tiles, so logits and state stay identical.
 - **A correction.** For fresh prompts of 16,640 to 18,431 tokens profile 250 let the last span overwrite some index selection marks. Profile 262 restores them. Logits of such prompts can therefore differ slightly from profile 250.
 
