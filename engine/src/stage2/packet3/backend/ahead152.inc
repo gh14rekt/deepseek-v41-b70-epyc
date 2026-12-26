@@ -5,16 +5,8 @@ static constexpr size_t layer152=size_t(256)*24*256;
 struct alignas(64) Stage152 {
     pinned274::Buffer<act_t> rows;
     long pos=-1;
-    struct alignas(64) Reader {
-        bool issued=false,early=false;
-        sycl::event completion[2];
-    } rank[8];
-    void drain(){
-        for(auto &r:rank)if(r.issued){
-            for(auto &e:r.completion)e.wait_and_throw();
-            r.issued=false;
-        }
-    }
+    struct alignas(64) Reader : sent275::Rows<sycl::event> {} rank[8];
+    void drain(){ for(auto &r:rank)r.drain(); }
 } look152[2]{};
 struct alignas(64) Reads152 {
     uint64_t blocks=0,checked=0;
@@ -120,7 +112,7 @@ void next152(){
 bool use152(int c,unsigned mask) {
     if(!ahead152() || !active146() || pos==base262())return false;
     auto &v=look152[(pos/256)&1];
-    if(!range36.prefix() || pos%256 || pos!=v.pos || mask!=3 || packed78 || v.rank[c].issued ||
+    if(!range36.prefix() || pos%256 || pos!=v.pos || mask!=3 || packed78 || (!v.rank[c].idle() && !v.rank[c].ahead()) ||
        readers152[c].blocks+1!=uint64_t((pos-base262())/256) || eng_t0!=0)
         throw std::runtime_error("152 stale");
     ++readers152[c].blocks;
@@ -133,10 +125,10 @@ void send274(int c){
        packed78 || o.start110 || !o.eng_late || cqs.size()<=size_t(c))return;
     auto &v=look152[(pos/256)&1];
     auto &r=v.rank[c];
-    if(v.pos!=pos || r.issued || r.early)throw std::runtime_error("274 stale rows");
-    for(int li=0;li<2;++li)
-        r.completion[li]=cqs[c].memcpy(tengm[c][li],v.rows.data()+li*layer152,layer152*sizeof(act_t));
-    r.early=true;
+    if(v.pos!=pos)throw std::runtime_error("274 stale rows");
+    r.send_ahead([&](unsigned li){
+        return cqs[c].memcpy(tengm[c][li],v.rows.data()+li*layer152,layer152*sizeof(act_t));
+    });
 }
 void copy152(int c,unsigned li,const act_t *native){
     auto &v=look152[(pos/256)&1];
@@ -147,23 +139,18 @@ void copy152(int c,unsigned li,const act_t *native){
         readers152[c].checked+=layer152;
     }
     auto &r=v.rank[c];
-    if(r.early){
+    if(r.ahead()){
         if(native)throw std::runtime_error("274 proof");
-        if(li==1){
-            // Everything the block's queue runs from here waits for both copies.
-            qs[c].ext_oneapi_submit_barrier({r.completion[0],r.completion[1]});
-            r.early=false;
-            r.issued=true;
-        }
+        // Everything the block's queue runs from here waits for both copies.
+        if(li==1)r.join([&](const sycl::event &a,const sycl::event &b){ qs[c].ext_oneapi_submit_barrier({a,b}); });
         return;
     }
-    r.completion[li]=qs[c].memcpy(tengm[c][li],prepared,layer152*sizeof(act_t));
-    if(li==1)r.issued=true;
+    r.send(li,[&]{ return qs[c].memcpy(tengm[c][li],prepared,layer152*sizeof(act_t)); });
 }
 void end152(long rid){
     auto t=nanos152();
     for(auto &v:look152){
-        for(const auto &r:v.rank)if(r.early)throw std::runtime_error("274 unread rows");
+        for(const auto &r:v.rank)if(r.ahead())throw std::runtime_error("274 unread rows");
         v.drain();
     }
     work152.drain+=nanos152()-t;

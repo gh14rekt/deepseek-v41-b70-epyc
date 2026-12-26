@@ -95,6 +95,7 @@
 #include "stage2/packet3/kernels/embed273.hpp"
 #include "crew273.hpp"
 #include "pinned274.hpp"
+#include "sent275.hpp"
 #include "stage2/packet3/kernels/shared56.hpp"
 #include "stage2/packet3/kernels/sycl_v41_k7.hpp" // K7: the stream mix's dot partials carried by the h exchange (OWN_K7)
 #include "stage2/packet3/kernels/sycl_v41_fl.hpp" // fl-1: one-token norms folded into their consumers (OWN_FL)
@@ -1083,6 +1084,10 @@ public:
             }
             try { qs[t].wait(); } catch (...) {}
         }
+        // The copy queues write into memory that is freed below. If one does not come to rest, leave the memory to the system.
+        for (auto &q : cqs)
+            try { q.wait_and_throw(); }
+            catch (...) { std::fprintf(stderr,"copy queue drain error\n"); std::_Exit(83); }
 #ifdef OWN_LAB_FFN103
         for(auto &card:ffn103) for(auto &e:card)e.exec.reset();
 #endif

@@ -27,6 +27,7 @@ run_test() {
 }
 # Independent programs, run together.
 pids=()
+run_test sent275 & pids+=($!)
 # Partial profiles use the complete proofs. Both kinds of start get a program.
 for t in shelf260 park198 suffix195 alone261 cone261 wide262; do run_test "$t" -DOWN_LAB_FULLBOOT & pids+=($!); done
 run_test native195 -DOWN_LAB_FULLBOOT -Ibuild/native262 -DOWN_LAB_CONFIRM169 & pids+=($!)
