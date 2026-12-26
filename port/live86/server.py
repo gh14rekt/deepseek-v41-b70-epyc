@@ -179,28 +179,126 @@ DSML = "｜DSML｜"
 CALLS_TAG = "<" + DSML + " calls>"
 CALLS_CLOSE = "</" + DSML + " calls>"
 CALLS_OPEN = "\n\n" + CALLS_TAG
-RE_CALLS = re.compile(r"<" + DSML + r" calls>\n?(.*?)\n?</" + DSML + r" calls>", re.S)
-RE_INVOKE = re.compile(r"<" + DSML + r' invoke name="([^"]*)">\n?(.*?)\n?</' + DSML + r" invoke>", re.S)
-RE_PARAM = re.compile(r"<" + DSML + r' parameter name="([^"]*)" string="(true|false)">(.*?)</' + DSML + r" parameter>", re.S)
+INVOKE_CLOSE = "</" + DSML + " invoke>"
+PARAM_CLOSE = "</" + DSML + " parameter>"
+RE_CALLS = re.compile(CALLS_TAG + r"\n?(.*?)\n?" + CALLS_CLOSE, re.S)
+RE_INVOKE = re.compile(r"<" + DSML + r' invoke name="([^"]*)">\n?(.*?)\n?' + INVOKE_CLOSE, re.S)
+RE_PARAM = re.compile(r"<" + DSML + r' parameter name="([^"]*)" string="(true|false)">(.*?)' + PARAM_CLOSE, re.S)
+RE_SPACE = re.compile(r"\s*")
 
 
-def split_tool_calls(text):
+class Grammar:
+    """The tags of a calls block with what may stand before each of them."""
+
+    def __init__(self, gap, last):
+        invoke, param = r"<" + DSML + r' invoke name="([^"]*)">', r"<" + DSML + r' parameter name="([^"]*)" string="(true|false)">'
+        self.calls_end = re.compile(gap + CALLS_CLOSE)
+        self.invoke = re.compile(gap + invoke)
+        self.param = re.compile(gap + param)
+        self.invoke_end = re.compile(last + INVOKE_CLOSE + "(?=" + gap + "(?:" + CALLS_CLOSE + "|" + invoke + "))")
+
+
+WRITTEN = Grammar(r"\n", r"\n\n?")          # as chat_template.jinja writes it
+SPACED = Grammar(r"\s*", r"\s*")
+
+
+def cut_tag(text, i):
+    """Whether the text ends at i, or inside the tag that starts there (or in the one after a closed invoke)."""
+    rest = text[i:].lstrip().removeprefix(INVOKE_CLOSE).lstrip()
+    return ">" not in rest and (CALLS_CLOSE.startswith(rest[:3]) or rest[:2] == ("<" + DSML)[:2])
+
+
+def scan_calls(text, i, cut=False, g=WRITTEN):
+    """The calls block at i, read in the order it was written: [(name, [(key, is string, value)])].
+    A value is written as it is, so it may hold any tag, even a whole calls block. Of the readings that follow the
+    grammar the one with the shortest values that uses the whole text wins, else the first complete one, unless the
+    answer was cut off. None: the text ends inside the block. ValueError: not this grammar."""
+    start, first, odd, dead = i, None, False, set()
+    todo = [(i + len(CALLS_TAG), None, ())]     # position, name of the open call, what was read (a linked list)
+    while todo:
+        i, name, read = todo.pop()
+        if (i, name is None) in dead:
+            continue
+        dead.add((i, name is None))
+        if name is None:
+            e = g.calls_end.match(text, i)
+            m = g.invoke.match(text, i)
+            if e:
+                if RE_SPACE.match(text, e.end()).end() == len(text):
+                    return unlink(read)
+                first = first or (read,)
+            elif m:
+                todo.append((m.end(), m.group(1), (read, m.group(1), None)))
+            else:
+                odd |= not cut_tag(text, i)
+            continue
+        e = g.invoke_end.match(text, i)
+        p = g.param.match(text, i)
+        if e:
+            todo.append((e.end(), None, read))
+        elif p:
+            ends, j = [], text.find(PARAM_CLOSE, p.end())
+            while j >= 0:
+                k = j + len(PARAM_CLOSE)
+                if g.param.match(text, k) or g.invoke_end.match(text, k):
+                    ends.append((k, name, (read, p.group(1), (p.group(2) == "true", text[p.end():j]))))
+                elif not cut_tag(text, k):
+                    odd = True
+                j = text.find(PARAM_CLOSE, k)
+            todo += reversed(ends)              # the nearest closer is tried first
+        else:
+            odd |= not cut_tag(text, i)
+    if first and not cut:
+        return unlink(first[0])
+    if odd and g is WRITTEN:
+        return scan_calls(text, start, cut, SPACED)
+    if odd and not first:
+        raise ValueError("calls")
+    return None
+
+
+def unlink(read):
+    flat, out = [], []
+    while len(read) == 3:
+        flat.append(read[1:])
+        read = read[0]
+    for key, value in reversed(flat):
+        if value is None:
+            out.append((key, []))
+        else:
+            out[-1][1].append((key, *value))
+    return out
+
+
+def loose_calls(text, i):
+    """Blocks the scanner refuses (stray text between tags): the closest closers, as before release 273."""
+    m = RE_CALLS.search(text, i)
+    if not m:
+        return None
+    return [(inv.group(1), [(p.group(1), p.group(2) == "true", p.group(3)) for p in RE_PARAM.finditer(inv.group(2))])
+            for inv in RE_INVOKE.finditer(m.group(1))]
+
+
+def split_tool_calls(text, cut=False):
     """(content before the calls block, [tool calls], closed) for an answer that may end with a DSML calls block.
-    closed=False means a calls block was opened but never closed (cut off): no calls are returned then (L1)."""
+    closed=False means a calls block was opened but never closed (cut off): no calls are returned then (L1).
+    cut: the answer stopped at its token limit, so text after a block means the block was part of a value."""
     i = text.find(CALLS_TAG)
     if i < 0:
         return text, [], True
     content = text[:i]
     if content.endswith("\n\n"):
         content = content[:-2]
-    m = RE_CALLS.search(text, i)
-    if not m:
+    try:
+        found = scan_calls(text, i, cut)
+    except ValueError:
+        found = loose_calls(text, i)
+    if found is None:
         return content, [], False
     calls = []
-    for inv in RE_INVOKE.finditer(m.group(1)):
+    for name, params in found:
         args = {}
-        for p in RE_PARAM.finditer(inv.group(2)):
-            k, is_str, v = p.group(1), p.group(2) == "true", p.group(3)
+        for k, is_str, v in params:
             if is_str:
                 args[k] = v
             else:
@@ -213,7 +311,7 @@ def split_tool_calls(text):
         else:
             arg_s = json.dumps(args, ensure_ascii=False)
         calls.append({"id": "call_" + uuid.uuid4().hex[:24], "type": "function",
-                      "function": {"name": inv.group(1), "arguments": arg_s}})
+                      "function": {"name": name, "arguments": arg_s}})
     return content, calls, True
 
 
@@ -1099,7 +1197,7 @@ class Answer:
         self.reasoning += tail_r
         if self.stop_hit is None:
             self.content += self.ctext.flush()
-        content, calls, closed = split_tool_calls(self.content) if self.tools else (self.content, [], True)
+        content, calls, closed = split_tool_calls(self.content, end == "length") if self.tools else (self.content, [], True)
         raw = TOK.bytes_of([t for t in gen if t != self.eos]).decode("utf-8", "replace")
         if thinking:
             j = raw.find("</think>")
