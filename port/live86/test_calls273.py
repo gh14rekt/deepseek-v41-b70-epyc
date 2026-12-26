@@ -122,6 +122,26 @@ class Calls(unittest.TestCase):
             answer.take(gen)
             self.assertEqual(1, len(answer.finish(gen, "stop", False)["calls"]))
 
+    def test_only_a_finished_answer_calls(self):
+        """The limit can fall right behind an inner block, where the text reads as a complete call."""
+        server.TOK = SimpleNamespace(encode=list, bytes_of=bytes, pieces=[bytes([b]) for b in range(256)])
+        inner = write([("inner", {"q": "v"})])
+        full = write([("write", {"text": "before " + inner + " after"})])
+        n = full.index(" after")
+        for text in [full[:n + d] for d in range(7)] + [full]:
+            gen = list(text.encode())
+            for end in ("length", "cancelled"):
+                answer = server.Answer(False, True, [], -1)
+                answer.take(gen)
+                done = answer.finish(gen, end, False)
+                self.assertEqual([], done["calls"], (text, end))
+                if end == "length":
+                    self.assertEqual("length", done["kind"])
+        answer = server.Answer(False, True, [], -1)
+        answer.take(list(full.encode()))
+        done = answer.finish(gen, "stop", False)
+        self.assertEqual(("tool_calls", 1), (done["kind"], len(done["calls"])))
+
     def test_large_batch(self):
         """Hundreds of plain calls in one answer: memory follows the answer's size."""
         calls = [("read", {"path": "example_%d.txt" % i, "offset": i}) for i in range(400)]

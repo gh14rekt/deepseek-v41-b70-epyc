@@ -1206,8 +1206,8 @@ class Answer:
         if self.stop_hit is None:
             self.content += self.ctext.flush()
         content, calls, closed = split_tool_calls(self.content, end != "stop") if self.tools else (self.content, [], True)
-        if self.stop_hit is not None or end == "cancelled":
-            calls = []      # the text ends where the caller's stop string was, maybe inside a value that holds a whole block
+        if self.stop_hit is not None or end != "stop":
+            calls = []      # the model did not end this text: it may stand inside a value that holds a whole block
         raw = TOK.bytes_of([t for t in gen if t != self.eos]).decode("utf-8", "replace")
         if thinking:
             j = raw.find("</think>")
