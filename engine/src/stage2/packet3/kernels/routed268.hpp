@@ -20,7 +20,8 @@ using G = ops41sycl::RUGrp;
 namespace es = sycl::ext::intel::esimd;
 // R: rows per thread. STEP: blocks per step. GRF: registers per thread.
 // AHEAD: up to this many blocks of activations (slots x blocks) are requested together at the start of a step.
-constexpr unsigned MT = 8, R = 2, STEP = 8, AHEAD = 24, GRF = 128;
+// DIST: prefetch distance in steps. WG: threads per work-group. ITEMS: most threads of a launch, tiles beyond that wrap around.
+constexpr unsigned MT = 8, R = 2, STEP = 8, AHEAD = 24, GRF = 128, DIST = 1, WG = 8, ITEMS = 65536;
 using Lanes = es::simd<float, 32>;
 using Row = es::simd<uint32_t, STEP / 4 * 17>;
 
@@ -55,7 +56,7 @@ ESIMD_INLINE Lanes codes(es::simd<uint8_t, 16> c) {
 
 // One step, any scale: d * 2^15 leaves the float range for e > 240, so it is applied in two exact factors. Compact code.
 template <unsigned K>
-ESIMD_INLINE void step_any(Row (&w)[R], const float *const *xs, unsigned b0, Lanes (&sums)[R][K]) {
+ESIMD_INLINE void step_any(Row (&w)[R], const float *const *xs, Lanes (&sums)[R][K]) {
 #pragma nounroll
     for (unsigned b = 0; b < STEP; ++b) {
 #pragma unroll
@@ -66,76 +67,109 @@ ESIMD_INLINE void step_any(Row (&w)[R], const float *const *xs, unsigned b0, Lan
             Lanes dv = codes(c) * sycl::bit_cast<float>((e1 + 14) << 23);
             dv = dv * (e >= 128 ? 0x1p64f : 1.0f);
 #pragma unroll
-            for (unsigned i = 0; i < K; ++i) sums[j][i] += mul(dv, load<float, 32>(xs[i] + (size_t)(b0 + b) * 32));
+            for (unsigned i = 0; i < K; ++i) sums[j][i] += mul(dv, load<float, 32>(xs[i] + (size_t)b * 32));
         }
+    }
+}
+
+// d * 2^15 of the blocks of a step, row after row; e <= 240.
+using Scales = es::simd<float, R * STEP>;
+
+// d*v of block b for the R rows.
+ESIMD_INLINE void decode(Row (&w)[R], Scales &sc, unsigned b, Lanes (&dv)[R]) {
+#pragma unroll
+    for (unsigned j = 0; j < R; ++j) {
+        es::simd<uint8_t, 16> c = w[j].template bit_cast_view<uint8_t>().template select<16, 1>(b * 17 + 1);
+        dv[j] = codes(c) * (float)sc[j * STEP + b];
     }
 }
 
 // One step with every e <= 240.
 template <unsigned K>
-ESIMD_INLINE void step(Row (&w)[R], const float *const *xs, unsigned b0, Lanes (&sums)[R][K]) {
+ESIMD_INLINE void step(Row (&w)[R], Scales &sc, const float *const *xs, Lanes (&sums)[R][K]) {
     constexpr unsigned XB = K * 8 <= AHEAD ? 8 : K * 4 <= AHEAD ? 4 : 2; // blocks of activations requested together
     es::simd<float, 64> xa[K][XB / 2];
 #pragma unroll
-    for (unsigned b = 0; b < STEP; b += 2) {
+    for (unsigned b = 0; b < STEP; ++b) {
         if (b % XB == 0) {
 #pragma unroll
             for (unsigned i = 0; i < K; ++i)
 #pragma unroll
-                for (unsigned a = 0; a < XB; a += 2) xa[i][a / 2] = load<float, 64>(xs[i] + (size_t)(b0 + b + a) * 32);
+                for (unsigned a = 0; a < XB; a += 2) xa[i][a / 2] = load<float, 64>(xs[i] + (b + a) * 32);
         }
-        Lanes dv[R][2];
-#pragma unroll
-        for (unsigned j = 0; j < R; ++j) {
-            auto by = w[j].template bit_cast_view<uint8_t>();
-#pragma unroll
-            for (unsigned t = 0; t < 2; ++t) {
-                const uint32_t e = (uint8_t)by[(b + t) * 17];
-                es::simd<uint8_t, 16> c = by.template select<16, 1>((b + t) * 17 + 1);
-                dv[j][t] = codes(c) * sycl::bit_cast<float>((e + 14) << 23);
-            }
-        }
+        // Block by block over all slots: two adds to one sum are then K * R products apart.
+        Lanes dv[R];
+        decode(w, sc, b, dv);
 #pragma unroll
         for (unsigned i = 0; i < K; ++i) {
-            es::simd<float, 64> x = xa[i][b % XB / 2];
+            Lanes x = xa[i][b % XB / 2].template select<32, 1>(b % 2 * 32);
 #pragma unroll
-            for (unsigned t = 0; t < 2; ++t) {
-                Lanes xt = x.template select<32, 1>(t * 32);
-#pragma unroll
-                for (unsigned j = 0; j < R; ++j) sums[j][i] += mul(dv[j][t], xt);
-            }
+            for (unsigned j = 0; j < R; ++j) sums[j][i] += mul(dv[j], x);
         }
     }
 }
 
-// Weights of the step at block b, R rows.
-ESIMD_INLINE void weights(Row (&w)[R], const uint8_t *row, size_t rb, unsigned b) {
+// Weights of the step at row, R rows.
+ESIMD_INLINE void weights(Row (&w)[R], const uint8_t *row, size_t rb) {
 #pragma unroll
     for (unsigned j = 0; j < R; ++j) {
-        const uint32_t *p = (const uint32_t *)(row + j * rb + (size_t)b * 17);
+        const uint32_t *p = (const uint32_t *)(row + j * rb);
         w[j].template select<STEP * 4, 1>(0) = load<uint32_t, STEP * 4>(p);
         w[j].template select<STEP / 4, 1>(STEP * 4) = load<uint32_t, STEP / 4>(p + STEP * 4);
     }
 }
 
-// K >= cnt; the sums of slots from cnt on are not stored.
-template <unsigned K>
-ESIMD_INLINE void tile(const uint8_t *row, size_t rb, unsigned nb, const float *const *xs, const uint32_t *slot, unsigned cnt,
-                       unsigned rows, unsigned r, float *out) {
+// Prefetch for block b, DIST steps after the one at row and px: the weights of this thread's rows, and the activations of
+// one slot (px). The threads of a work-group take a slot each: they run the same group of slots at about the same block
+// and share the L1.
+ESIMD_INLINE void ahead(const uint8_t *row, size_t rb, const float *px, unsigned b, unsigned nb) {
+    if (b >= nb) return;
+    const es::properties hints{es::alignment<4>, es::cache_hint_L1<es::cache_hint::cached>, es::cache_hint_L2<es::cache_hint::cached>};
+#pragma unroll
+    for (unsigned a = 0; a < STEP; a += 2) es::prefetch<float, 64>(px + (DIST * STEP + a) * 32, hints);
+#pragma unroll
+    for (unsigned j = 0; j < R; ++j) {
+        const uint32_t *p = (const uint32_t *)(row + j * rb + DIST * STEP * 17);
+        if (b + 2 * STEP <= nb) es::prefetch<uint32_t, 64>(p, hints);
+        else es::prefetch<uint32_t, 32>(p, hints); // stays inside the row
+    }
+}
+
+// K >= cnt; the sums of slots from cnt on are not stored. ANY: takes every scale. Otherwise returns false, with nothing
+// stored, when it meets a scale above 240: one slow instance serves all K, which keeps the kernel small.
+template <unsigned K, bool ANY = false>
+ESIMD_INLINE bool tile(const uint8_t *row, size_t rb, unsigned nb, const float *const *xs, const float *px, const uint32_t *slot,
+                       unsigned cnt, unsigned rows, unsigned r, float *out) {
     Lanes sums[R][K];
 #pragma unroll
     for (unsigned j = 0; j < R; ++j)
 #pragma unroll
         for (unsigned i = 0; i < K; ++i) sums[j][i] = 0.0f;
+    // Pointers advance once per step, so that a load address is a base and a constant.
+    const float *xb[K];
+#pragma unroll
+    for (unsigned i = 0; i < K; ++i) xb[i] = xs[i];
     for (unsigned b = 0; b < nb; b += STEP) {
         Row w[R];
-        es::simd<uint8_t, R * STEP> e;
-        weights(w, row, rb, b);
+        ahead(row, rb, px, b + DIST * STEP, nb);
+        weights(w, row, rb);
+        if constexpr (ANY) {
+            step_any<K>(w, xb, sums);
+        } else {
+            es::simd<uint8_t, R * STEP> e;
 #pragma unroll
-        for (unsigned j = 0; j < R; ++j)
-            e.template select<STEP, 1>(j * STEP) = w[j].template bit_cast_view<uint8_t>().template select<STEP, 17>(0);
-        if ((e > (uint8_t)240).any()) step_any<K>(w, xs, b, sums);
-        else step<K>(w, xs, b, sums);
+            for (unsigned j = 0; j < R; ++j)
+                e.template select<STEP, 1>(j * STEP) = w[j].template bit_cast_view<uint8_t>().template select<STEP, 17>(0);
+            if ((e > (uint8_t)240).any()) return false;
+            es::simd<uint32_t, R * STEP> bits = e;
+            bits = (bits + 14u) << 23;
+            Scales sc = bits.template bit_cast_view<float>();
+            step<K>(w, sc, xb, sums);
+        }
+        row += STEP * 17;
+        px += STEP * 32;
+#pragma unroll
+        for (unsigned i = 0; i < K; ++i) xb[i] += STEP * 32;
     }
 #pragma unroll
     for (unsigned i = 0; i < K; ++i) {
@@ -151,6 +185,7 @@ ESIMD_INLINE void tile(const uint8_t *row, size_t rb, unsigned nb, const float *
         }
         if (i < cnt) es::block_store<float, R>(out + (size_t)slot[i] * rows + r, v, es::properties{es::alignment<4>});
     }
+    return true;
 }
 
 struct Kernel {
@@ -183,12 +218,18 @@ struct Kernel {
                 slot[i] = s;
                 xs[i] = x + (size_t)(per_slot_x ? (s / 6 * 7 + s % 6) : s / 6) * cols;
             }
-            if (cnt == 1) tile<1>(row, rb, nb, xs, slot, cnt, rows, r, out);
-            else if (cnt == 2) tile<2>(row, rb, nb, xs, slot, cnt, rows, r, out);
-            else if (cnt == 3) tile<3>(row, rb, nb, xs, slot, cnt, rows, r, out);
-            else if (cnt == 4) tile<4>(row, rb, nb, xs, slot, cnt, rows, r, out);
-            else if (cnt <= 6) tile<6>(row, rb, nb, xs, slot, cnt, rows, r, out);
-            else tile<8>(row, rb, nb, xs, slot, cnt, rows, r, out);
+            // the threads of a work-group prefetch the activations of one slot each
+            const float *px = xs[(unsigned)it.get_local_id(0) % cnt];
+            bool done;
+            if (cnt == 1) done = tile<1>(row, rb, nb, xs, px, slot, cnt, rows, r, out);
+            else if (cnt == 2) done = tile<2>(row, rb, nb, xs, px, slot, cnt, rows, r, out);
+            else if (cnt == 3) done = tile<3>(row, rb, nb, xs, px, slot, cnt, rows, r, out);
+            else if (cnt == 4) done = tile<4>(row, rb, nb, xs, px, slot, cnt, rows, r, out);
+            else if (cnt == 5) done = tile<5>(row, rb, nb, xs, px, slot, cnt, rows, r, out);
+            else if (cnt == 6) done = tile<6>(row, rb, nb, xs, px, slot, cnt, rows, r, out);
+            else if (cnt == 7) done = tile<7>(row, rb, nb, xs, px, slot, cnt, rows, r, out);
+            else done = tile<8>(row, rb, nb, xs, px, slot, cnt, rows, r, out);
+            if (!done) tile<MT, true>(row, rb, nb, xs, px, slot, cnt, rows, r, out);
         }
     }
 };
@@ -202,8 +243,7 @@ template <typename K> inline bool fits(const K &k, unsigned slots) {
 }
 template <typename K>
 inline sycl::event launch(sycl::queue &q, const K &k, unsigned slots, const uint8_t *w, const float *x, const uint32_t *grp, float *out) {
-    constexpr size_t WG = 8;
-    const size_t n = std::min<size_t>((size_t(slots) * k.rows / R + WG - 1) / WG * WG, 16384);
+    const size_t n = std::min<size_t>((size_t(slots) * k.rows / R + WG - 1) / WG * WG, ITEMS);
     const sycl::ext::oneapi::experimental::properties props{sycl::ext::intel::experimental::grf_size<GRF>};
     return q.parallel_for(sycl::nd_range<1>(n, WG), props,
                           Kernel{k.rows, k.cols, k.nexp, k.hot, k.per_slot_x, w, k.cold, k.retained86, k.map, x, grp, out});
