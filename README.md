@@ -4,19 +4,23 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 
 ## The live worker today
 
-**Release 267** is the engine that serves our users. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. Two releases on one day made it faster without changing an answer: 266 reads fresh prompts about 16 to 17% faster than 263, and 267 answers sooner after a short addition to a long conversation.
+**Release 268** is the engine that serves our users. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. The last three releases made it faster without changing an answer: 266 reads fresh prompts about 16 to 17% faster than 263, 267 answers sooner after a short addition to a long conversation, and 268 writes about 16% faster.
 
-| Workload | Release 263 | Release 266 | Release 267 |
-|---|---:|---:|---:|
-| Reading a fresh prompt of 29K tokens | 1,057 tok/s | 1,231 tok/s | 1,204 tok/s |
-| Reading a fresh prompt of 116K tokens | 1,109 tok/s | 1,292 tok/s | 1,293 tok/s |
-| Reading a fresh prompt of 310K tokens | 1,124 tok/s | 1,304 tok/s | 1,295 tok/s |
-| First token after adding 306 tokens to a 315K conversation | 1.96 s | 1.90 s | **1.52 s** |
-| First token after adding 306 tokens to a 276K conversation | 3.03 s | 2.96 s | **2.40 s** |
-| First token after adding 3,888 tokens to a 310K conversation | 8.06 s | 7.67 s | 7.71 s |
-| Writing, 23 answers of 300 or more tokens | 78.8 tok/s | 79.7 tok/s | 79.8 tok/s |
+| Workload | Release 263 | Release 266 | Release 267 | Release 268 |
+|---|---:|---:|---:|---:|
+| Reading a fresh prompt of 29K tokens | 1,057 tok/s | 1,231 tok/s | 1,204 tok/s | 1,178 tok/s |
+| Reading a fresh prompt of 116K tokens | 1,109 tok/s | 1,292 tok/s | 1,293 tok/s | 1,253 tok/s |
+| Reading a fresh prompt of 310K tokens | 1,124 tok/s | 1,304 tok/s | 1,295 tok/s | 1,268 tok/s |
+| First token after adding 306 tokens to a 315K conversation | 1.96 s | 1.90 s | 1.52 s | **1.31 s** |
+| First token after adding 306 tokens to a 276K conversation | 3.03 s | 2.96 s | 2.40 s | **2.21 s** |
+| First token after adding 3,888 tokens to a 310K conversation | 8.06 s | 7.67 s | 7.71 s | **6.15 s** |
+| Writing, 23 answers of 300 or more tokens | 78.8 tok/s | 79.7 tok/s | 79.8 tok/s | **92.6 tok/s** |
 
-These are single runs through the HTTP adapter on one machine, one request at a time. Reading speed is the number of new tokens divided by the time to the first token. All 47 requests of the comparison gave the same answers on all three releases. Release 267 does not touch the reading of fresh prompts, so we take the small differences to 266 there for variation between runs, though that is not proved.
+These are single runs through the HTTP adapter on one machine, one request at a time. Reading speed is the number of new tokens divided by the time to the first token. All 47 requests of the comparison gave the same answers on all four releases. Fresh prompts vary by several percent between runs. When 267's kernel and 268's took turns in one build, reading a fresh prompt took the same time with both.
+
+**What 268 changed**
+
+- **A faster kernel for small groups of experts.** Writing and additions to a conversation use it. An automated search on synthetic data found it. On one card it is 3.0 to 3.6 times as fast as the old kernel and returns the same bits.
 
 **What 267 changed**
 
@@ -29,9 +33,9 @@ These are single runs through the HTTP adapter on one machine, one request at a 
 - **Safer conversation shelf.** A request that is refused or cancelled while it waits leaves every stored conversation where it was.
 - **min-p sampling**, next to temperature and top-p.
 
-**What has not improved:** writing speed, and additions while another client is being served. The new lead-in tile runs only when the request has the cards to itself.
+**Not measured again for 268:** additions while another client is being served. The lead-in tile of 267 runs only when the request has the cards to itself.
 
-Measurements and their limits: [release 267](port/evidence/live267/README.md), [release 266](port/evidence/live266/README.md).
+Measurements and their limits: [release 268](port/evidence/live268/README.md), [release 267](port/evidence/live267/README.md), [release 266](port/evidence/live266/README.md).
 
 ## Continuing a conversation
 
