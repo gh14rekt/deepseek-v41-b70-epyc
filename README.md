@@ -4,21 +4,34 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 
 ## The live worker today
 
-**Release 271** is the engine that serves our users. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. The last releases made it faster without changing an answer: 266 reads fresh prompts about 16 to 17% faster than 263, 267 answers sooner after a short addition to a long conversation, 268 writes about 16% faster, 269 reads about 7% faster, and 271 reads about 1% faster. Release 270 was tested but never served users; its kernel change is part of 271.
+**Release 272** is the engine that serves our users. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. The last releases made it faster without changing an answer.
 
-The table ends at release 268. For 269 and 271 there are direct comparisons of old and new kernels in one build, listed below it.
+The table compares six releases on the same 20 requests, each release straight after its start. All 20 answers are the same in every column.
 
-| Workload | Release 263 | Release 266 | Release 267 | Release 268 |
-|---|---:|---:|---:|---:|
-| Reading a fresh prompt of 29K tokens | 1,057 tok/s | 1,231 tok/s | 1,204 tok/s | 1,178 tok/s |
-| Reading a fresh prompt of 116K tokens | 1,109 tok/s | 1,292 tok/s | 1,293 tok/s | 1,253 tok/s |
-| Reading a fresh prompt of 310K tokens | 1,124 tok/s | 1,304 tok/s | 1,295 tok/s | 1,268 tok/s |
-| First token after adding 306 tokens to a 315K conversation | 1.96 s | 1.90 s | 1.52 s | **1.31 s** |
-| First token after adding 306 tokens to a 276K conversation | 3.03 s | 2.96 s | 2.40 s | **2.21 s** |
-| First token after adding 3,888 tokens to a 310K conversation | 8.06 s | 7.67 s | 7.71 s | **6.15 s** |
-| Writing, 23 answers of 300 or more tokens | 78.8 tok/s | 79.7 tok/s | 79.8 tok/s | **92.6 tok/s** |
+| Workload | 263 | 266 | 268 | 269 | 271 | 272 |
+|---|---:|---:|---:|---:|---:|---:|
+| **Time to first token** | | | | | | |
+| Fresh prompt, 4.5K to 5.8K tokens | 7.28 s | 6.26 s | 6.39 s | 6.26 s | 6.21 s | **5.79 s** |
+| Fresh prompt, 29K tokens | 27.24 s | 22.62 s | 23.49 s | 23.02 s | **21.53 s** | 22.85 s |
+| Fresh prompt, 116K tokens | 102.98 s | 82.90 s | 87.61 s | 82.88 s | **79.50 s** | 86.54 s |
+| 306 tokens added to a 29K conversation | 2.34 s | 2.30 s | 1.61 s | 1.55 s | 1.56 s | **1.53 s** |
+| 3.9K tokens added | 8.17 s | 7.81 s | 5.74 s | 5.37 s | **5.19 s** | 5.37 s |
+| 14.5K tokens added | 18.57 s | 17.99 s | 13.72 s | 12.95 s | **12.14 s** | 13.08 s |
+| 306 tokens added to a 116K conversation | 1.47 s | 1.42 s | 1.12 s | 1.05 s | **1.03 s** | **1.03 s** |
+| **Reading speed (PP)** | | | | | | |
+| Fresh prompt, 4.5K to 5.8K tokens | 706 tok/s | 821 tok/s | 804 tok/s | 821 tok/s | 828 tok/s | **888 tok/s** |
+| Fresh prompt, 29K tokens | 1,067 tok/s | 1,284 tok/s | 1,237 tok/s | 1,262 tok/s | **1,349 tok/s** | 1,271 tok/s |
+| Fresh prompt, 116K tokens | 1,128 tok/s | 1,401 tok/s | 1,326 tok/s | 1,401 tok/s | **1,461 tok/s** | 1,342 tok/s |
+| **Writing speed (TD)** | | | | | | |
+| 14 answers of about 300 tokens | 98.2 tok/s | 98.6 tok/s | 118.5 tok/s | **121.3 tok/s** | 119.2 tok/s | 120.8 tok/s |
 
-These are single runs through the HTTP adapter on one machine, one request at a time. Reading speed is the number of new tokens divided by the time to the first token. All 47 requests of the comparison gave the same answers on all four releases. Fresh prompts vary by several percent between runs. When 267's kernel and 268's took turns in one build, reading a fresh prompt took the same time with both.
+Reading speed is the number of new tokens divided by the time to the first token. Releases 267 and 270 are not in the table: 267 changed only short additions, and 270 was a test version.
+
+**How to read it:** releases 271 and 272 run the same code for everything except the last incomplete block of a fresh prompt. Even so, 272 was 6 to 9% slower here on long prompts and long additions, so that much can come from one start to the next. Differences of a few percent between neighbouring columns say little. Each release was therefore also tested against the one before it, with old and new code in one build. Those results are listed below.
+
+**What 272 changed**
+
+- **A faster end of a fresh prompt.** Prompts of 4,096 and more tokens are read in blocks of 256, and the last incomplete block used the oldest expert kernel. It now uses the grouped one. This part takes 45% less time. In eight paired prompts of 4.4K to 7K tokens the first token came 6.3% sooner on average. On long prompts the same fraction of a second hardly shows.
 
 **What 271 changed**
 
@@ -45,7 +58,7 @@ These are single runs through the HTTP adapter on one machine, one request at a 
 
 **Not measured again since 268:** additions while another client is being served. The lead-in tile of 267 runs only when the request has the cards to itself.
 
-Measurements and their limits: [release 271](port/evidence/live271/README.md), [release 269](port/evidence/live269/README.md), [release 268](port/evidence/live268/README.md), [release 267](port/evidence/live267/README.md), [release 266](port/evidence/live266/README.md).
+Measurements and their limits: [release 272](port/evidence/live272/README.md), [release 271](port/evidence/live271/README.md), [release 269](port/evidence/live269/README.md), [release 268](port/evidence/live268/README.md), [release 267](port/evidence/live267/README.md), [release 266](port/evidence/live266/README.md).
 
 ## Continuing a conversation
 

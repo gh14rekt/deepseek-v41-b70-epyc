@@ -8,6 +8,14 @@ Measure time from request submission to first token, including time queued. For 
 
 On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 s solo and 18.078 s beside a decoder. In the mixed case the other stream's p95 gap was 0.670 s and its largest gap was 1.008 s. The [profile 250 results](evidence/live250/README.md) include controls, a growth test beyond 256K and measurement limitations.
 
+## Release 272
+
+Release 272 still runs profile 262. It adds one change to release 271:
+
+- **A faster end of a fresh prompt.** The engine reads prompts of 4,096 and more tokens in blocks of 256. The 1 to 255 tokens after the last whole block run as one or two launches of up to 128 tokens. Their experts still went through the oldest kernel, one token and expert at a time. Launches of 3 and more tokens now use the grouped kernel that additions use, with the same results. The condition is `grouped272` in [extend195.inc](../engine/src/stage2/packet3/backend/extend195.inc).
+
+With old and new kernels in one build, this last part took 45% less time and the first token of prompts of 4.4K to 7K tokens came 6.3% sooner. [Measurements](evidence/live272/README.md).
+
 ## Release 271
 
 Releases count the whole package, profiles describe the engine settings. Release 271 still runs profile 262. Release 270 was a test version and is part of it. It changes three kernels of release 269, all with the same results as before:
