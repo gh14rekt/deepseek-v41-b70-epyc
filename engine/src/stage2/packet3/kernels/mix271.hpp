@@ -123,12 +123,14 @@ ESIMD_INLINE void macs(V<int, 128> *acc, V<unsigned char, 512> *b, V<unsigned ch
     mac<3, 1>(acc, b, a), mac<3, 2>(acc, b, a), mac<4, 2>(acc, b, a), mac<5, 2>(acc, b, a);
     mac<4, 0>(acc, b, a), mac<4, 1>(acc, b, a), mac<5, 1>(acc, b, a), mac<5, 0>(acc, b, a);
 }
-// 32 floats as doubles, denormals too
+// 32 floats as doubles, denormals, infinities and NaNs too
 ESIMD_INLINE V<double, 32> exact(V<int, 32> i) {
     // rebias the exponent with integer operations, the conversion would run at the rate of double arithmetic
     V<int, 64> w;
     w.select<32, 2>(0) = i << 29;
-    w.select<32, 2>(1) = ((i >> 3) & 0x8fffffff) + 0x38000000;
+    V<int, 32> h = ((i >> 3) & 0x8fffffff) + 0x38000000;
+    h.merge(V<int, 32>(h + 0x38000000), (i & 0x7f800000) == 0x7f800000); // exponent 255 becomes 2047
+    w.select<32, 2>(1) = h;
     V<double, 32> d = w.bit_cast_view<double>().read();
     es::simd_mask<32> tiny = (i & 0x7f800000) == 0;
     if (tiny.any()) {
