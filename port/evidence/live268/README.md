@@ -4,11 +4,11 @@ Measured on 26 December 2026 with DeepSeek V4.1 Flash 1214 UD-Q4_K_XL and Q8_0 D
 
 ## One build, old and new kernel in turns
 
-A lab build could pick the routed expert kernel per request. Eight fresh prompts of 29K tokens, each followed by an addition of 3.9K tokens and an answer of 200 tokens, ran once with each kernel. The order alternated, the texts were the same, and nothing was reused between the two. All answers were the same.
+A lab build could pick the routed expert kernel per request. Eight fresh prompts of 29K tokens, each followed by an addition of 3.9K tokens and an answer of 200 tokens, ran once with each kernel. The order alternated, the texts were the same, and nothing was reused between the two. All answers were the same. The last column is the mean of the eight paired changes.
 
 | | Old kernel | New kernel | Paired change |
 |---|---:|---:|---:|
-| First token, fresh prompt of 29K tokens | 23.94 s | 23.84 s | 0.0% |
+| First token, fresh prompt of 29K tokens | 23.94 s | 23.84 s | flat |
 | First token after adding 3.9K tokens | 7.74 s | 6.03 s | -22.1% |
 | Writing | 81.5 tok/s | 96.1 tok/s | +17.8% |
 
