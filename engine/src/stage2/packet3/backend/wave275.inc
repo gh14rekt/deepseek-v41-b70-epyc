@@ -207,9 +207,7 @@ struct Visit275 {
         if(x.slot!=s)throw std::runtime_error("275 missing slot");
         const auto *ob=(const act_t*)(e.xarena[c]+e.ob275(s));
         e.proof179(c,l,s,ob);
-        bool pp=n==wave275::most && e.post_pre_ok() && l+1!=14;
-        e.send181(c,l,s,pp,b.x);
-        if(pp)throw std::runtime_error("275 unexpected collapse");
+        wave275::no_collapse(e,c,l,s,b.x);
         ++e.ow146[c].post[1];
         e.launch(c,size_t(256)*5120,64,ops41sycl::HcPostPM<Act>{e.g.h,256,20480,5120,4,16,4,4},x.stream,ob,
             (const float*)(x.mix+1024),(const float*)(x.mix+2048),(const float*)x.mix,x.pre);

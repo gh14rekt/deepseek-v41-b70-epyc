@@ -2,6 +2,8 @@
 // ordered by the queues, the producer events, the host joins or the flags the cards raise for each other. No use is made
 // of the join of all ranks between two slots, so the order must hold without it.
 #include "wave275.hpp"
+#include "plan179.hpp"
+#include "plan181.hpp"
 #include <bitset>
 #include <cstdio>
 #include <cstdlib>
@@ -128,7 +130,36 @@ static int races(Break broken,int n,bool show){
     return bad;
 }
 template<class F> static bool refuses(F f){ try{ f(); }catch(const std::runtime_error&){ return true; } return false; }
+// The posts of all layers with the real layer sets and the real ledger 181. The resident layers go through the visits.
+struct Posts {
+    int n;
+    post181::Ledger ledger;
+    unsigned skipped=0,posts=0;
+    bool trial181(int l)const{ return n==16 && post181::saves(l); }
+    int *send181(int,int l,int s,bool &pp,int *x){
+        if(!trial181(l))return x;
+        ledger.push(0,l,unsigned(s));
+        ++skipped;pp=false;
+        return x;
+    }
+};
+struct PostOnly {
+    Posts &e;int l;
+    void gate(int){} void swiglu(int){} void push(int,int){} void join(int){} void down(int){} void direct(int){}
+    void post(int s){ int x=0;wave275::no_collapse(e,0,l,s,&x);++e.posts; }
+};
+static bool collapses(int n){
+    Posts e{n,{}};unsigned layers=0;
+    for(int l=2;l<=20;++l){
+        if(e.trial181(l-1))for(int s=0;s<n;++s)e.ledger.pull(0,l,unsigned(s));
+        if(ff179::resident(l)){ ++layers;for(int s=0;s<n;++s)wave275::visit(s,n,PostOnly{e,l}); }
+        else for(int s=0;s<n;++s){ bool pp=true;int x=0;e.send181(0,l,s,pp,&x); }
+    }
+    e.ledger.check(n==16);
+    return layers==15 && e.posts==15u*unsigned(n) && e.skipped==(n==16?256u:0u);
+}
 int main(){
+    for(int n=2;n<=wave275::most;++n)if(!collapses(n)){ std::fprintf(stderr,"FAIL collapse, %d slots\n",n);return 1; }
     for(int n=2;n<=wave275::most;++n)if(races(sound,n,true)){ std::fprintf(stderr,"FAIL\n");return 1; }
     // The search must see the faults it is there for.
     for(Break b:{one_act,one_out,early_push,one_tag}){

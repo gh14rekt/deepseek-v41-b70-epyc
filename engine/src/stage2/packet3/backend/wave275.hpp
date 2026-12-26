@@ -44,6 +44,15 @@ constexpr unsigned act_words=1792u*2304, out_words=256u*5120;
 // Exchanges of the old order that no longer exist: two per slot but the last,
 // now one per slot. The two last outputs travel on the compute queue.
 constexpr unsigned saved(int n){ return unsigned(2*(n-1)-n); }
+// The collapse behind a post is never computed: every visit starts without one
+// (tpm_card clears mx_ready) and the next layer's phase 0 makes its own. The
+// ledger of post181.inc still counts the slots it covers. It stops at layer 18.
+template<class E,class X> void no_collapse(E &e,int c,int l,int s,X *x){
+    if(!e.trial181(l))return;
+    bool pp=true;
+    e.send181(c,l,s,pp,x);
+    if(pp)throw std::runtime_error("275 unexpected collapse");
+}
 // What one card has done in a layer. Refuses every other order.
 struct Count {
     int next=0,layer=none,span=none,n=0,sent=none,arrived=none,downs=0,posts=0,outs=0;
