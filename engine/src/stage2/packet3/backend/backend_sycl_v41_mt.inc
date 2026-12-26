@@ -1770,6 +1770,15 @@ void tpm_engram_upload(int c, unsigned mask = 3u) {
 void tpm_embed(int c, bool wait = true) {
     const uint8_t *staged=o.host_embed73 ? gather73(c,mt_toks,mt_n) : nullptr;
     const auto &te = we("token_embd.weight");
+    if (staged && o.pre_k && mt_n > 1) { // one launch for the block instead of two per token
+        const Scratch &a = scm[c][px_tok], &b = scm[c][px_tok + 1], &z = scm[c][px_tok + mt_n - 1];
+        const ptrdiff_t H = g.h, last = mt_n - 1;
+        if (b.x - a.x != H || z.x - a.x != last * H || b.cur_pre - a.cur_pre != 4 || z.cur_pre - a.cur_pre != last * 4)
+            throw std::runtime_error("273 token buffers are not evenly spaced");
+        launch(c, size_t(mt_n) * g.h, 32, embed273::Rows<Act>{te.type, unsigned(g.h), 5440, staged, a.x, strm[c], a.cur_pre});
+        if (wait) twait(c);
+        return;
+    }
     for (int t = 0; t < mt_n; ++t) {
         tok_set(c, t);
         const uint8_t *row = staged ? staged+size_t(t)*5440 : (const uint8_t *)wgt[c].at("token_embd.weight").p + (size_t)mt_toks[t] * wrb(te);
@@ -5556,14 +5565,16 @@ void tpm_card_step(int c) {
 // OWN_ENG_AHEAD (prompt reading, with OWN_ENG_EARLY): the engram rows of the tokens after this block (eng_ahead,
 // in the engram vocabulary) asked from the disk while the cards run this block; only page-cache hints, so the
 // values read later cannot change
-void engram_ask_ahead() {
+// crew: the hints are shared out among these threads; their page faults are added to it
+void engram_ask_ahead(crew273::Crew::Faults *crew = nullptr) {
     static const long page = sysconf(_SC_PAGESIZE);
     const size_t engram_stride = eng_fmt.row_bytes;
     const long p0 = (long)comp_ids.size();
-    for (int li = 0; li < 2; ++li) {
+    const long p1 = p0 + (long)eng_ahead.size();
+    auto ask = [&](int li, long from, long to) {
         const int L = li == 0 ? 1 : 14;
-        if (L < o.layer_begin || L >= o.layer_end || !eng_base[li]) continue;
-        for (long q = p0; q < p0 + (long)eng_ahead.size(); ++q) {
+        if (L < o.layer_begin || L >= o.layer_end || !eng_base[li]) return;
+        for (long q = from; q < to; ++q) {
             int64_t ids[24];
             engram_hash((int)q, li, ids, -2, &eng_ahead);
             for (int k = 0; k < 24; ++k) {
@@ -5571,7 +5582,19 @@ void engram_ask_ahead() {
                 madvise((void *)a0, (size_t)(a + engram_stride - a0), MADV_WILLNEED);
             }
         }
+    };
+    if (!crew) {
+        for (int li = 0; li < 2; ++li) ask(li, p0, p1);
+        return;
     }
+    constexpr long part = 8;
+    const size_t parts = size_t((p1 - p0 + part - 1) / part);
+    const auto faults = crew152.run(2 * parts, [&](size_t i) {
+        const long from = p0 + long(i % parts) * part;
+        ask(int(i / parts), from, std::min(p1, from + part));
+    });
+    crew->major += faults.major;
+    crew->minor += faults.minor;
 }
 public:
 std::vector<int64_t> eng_ahead; // the prompt's tokens after the current block (engram vocabulary; OWN_ENG_AHEAD)

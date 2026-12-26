@@ -91,6 +91,8 @@
 #include "events172.hpp"
 #endif
 #include "stage2/packet3/kernels/dpas42.hpp"
+#include "stage2/packet3/kernels/embed273.hpp"
+#include "crew273.hpp"
 #include "stage2/packet3/kernels/shared56.hpp"
 #include "stage2/packet3/kernels/sycl_v41_k7.hpp" // K7: the stream mix's dot partials carried by the h exchange (OWN_K7)
 #include "stage2/packet3/kernels/sycl_v41_fl.hpp" // fl-1: one-token norms folded into their consumers (OWN_FL)

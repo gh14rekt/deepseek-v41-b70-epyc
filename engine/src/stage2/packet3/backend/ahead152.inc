@@ -59,6 +59,11 @@ void setup152(){
         b.rows.resize(2*layer152);
     }
 }
+// The next block's rows are asked for and unpacked while the cards run this one.
+// One thread needed longer than the cards, and all eight waited for it.
+static constexpr unsigned crew_size152=8;
+static constexpr size_t part152=8;           // tokens per piece
+crew273::Crew crew152;
 // Main thread only, after tp_go, never writes the current block. The
 // previous readers of the other plane passed tp_join before tp_go.
 void next152(){
@@ -71,8 +76,14 @@ void next152(){
 #endif
     rusage a{},b{};
     if(getrusage(RUSAGE_THREAD,&a))throw std::runtime_error("152 before");
+    crew152.open(crew_size152,[this]{
+#ifdef OWN_LAB_SHELF260
+        unpin260();                          // else they inherit this thread's single CPU
+#endif
+    });
+    crew273::Crew::Faults more{};
     auto t0=nanos152();
-    engram_ask_ahead();
+    engram_ask_ahead(&more);
     auto t1=nanos152();
     work152.hints+=t1-t0;
     ++work152.asked;
@@ -82,22 +93,27 @@ void next152(){
         v.drain();
         auto t2=nanos152();
         work152.drain+=t2-t1;
-        for(int li=0;li<2;li++)for(int t=0;t<256;t++){
-            int64_t ids[24];
-            engram_hash(int(n+t),li,ids,-2,&eng_ahead);
-            for(unsigned k=0;k<24;k++){
-                const auto *src=eng_base[li]+size_t(ids[k])*eng_fmt.row_bytes;
-                auto *dst=v.rows.data()+li*layer152+(24*t+k)*256;
-                eng1214::unpack_q8_0_row<Act>(src,dst);
+        // Every token owns its 24 rows of the plane, so the order does not matter.
+        const auto faults=crew152.run(2*256/part152,[&](size_t part){
+            for(size_t q=part*part152;q<(part+1)*part152;++q){
+                const int li=int(q/256),t=int(q%256);
+                int64_t ids[24];
+                engram_hash(int(n+t),li,ids,-2,&eng_ahead);
+                for(unsigned k=0;k<24;k++){
+                    const auto *src=eng_base[li]+size_t(ids[k])*eng_fmt.row_bytes;
+                    auto *dst=v.rows.data()+li*layer152+(24*t+k)*256;
+                    eng1214::unpack_q8_0_row<Act>(src,dst);
+                }
             }
-        }
+        });
+        more.major+=faults.major;more.minor+=faults.minor;
         v.pos=n;
         ++work152.filled;
         work152.fill+=nanos152()-t2;
     }
     if(getrusage(RUSAGE_THREAD,&b))throw std::runtime_error("152 after");
-    work152.major+=b.ru_majflt-a.ru_majflt;
-    work152.minor+=b.ru_minflt-a.ru_minflt;
+    work152.major+=b.ru_majflt-a.ru_majflt+more.major;
+    work152.minor+=b.ru_minflt-a.ru_minflt+more.minor;
 }
 // Compare the full native unpack before any prepared value is consumed in
 // the excluded proof. All measured paths preserve the same H2D byte count.
