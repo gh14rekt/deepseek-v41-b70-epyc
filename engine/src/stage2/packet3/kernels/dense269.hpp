@@ -194,12 +194,15 @@ inline sycl::event launch_write(sycl::queue &q, unsigned rows, unsigned tokens, 
 }
 
 // Where the kernels are correct and were faster. While writing, the narrower matrices keep the engine's tuned forms.
+// have: tokens the caller's x buffer holds. Write loads whole groups of up to 4 tokens and drops the sums of those past the last one, so
+// it needs up to SPARE more rows of x than tokens. The engine's buffers have 8 spare rows (MTA, see backend_sycl_v41.hpp).
+constexpr unsigned SPARE = 3;
 template <unsigned C> constexpr bool width = C == 40 || C == 72 || C == 128 || C == 160 || C == 192 || C == 256;
-template <unsigned C> inline bool fits(unsigned rows, unsigned tokens, const void *w, const float *x, size_t xs, const float *y) {
+template <unsigned C> inline bool fits(unsigned rows, unsigned tokens, unsigned have, const void *w, const float *x, size_t xs, const float *y, size_t ys) {
     const uintptr_t a = reinterpret_cast<uintptr_t>(w) | reinterpret_cast<uintptr_t>(x);
-    if (!width<C> || !rows || x == y) return false;
-    if (tokens > 16) return tokens <= 256 && a % 64 == 0 && xs % 16 == 0 && xs >= C * 32 && xs < (1u << 22); // 2D block loads
-    return (C == 160 || C == 256) && tokens >= 4 && tokens <= 8 && rows <= 1024 && a % 16 == 0 && xs % 4 == 0; // sub-group block loads
+    if (!width<C> || !rows || x == y || xs < C * 32 || ys < rows || tokens > have) return false;
+    if (tokens > 16) return tokens <= 256 && a % 64 == 0 && xs % 16 == 0 && xs < (1u << 22); // 2D block loads
+    return (C == 160 || C == 256) && tokens >= 4 && tokens <= 8 && rows <= 1024 && tokens + SPARE <= have && a % 16 == 0 && xs % 4 == 0; // sub-group block loads
 }
 template <unsigned C>
 inline sycl::event launch(sycl::queue &q, unsigned rows, unsigned tokens, const uint8_t *w, const float *x, size_t xs, float *y, size_t ys) {

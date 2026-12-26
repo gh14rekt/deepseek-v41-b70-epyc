@@ -1616,6 +1616,7 @@ public:
     // sub-groups or launches. The block buffers hold MTA tokens (8 spare: token groups of G <= 9 read up to
     // ceil(mt / G) * G tokens' inputs and store only t < mt).
     static constexpr int MTF = 16, MTA = MTX + 8;
+    static_assert(MTA >= MTX + (int)dense269::SPARE);
     // px-512 (OWN_PX_BIG): blocks of up to MTB tokens (two OWN_PX halves of at most MTX); the block buffers and the
     // exchange regions hold mtb_n() tokens (+ 8 spare: mtba_n()); without it MTX (+ 8) as before. The kernels' token
     // capacities (MTX, MTA: the ring's block area, ws_rows' x capacity, the index tables) do not change.
@@ -2595,7 +2596,7 @@ private:
     void launch_dense(int tile, const D &d) {
         constexpr unsigned C = ops41sycl::q8_chunks_v<D>;
         if constexpr (C != 0 && std::is_same_v<std::decay_t<decltype(d.x)>, const float *>) if constexpr (dense269::width<C>) {
-            if (!xt[tile].on && (!d.k.xn || d.k.xn >= d.k.rows) && d.xs <= 0xffffffffu && dense269::fits<C>(d.k.rows, d.mt, d.w, d.x, d.xs, d.y)) {
+            if (!xt[tile].on && (!d.k.xn || d.k.xn >= d.k.rows) && d.xs <= 0xffffffffu && dense269::fits<C>(d.k.rows, d.mt, unsigned(MTA), d.w, d.x, d.xs, d.y, d.ys)) {
                 auto e = dense269::launch<C>(qs[tile], d.k.rows, d.mt, d.w, d.x, d.xs, d.y, d.ys);
                 if (o.trace48 && pipe48[tile].sample) pipe48[tile].samples.push_back(e);
                 kev(tile, kname<DenseName269<D>>(), e);
