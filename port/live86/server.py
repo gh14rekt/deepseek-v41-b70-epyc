@@ -292,7 +292,7 @@ def split_tool_calls(text, cut=False):
     try:
         found = scan_calls(text, i, cut)
     except ValueError:
-        found = loose_calls(text, i)
+        found = None if cut else loose_calls(text, i)   # a cut answer may end inside a value: no guess
     if found is None:
         return content, [], False
     calls = []

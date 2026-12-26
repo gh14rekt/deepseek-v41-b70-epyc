@@ -86,6 +86,22 @@ class Calls(unittest.TestCase):
                 self.assertEqual("tool_calls", done["kind"])
                 self.assertEqual([{"q": q}], [json.loads(c["function"]["arguments"]) for c in done["calls"]])
 
+    def test_cut_loose_block(self):
+        """Stray text inside an inner block sends a complete answer to the loose reader. A cut one must not get there."""
+        inner = write([("inner", {"q": "v"})]).replace(server.INVOKE_CLOSE, "note" + server.INVOKE_CLOSE)
+        full = write([("write", {"text": "before " + inner + " after partial remainder"})])
+        start = len("\n\n" + server.CALLS_TAG)
+        for n in range(start, len(full)):
+            self.assertEqual(server.split_tool_calls(full[:n], True)[1:], ([], False), n)
+        server.TOK = SimpleNamespace(encode=list, bytes_of=bytes, pieces=[bytes([b]) for b in range(256)])
+        gen = list(full[:full.index(" after partial") + 14].encode())
+        for step in (1, len(gen)):
+            answer = server.Answer(False, True, [], -1)
+            for i in range(0, len(gen), step):
+                answer.take(gen[i:i + step])
+            done = answer.finish(gen, "length", False)
+            self.assertEqual(("length", []), (done["kind"], done["calls"]))
+
     def test_loose(self):
         text = write([("a", {"x": "1"})]).replace("</" + D + " invoke>", "note</" + D + " invoke>")
         self.assertEqual(read(text), ("", [("a", {"x": "1"})], True))
