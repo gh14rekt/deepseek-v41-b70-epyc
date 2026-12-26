@@ -72,6 +72,7 @@
 #include "stage_copy.hpp"
 #include "fixed_experts.hpp"
 #include "tp_affinity.hpp"
+#include "cards273.hpp"
 #include "stage2/packet3/backend/trace_tags_v41.hpp"
 #include "stage2/packet3/kernels/pack_v41.hpp"
 #include "stage2/packet3/kernels/sycl_v41.hpp"
@@ -915,6 +916,14 @@ public:
         if (!n_active) throw std::invalid_argument("nothing to run");
 
         auto all = sycl::device::get_devices(sycl::info::device_type::gpu);
+        // The exchange rounds (order265.hpp) count on tiles 0+1, 3+4 and 5+6 sharing a PCIe root. The driver lists
+        // cards by address, so moving a card can renumber the others: OWN_CARDS names the bus of every tile.
+        if (const char *list = std::getenv("OWN_CARDS"); list && *list && o.devices.empty())
+            o.devices = cards273::order(list, [&] {
+                std::vector<std::string> have;
+                for (const auto &d : all) have.push_back(d.get_info<sycl::ext::intel::info::device::pci_address>());
+                return have;
+            }(), n_active);
         if (o.devices.empty())
             for (int i = 0; i < n_active; ++i) o.devices.push_back(i);
         if ((int)o.devices.size() != n_active)
