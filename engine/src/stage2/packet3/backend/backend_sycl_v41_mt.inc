@@ -5410,6 +5410,9 @@ void tpm_card_step(int c) {
         const bool prefix36 = !active36 || range36.prefix();
         if (prefix36 && !o.eng_late) eng(eng_mask);
         if (o.layer_begin != 0) throw std::runtime_error("multi-token step needs every layer");
+#ifdef OWN_LAB_AHEAD152
+        if (prefix36) send274(c);
+#endif
         if (prefix36) tpm_embed(c, !o.eng_late); // late: the rows' copy comes after layer 0's launches; the step's end waits
         if (prefix36 && !o.eng_late) tpm_engram_kv(c, eng_mask);
         if (px_blk) // OWN_PX: the layers as two halves

@@ -3,10 +3,10 @@
 // writer disjoint from all current readers. Drain each H2D before reuse.
 static constexpr size_t layer152=size_t(256)*24*256;
 struct alignas(64) Stage152 {
-    std::vector<act_t> rows;
+    pinned274::Buffer<act_t> rows;
     long pos=-1;
     struct alignas(64) Reader {
-        bool issued=false;
+        bool issued=false,early=false;
         sycl::event completion[2];
     } rank[8];
     void drain(){
@@ -56,7 +56,7 @@ void setup152(){
     for(auto &b:look152){
         b.drain();
         b.pos=-1;
-        b.rows.resize(2*layer152);
+        b.rows.open(2*layer152,ctxs);
     }
 }
 // The next block's rows are asked for and unpacked while the cards run this one.
@@ -126,6 +126,18 @@ bool use152(int c,unsigned mask) {
     ++readers152[c].blocks;
     return true;
 }
+// The rows of this block were unpacked during the last one. Send them on the
+// copy queue while the card runs layer 0. Layer 1 reads them first.
+void send274(int c){
+    if(proof152() || !ahead152() || !active146() || !range36.prefix() || pos==base262() ||
+       packed78 || o.start110 || !o.eng_late || cqs.size()<=size_t(c))return;
+    auto &v=look152[(pos/256)&1];
+    auto &r=v.rank[c];
+    if(v.pos!=pos || r.issued || r.early)throw std::runtime_error("274 stale rows");
+    for(int li=0;li<2;++li)
+        r.completion[li]=cqs[c].memcpy(tengm[c][li],v.rows.data()+li*layer152,layer152*sizeof(act_t));
+    r.early=true;
+}
 void copy152(int c,unsigned li,const act_t *native){
     auto &v=look152[(pos/256)&1];
     auto *prepared=v.rows.data()+li*layer152;
@@ -135,12 +147,25 @@ void copy152(int c,unsigned li,const act_t *native){
         readers152[c].checked+=layer152;
     }
     auto &r=v.rank[c];
+    if(r.early){
+        if(native)throw std::runtime_error("274 proof");
+        if(li==1){
+            // Everything the block's queue runs from here waits for both copies.
+            qs[c].ext_oneapi_submit_barrier({r.completion[0],r.completion[1]});
+            r.early=false;
+            r.issued=true;
+        }
+        return;
+    }
     r.completion[li]=qs[c].memcpy(tengm[c][li],prepared,layer152*sizeof(act_t));
     if(li==1)r.issued=true;
 }
 void end152(long rid){
     auto t=nanos152();
-    for(auto &v:look152)v.drain();
+    for(auto &v:look152){
+        for(const auto &r:v.rank)if(r.early)throw std::runtime_error("274 unread rows");
+        v.drain();
+    }
     work152.drain+=nanos152()-t;
 #ifdef OWN_LAB_SPAN171
     const unsigned blocks=blocks171();
