@@ -4,9 +4,9 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 
 ## The live worker today
 
-**Release 269** is the engine that serves our users. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. The last four releases made it faster without changing an answer: 266 reads fresh prompts about 16 to 17% faster than 263, 267 answers sooner after a short addition to a long conversation, 268 writes about 16% faster, and 269 reads about 7% faster.
+**Release 271** is the engine that serves our users. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. The last releases made it faster without changing an answer: 266 reads fresh prompts about 16 to 17% faster than 263, 267 answers sooner after a short addition to a long conversation, 268 writes about 16% faster, 269 reads about 7% faster, and 271 reads about 1% faster. Release 270 was tested but never served users; its kernel change is part of 271.
 
-The table ends at release 268. For 269 there is a direct comparison of old and new kernels in one build, listed below it.
+The table ends at release 268. For 269 and 271 there are direct comparisons of old and new kernels in one build, listed below it.
 
 | Workload | Release 263 | Release 266 | Release 267 | Release 268 |
 |---|---:|---:|---:|---:|
@@ -19,6 +19,10 @@ The table ends at release 268. For 269 there is a direct comparison of old and n
 | Writing, 23 answers of 300 or more tokens | 78.8 tok/s | 79.7 tok/s | 79.8 tok/s | **92.6 tok/s** |
 
 These are single runs through the HTTP adapter on one machine, one request at a time. Reading speed is the number of new tokens divided by the time to the first token. All 47 requests of the comparison gave the same answers on all four releases. Fresh prompts vary by several percent between runs. When 267's kernel and 268's took turns in one build, reading a fresh prompt took the same time with both.
+
+**What 271 changed**
+
+- **Three faster kernels, a small gain.** On one card the kernel for the stream mix is about twice as fast on 256 tokens, and the prompt kernel for experts about 1.2 times on full tiles. They are a small part of the whole: over eight pairs of runs the first token came 0.6 to 1.3% sooner. Writing did not change. The third, the 268 kernel with a better memory order, made no measurable difference. All answers are the same.
 
 **What 269 changed**
 
@@ -39,9 +43,9 @@ These are single runs through the HTTP adapter on one machine, one request at a 
 - **Safer conversation shelf.** A request that is refused or cancelled while it waits leaves every stored conversation where it was.
 - **min-p sampling**, next to temperature and top-p.
 
-**Not measured again for 268 and 269:** additions while another client is being served. The lead-in tile of 267 runs only when the request has the cards to itself.
+**Not measured again since 268:** additions while another client is being served. The lead-in tile of 267 runs only when the request has the cards to itself.
 
-Measurements and their limits: [release 269](port/evidence/live269/README.md), [release 268](port/evidence/live268/README.md), [release 267](port/evidence/live267/README.md), [release 266](port/evidence/live266/README.md).
+Measurements and their limits: [release 271](port/evidence/live271/README.md), [release 269](port/evidence/live269/README.md), [release 268](port/evidence/live268/README.md), [release 267](port/evidence/live267/README.md), [release 266](port/evidence/live266/README.md).
 
 ## Continuing a conversation
 

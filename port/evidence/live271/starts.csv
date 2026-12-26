@@ -1,0 +1,61 @@
+run,release,after_start,text,request,prompt_tokens,first_token_s
+1,271,no,A0,fresh,29049,22.986
+1,271,no,A0,addition,32952,5.627
+1,271,no,A1,fresh,29047,23.034
+1,271,no,A1,addition,32950,5.611
+1,271,no,A2,fresh,29048,23.026
+1,271,no,A2,addition,32951,5.588
+1,271,no,A3,fresh,29048,22.924
+1,271,no,A3,addition,32951,5.635
+1,271,no,A4,fresh,29046,23.019
+1,271,no,A4,addition,32949,5.571
+1,271,no,A5,fresh,29048,23.003
+1,271,no,A5,addition,32951,5.621
+2,269,yes,A0,fresh,29049,23.212
+2,269,yes,A0,addition,32952,5.552
+2,269,yes,A1,fresh,29047,22.419
+2,269,yes,A1,addition,32950,5.581
+2,269,yes,A2,fresh,29048,22.319
+2,269,yes,A2,addition,32951,5.544
+2,269,yes,A3,fresh,29048,22.03
+2,269,yes,A3,addition,32951,5.467
+2,269,yes,A4,fresh,29046,21.844
+2,269,yes,A4,addition,32949,5.503
+2,269,yes,A5,fresh,29048,21.817
+2,269,yes,A5,addition,32951,5.541
+3,271 corrected,yes,B0,fresh,29049,24.221
+3,271 corrected,yes,B0,addition,32952,5.672
+3,271 corrected,yes,B1,fresh,29050,23.421
+3,271 corrected,yes,B1,addition,32953,5.75
+3,271 corrected,yes,B2,fresh,29049,23.128
+3,271 corrected,yes,B2,addition,32952,5.574
+3,271 corrected,yes,B3,fresh,29047,23.06
+3,271 corrected,yes,B3,addition,32950,5.605
+3,271 corrected,yes,B4,fresh,29048,22.91
+3,271 corrected,yes,B4,addition,32951,5.652
+3,271 corrected,yes,B5,fresh,29046,22.916
+3,271 corrected,yes,B5,addition,32949,5.62
+4,269,yes,B0,fresh,29049,24.948
+4,269,yes,B0,addition,32952,5.789
+4,269,yes,B1,fresh,29050,24.061
+4,269,yes,B1,addition,32953,5.775
+4,269,yes,B2,fresh,29049,23.608
+4,269,yes,B2,addition,32952,5.644
+4,269,yes,B3,fresh,29047,23.235
+4,269,yes,B3,addition,32950,5.685
+4,269,yes,B4,fresh,29048,23.184
+4,269,yes,B4,addition,32951,5.693
+4,269,yes,B5,fresh,29046,23.178
+4,269,yes,B5,addition,32949,5.683
+5,271 corrected,yes,B0,fresh,29049,25.075
+5,271 corrected,yes,B0,addition,32952,5.749
+5,271 corrected,yes,B1,fresh,29050,23.87
+5,271 corrected,yes,B1,addition,32953,5.809
+5,271 corrected,yes,B2,fresh,29049,23.461
+5,271 corrected,yes,B2,addition,32952,5.623
+5,271 corrected,yes,B3,fresh,29047,23.117
+5,271 corrected,yes,B3,addition,32950,5.654
+5,271 corrected,yes,B4,fresh,29048,23.087
+5,271 corrected,yes,B4,addition,32951,5.651
+5,271 corrected,yes,B5,fresh,29046,22.819
+5,271 corrected,yes,B5,addition,32949,5.479

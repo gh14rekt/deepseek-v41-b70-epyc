@@ -8,9 +8,21 @@ Measure time from request submission to first token, including time queued. For 
 
 On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 s solo and 18.078 s beside a decoder. In the mixed case the other stream's p95 gap was 0.670 s and its largest gap was 1.008 s. The [profile 250 results](evidence/live250/README.md) include controls, a growth test beyond 256K and measurement limitations.
 
+## Release 271
+
+Releases count the whole package, profiles describe the engine settings. Release 271 still runs profile 262. Release 270 was a test version and is part of it. It changes three kernels of release 269, all with the same results as before:
+
+- **Stream mix for 64 and more tokens.** [mix271.hpp](../engine/src/stage2/packet3/kernels/mix271.hpp) forms the dot products in fixed point on the systolic arrays and bounds the error. Where the bound does not settle the final float, it computes the reference sum. The partial sums differ from the old form, the 25 floats per token that the engine uses do not.
+- **Experts of prompt tiles.** `Wide` in [dpas42.hpp](../engine/src/stage2/packet3/kernels/dpas42.hpp) now decodes the weights into the packed operand and spreads large groups over the launch.
+- **Small groups of experts.** The kernel of release 268 prefetches its rows and reads them in a better order.
+
+With old and new kernels in one build, the first token came 0.6 to 1.3% sooner and writing did not change. [Measurements](evidence/live271/README.md).
+
+**Host setting:** set `kernel.numa_balancing = 0` when the container may use the memory of both processors. Otherwise Linux keeps moving the engine's pages between them. With it off, fresh prompts of about 16K tokens were read about 1% faster, in 8 of 8 paired runs on the reference machine ([readings](evidence/live271/numa.csv)).
+
 ## Release 269
 
-Releases count the whole package, profiles describe the engine settings. Release 269 still runs profile 262. It adds one change to release 268:
+Release 269 still runs profile 262. It adds one change to release 268:
 
 - **Two faster kernels for dense rows.** Projections in Q8_0 that run as a launch of their own use the kernels in [dense269.hpp](../engine/src/stage2/packet3/kernels/dense269.hpp): one for launches of 17 to 256 tokens, one for launches of 4 to 8 tokens on matrices of 5,120 or 8,192 columns. They return the same bits as the old forms. Those stay in place for other shapes and for rows that share a launch with other work.
 
