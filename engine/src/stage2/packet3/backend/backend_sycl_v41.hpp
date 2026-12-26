@@ -83,6 +83,7 @@
 #include "stage2/packet3/kernels/routed_mxfp4g_v2.hpp"
 #include "stage2/packet3/kernels/routed268.hpp" // the same outputs from an ESIMD kernel
 #include "stage2/packet3/kernels/dense269.hpp" // dense Q8_0 rows of several tokens, the same outputs in less time
+#include "stage2/packet3/kernels/mix271.hpp" // the stream mix's dot rows of many tokens, the same finish inputs in less time
 #ifdef OWN_LAB_PROFILE141
 #include "stage2/packet3/kernels/routed_mxfp4g_140.hpp"
 #endif

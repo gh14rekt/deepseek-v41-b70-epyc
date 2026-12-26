@@ -3626,6 +3626,12 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
             ++ow146[c].normal;
         }
 #endif
+        if (HC_SEG == mix271::SEG && H4 == mix271::N && !xt[c].on && mix271::fits(nt, sv, H4, fn, FS)) {
+            auto e = mix271::launch(qs[c], nt, sv, H4, fn, out, FS);
+            if (o.trace48 && pipe48[c].sample) pipe48[c].samples.push_back(e);
+            kev(c, kname<mix271::Gram>(), e);
+            return;
+        }
         if (mt_skdots == 4) launch_wgl<64>(c, (size_t)nt * 25, 512, ops41sycl::SkDotsWM<4>{nt, H4, FS}, sv, fn, out);
         else launch_wgl<64>(c, (size_t)nt * 25, 512, ops41sycl::SkDotsWM<8>{nt, H4, FS}, sv, fn, out);
     };
