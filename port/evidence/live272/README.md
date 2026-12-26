@@ -27,7 +27,25 @@ Together that is 45% less time. The first token of these prompts, 4.4K to 7K tok
 
 Each release was started, read five warm-up texts and then answered the same 20 requests. All 20 answers are the same on all six releases. The [main page](../../../README.md#the-live-worker-today) shows the summary, and [this CSV](releases.csv) has every request.
 
-Release 272 was 6 to 9% slower than 271 on long prompts and long additions, although both run the same code there except for the last incomplete block of a fresh prompt. So a difference of that size can come from the start alone. The likely reason is where the host places the weights: the engine's pool for idle conversations fills most of the memory of one processor, and what is left decides how many weights lie next to the cards. That has not been tested yet.
+Release 272 was 6 to 9% slower than 271 on long prompts and long additions, although both run the same code there except for the last incomplete block of a fresh prompt. So a difference of that size can come from the start alone. The cause is not known. A later start with all weights in the memory of the processor next to most cards was no faster.
+
+## One adapter in another slot
+
+After the comparison, the adapter with two of the cards moved from slot 5 to slot 4. Before, it shared a PCIe root with another pair of cards. Slot 4 belongs to the other processor. The host was restarted for this. Release 272 then answered the 20 requests again, and 13 shorter ones that release 271 had answered before. All answers are the same.
+
+| | Before | After |
+|---|---:|---:|
+| Upload to all eight cards at once, host memory of processor 1 | 67 GB/s | 89 GB/s |
+| Upload to all eight cards at once, host memory of processor 0 | 41 GB/s | 66 GB/s |
+| All 56 card-to-card copies at once | 46 to 50 GB/s | 59 GB/s |
+| First token, prompts of 0.3K to 2K tokens (before: release 271) | 0.89 to 5.28 s | 0.85 to 5.06 s |
+| First token, fresh prompt of 29K tokens | 22.85 s | 22.93 s |
+| First token, fresh prompt of 116K tokens | 86.54 s | 87.62 s |
+| First token after adding 306 tokens to a 29K conversation | 1.54 s | 1.51 s |
+| First token after adding 3.9K tokens | 5.37 s | 5.27 s |
+| Writing, 14 answers | 120.8 tok/s | 121.6 tok/s |
+
+Short prompts were 3 to 5% faster and small additions about 2%, in one start each. The change of 272 does not touch such short prompts, so the older reading is a fair comparison. Long prompts did not gain, so the shared root was not what limited them.
 
 ## Checks
 

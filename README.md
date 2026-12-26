@@ -4,7 +4,7 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 
 ## The live worker today
 
-**Release 272** is the engine that serves our users. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. The last releases made it faster without changing an answer.
+**Release 272** is the current engine. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. The last releases made it faster without changing an answer.
 
 The table compares six releases on the same 20 requests, each release straight after its start. All 20 answers are the same in every column.
 
