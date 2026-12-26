@@ -2,6 +2,7 @@
 import json
 import random
 import unittest
+from types import SimpleNamespace
 
 import server
 
@@ -69,6 +70,21 @@ class Calls(unittest.TestCase):
     def test_long(self):
         r = "x" * 200 + server.PARAM_CLOSE + server.INVOKE_CLOSE
         self.same([("w%d" % i, {"a": r * 300, "b": 1}) for i in range(3)])
+
+    def test_answer_from_tokens(self):
+        """The same answer in one piece and byte by byte: same call, and no part of the block shown as text."""
+        server.TOK = SimpleNamespace(encode=list, bytes_of=bytes, pieces=[bytes([b]) for b in range(256)])
+        for q in ["hello"] + ["a" + t + "b" for t in CLOSERS + OPENERS]:
+            gen = list(("Text." + write([("lookup", {"q": q})])).encode())
+            for step in (1, 7, len(gen)):
+                answer, shown = server.Answer(False, True, [], -1), ""
+                for i in range(0, len(gen), step):
+                    answer.take(gen[i:i + step])
+                    shown += answer.new_content()
+                done = answer.finish(gen, "stop", False)
+                self.assertEqual("Text.", shown)
+                self.assertEqual("tool_calls", done["kind"])
+                self.assertEqual([{"q": q}], [json.loads(c["function"]["arguments"]) for c in done["calls"]])
 
     def test_loose(self):
         text = write([("a", {"x": "1"})]).replace("</" + D + " invoke>", "note</" + D + " invoke>")
