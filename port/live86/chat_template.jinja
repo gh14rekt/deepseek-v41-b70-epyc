@@ -3,12 +3,12 @@
 {%- set DSML = "｜DSML｜" -%}
 
 {%- if thinking_mode is not defined or thinking_mode is none -%}
-    {%- if enable_thinking is defined and enable_thinking is not none -%}
-        {%- set thinking_mode = "thinking" if enable_thinking else "chat" -%}
-    {%- elif thinking is defined and thinking is not none and thinking is not string -%}
+    {%- if thinking is defined and thinking is not none and thinking is not string -%}
         {%- set thinking_mode = "thinking" if thinking else "chat" -%}
+    {%- elif enable_thinking is defined and enable_thinking is not none -%}
+        {%- set thinking_mode = "thinking" if enable_thinking else "chat" -%}
     {%- else -%}
-        {%- set thinking_mode = "thinking" -%}
+        {%- set thinking_mode = "chat" if (reasoning_effort is defined and reasoning_effort == "none") else "thinking" -%}
     {%- endif -%}
 {%- endif -%}
 {%- if thinking_mode not in ["chat", "thinking"] -%}
@@ -20,14 +20,28 @@
 {%- if response_format is not defined -%}{%- set response_format = none -%}{%- endif -%}
 
 {%- if reasoning_effort is not defined or reasoning_effort is none -%}{%- set reasoning_effort = "high" -%}{%- endif -%}
-{%- set effort_map = {"low": 50, "medium": 62, "high": 75, "max": 100} -%}
+{%- set effort_map = {"none": 75, "minimal": 50, "low": 50, "medium": 75, "high": 75, "xhigh": 75, "max": 100} -%}
 {%- if reasoning_effort is string and reasoning_effort in effort_map -%}
     {%- set budget = effort_map[reasoning_effort] -%}
-{%- elif reasoning_effort is integer and reasoning_effort >= 1 and reasoning_effort <= 100 -%}
+{%- elif reasoning_effort is integer and reasoning_effort is not boolean and reasoning_effort >= 1 and reasoning_effort <= 100 -%}
     {%- set budget = reasoning_effort -%}
 {%- else -%}
-    {{- raise_exception("Invalid reasoning effort: " ~ reasoning_effort ~ ", should be int within [1,100] or one of \"low\", \"medium\", \"high\", \"max\"") -}}
+    {{- raise_exception("Invalid reasoning effort: " ~ reasoning_effort ~ ", should be int within [1,100] or one of \"low\", \"high\", \"max\"") -}}
 {%- endif -%}
+
+{#- Text of text/image blocks joined by blank lines; other block types are dropped. -#}
+{%- macro joined_text(blocks) -%}
+    {%- set jt = namespace(parts=[]) -%}
+    {%- for b in blocks -%}
+        {%- if b.type == "text" -%}
+            {%- if IMG in (b.text or "") -%}{{- raise_exception("Text block contains image placeholder " ~ IMG ~ ". Images should be separate content blocks.") -}}{%- endif -%}
+            {%- set jt.parts = jt.parts + [b.text or ""] -%}
+        {%- elif b.type in ["image", "image_url"] -%}
+            {%- set jt.parts = jt.parts + [IMG] -%}
+        {%- endif -%}
+    {%- endfor -%}
+    {{- jt.parts | join("\n\n") -}}
+{%- endmacro -%}
 
 {#- Splits/validates "ns::name" against an explicit namespace and returns the qualified name. -#}
 {%- macro qualified_name(name, ns) -%}
@@ -57,6 +71,7 @@
             {%- endif -%}
             {%- set sch.parts = sch.parts + [(k | tojson) ~ ": " ~ (v | tojson)] -%}
         {%- endfor -%}
+        {%- if "name" not in fn -%}{%- set sch.parts = sch.parts + ['"name": ' ~ (qname | tojson)] -%}{%- endif -%}
         {%- if "description" not in fn and ns is mapping and ns.description -%}
             {%- set sch.parts = sch.parts + ['"description": ' ~ ((ns.description ~ "\n") | tojson)] -%}
         {%- endif -%}
@@ -71,6 +86,11 @@
 {%- set mns = namespace(msgs=[]) -%}
 {%- for msg in messages -%}
     {%- set content = msg.get("content") -%}
+    {%- if msg.role == "user" and msg.get("content_blocks") is not none -%}
+        {%- set content = msg.content_blocks -%}
+    {%- elif msg.role == "tool" and msg.get("content_blocks") and content is not string -%}
+        {%- set content = msg.content_blocks -%}
+    {%- endif -%}
     {%- set is_blocks = content is iterable and content is not string and content is not mapping -%}
     {%- if content is string and IMG in content -%}
         {{- raise_exception("Message content contains image special token " ~ IMG ~ ". Images should be provided as image content blocks.") -}}
@@ -81,15 +101,19 @@
     {%- endif -%}
     {%- set prev = mns.msgs[-1] if mns.msgs else none -%}
     {%- if msg.role == "tool" -%}
-        {%- set tblock = {"type": "tool_result", "tool_use_id": msg.get("tool_call_id", ""), "content": content if content is not none else ""} -%}
-        {%- if prev is not none and prev.role == "user" and prev.content_blocks is defined -%}
+        {%- set tblock = {"type": "tool_result", "tool_use_id": msg.get("tool_call_id", ""), "content": content if is_blocks else ("None" if content is none and "content" in msg else (content or ""))} -%}
+        {%- if prev is not none and prev.role == "user" -%}
             {%- set mns.msgs = mns.msgs[:-1] + [dict(prev, content_blocks=prev.content_blocks + [tblock])] -%}
         {%- else -%}
             {%- set mns.msgs = mns.msgs + [{"role": "user", "content_blocks": [tblock]}] -%}
         {%- endif -%}
     {%- elif msg.role == "user" -%}
-        {%- set blocks = msg.content_blocks if msg.get("content_blocks") is not none else (content if is_blocks else [{"type": "text", "text": content or ""}]) -%}
-        {%- if prev is not none and prev.role == "user" and prev.content_blocks is defined and prev.get("task") is none -%}
+        {%- if is_blocks and content | length == 0 and msg.get("content_blocks") is not none and msg.get("content") is string -%}
+            {%- set blocks = [{"type": "text", "text": msg.content}] -%}
+        {%- else -%}
+            {%- set blocks = content if is_blocks else [{"type": "text", "text": content or ""}] -%}
+        {%- endif -%}
+        {%- if prev is not none and prev.role == "user" and prev.get("task") is none -%}
             {%- set mns.msgs = mns.msgs[:-1] + [dict(prev, content_blocks=prev.content_blocks + blocks)] -%}
         {%- else -%}
             {%- set mns.msgs = mns.msgs + [dict(msg, content_blocks=blocks)] -%}
@@ -116,7 +140,7 @@
     {%- if m.role == "assistant" and m.get("tool_calls") -%}
         {%- set sns.ids = [] -%}
         {%- for tc in m.tool_calls -%}
-            {%- set sns.ids = sns.ids + [tc.get("id") or (tc.function.get("id", "") if tc.function is defined else "")] -%}
+            {%- set sns.ids = sns.ids + [tc.get("id") or (tc.function.get("id", "") if tc.function is mapping else "")] -%}
         {%- endfor -%}
         {%- set sns.msgs = sns.msgs + [m] -%}
     {%- elif m.role == "user" and m.content_blocks -%}
@@ -128,7 +152,7 @@
             {%- endfor -%}
             {%- set tb.blocks = tb.blocks + [dict(b, _order=order.idx)] -%}
         {%- endfor -%}
-        {%- if tb.blocks | length > 1 and sns.ids -%}
+        {%- if tb.blocks | length > 1 -%}
             {%- set sorted_blocks = tb.blocks | sort(attribute="_order") -%}
             {%- set rb = namespace(blocks=[], i=0) -%}
             {%- for b in m.content_blocks -%}
@@ -149,24 +173,25 @@
 {%- endfor -%}
 {%- set msgs = sns.msgs -%}
 
-{#- Last user turn: users and mid-conversation systems count, except user turns made only of tool results.
+{#- Mid-conversation system messages count as user turns; user messages holding only tool results do not.
     Tools anywhere disable drop_thinking. -#}
 {%- set state = namespace(last_user=-1, has_tools=false) -%}
 {%- for m in msgs -%}
-    {%- if m.role == "user" or (m.role == "system" and loop.index0 > 0) -%}
-        {%- set real = namespace(v=true) -%}
-        {%- if m.get("content_blocks") -%}
-            {%- set real.v = false -%}
-            {%- for b in m.content_blocks if b.type in ["text", "image", "image_url"] -%}{%- set real.v = true -%}{%- endfor -%}
-        {%- endif -%}
-        {%- if real.v -%}{%- set state.last_user = loop.index0 -%}{%- endif -%}
+    {%- set starts_turn = (m.role == "system" and loop.index0 > 0) -%}
+    {%- if m.role == "user" -%}
+        {%- set turn = namespace(found=not m.content_blocks) -%}
+        {%- for b in m.content_blocks or [] -%}
+            {%- if b.type in ["text", "image", "image_url"] -%}{%- set turn.found = true -%}{%- endif -%}
+        {%- endfor -%}
+        {%- set starts_turn = turn.found -%}
     {%- endif -%}
+    {%- if starts_turn -%}{%- set state.last_user = loop.index0 -%}{%- endif -%}
     {%- if m.get("tools") -%}{%- set state.has_tools = true -%}{%- endif -%}
 {%- endfor -%}
 {%- set effective_drop = drop_thinking and not state.has_tools -%}
-{%- set is_thinking = thinking_mode == "thinking" -%}
+{%- set thinking = thinking_mode == "thinking" -%}
 {#- Like encoding.py, thinking mode with drop_thinking silently drops messages of other roles before the last user turn. -#}
-{%- if is_thinking and effective_drop -%}
+{%- if thinking and effective_drop -%}
     {%- set kept = namespace(msgs=[]) -%}
     {%- for m in msgs -%}
         {%- if m.role in ["user", "system", "tool", "latest_reminder", "direct_search_results", "assistant"] or loop.index0 >= state.last_user -%}
@@ -177,14 +202,15 @@
         {%- set msgs = kept.msgs -%}
         {%- set state.last_user = -1 -%}
         {%- for m in msgs -%}
-            {%- if m.role == "user" or (m.role == "system" and loop.index0 > 0) -%}
-                {%- set real = namespace(v=true) -%}
-                {%- if m.get("content_blocks") -%}
-                    {%- set real.v = false -%}
-                    {%- for b in m.content_blocks if b.type in ["text", "image", "image_url"] -%}{%- set real.v = true -%}{%- endfor -%}
-                {%- endif -%}
-                {%- if real.v -%}{%- set state.last_user = loop.index0 -%}{%- endif -%}
+            {%- set starts_turn = (m.role == "system" and loop.index0 > 0) -%}
+            {%- if m.role == "user" -%}
+                {%- set turn = namespace(found=not m.content_blocks) -%}
+                {%- for b in m.content_blocks or [] -%}
+                    {%- if b.type in ["text", "image", "image_url"] -%}{%- set turn.found = true -%}{%- endif -%}
+                {%- endfor -%}
+                {%- set starts_turn = turn.found -%}
             {%- endif -%}
+            {%- if starts_turn -%}{%- set state.last_user = loop.index0 -%}{%- endif -%}
         {%- endfor -%}
     {%- endif -%}
 {%- endif -%}
@@ -194,19 +220,12 @@
 {%- for m in msgs -%}
     {%- set idx = loop.index0 -%}
     {%- set content = m.get("content") -%}
-    {%- if content is iterable and content is not string and content is not mapping -%}
-        {%- set sp = namespace(parts=[]) -%}
-        {%- for b in content -%}
-            {%- if b.type == "text" -%}{%- set sp.parts = sp.parts + [b.text or ""] -%}
-            {%- elif b.type in ["image", "image_url"] -%}{%- set sp.parts = sp.parts + [IMG] -%}
-            {%- endif -%}
-        {%- endfor -%}
-        {%- set content = sp.parts | join("\n\n") -%}
-    {%- endif -%}
+    {%- if m.role != "user" and content is not string and m.get("content_blocks") -%}{%- set content = m.content_blocks -%}{%- endif -%}
+    {%- if content is iterable and content is not string and content is not mapping -%}{%- set content = joined_text(content) -%}{%- endif -%}
 
     {%- if idx == 0 -%}
-        {%- if is_thinking or m.role == "system" -%}{{- "<｜System｜>" -}}{%- endif -%}
-        {%- if is_thinking -%}{{- "Reasoning Effort: " ~ budget ~ " (range 1-100, the higher the value, the more thorough the reasoning)\n\n" -}}{%- endif -%}
+        {%- if thinking or m.role == "system" -%}{{- "<｜System｜>" -}}{%- endif -%}
+        {%- if thinking -%}{{- "Reasoning Effort: " ~ budget ~ " (range 1-100, the higher the value, the more thorough the reasoning)\n\n" -}}{%- endif -%}
     {%- endif -%}
 
     {%- if m.role == "system" -%}
@@ -232,8 +251,8 @@
                     {%- set sub = namespace(parts=[]) -%}
                     {%- for s in tc -%}
                         {%- if s.type == "text" -%}
-                            {%- if IMG in (s.text or "") -%}{{- raise_exception("Text block contains image placeholder " ~ IMG ~ ". Images should be separate content blocks.") -}}{%- endif -%}
-                            {%- set sub.parts = sub.parts + [s.get("text", "")] -%}
+                            {%- if IMG in (s.get("text") or "") -%}{{- raise_exception("Text block contains image placeholder " ~ IMG ~ ". Images should be separate content blocks.") -}}{%- endif -%}
+                            {%- set sub.parts = sub.parts + [s.get("text") or ""] -%}
                         {%- elif s.type in ["image", "image_url"] -%}{%- set sub.parts = sub.parts + [IMG] -%}
                         {%- else -%}{%- set sub.parts = sub.parts + ["[Unsupported " ~ s.type ~ "]"] -%}
                         {%- endif -%}
@@ -248,11 +267,11 @@
         {{- up.parts | join("\n\n") -}}
 
     {%- elif m.role == "latest_reminder" -%}
-        {{- "<｜latest_reminder｜>" ~ (content or "") -}}
+        {{- "<｜latest_reminder｜>" ~ content -}}
 
     {%- elif m.role == "assistant" -%}
         {%- set prev_has_task = idx > 0 and msgs[idx - 1].get("task") is not none -%}
-        {%- if is_thinking and not prev_has_task and (not effective_drop or idx > state.last_user) -%}
+        {%- if thinking and not prev_has_task and (not effective_drop or idx > state.last_user) -%}
             {{- ((m.reasoning_content if m.get("reasoning_content") is not none else m.get("thinking")) or "") ~ "</think>" -}}
         {%- endif -%}
         {{- content or "" -}}
@@ -261,6 +280,9 @@
             {%- for tc in m.tool_calls -%}
                 {%- set fn = tc.function if tc.function is defined else tc -%}
                 {%- set params = namespace(lines=[]) -%}
+                {%- if fn.arguments is string and (fn.arguments.strip().startswith("{") or fn.arguments.strip().startswith('"')) -%}
+                    {{- raise_exception("Tool call arguments must be a dict, not a JSON string") -}}
+                {%- endif -%}
                 {%- set args = fn.arguments if fn.arguments is mapping else {"arguments": fn.arguments} -%}
                 {%- for k, v in args.items() -%}
                     {%- set params.lines = params.lines + ["<" ~ DSML ~ " parameter name=\"" ~ k ~ "\" string=\"" ~ ("true" if v is string else "false") ~ "\">" ~ (v if v is string else v | tojson) ~ "</" ~ DSML ~ " parameter>"] -%}
@@ -282,10 +304,10 @@
         {%- if task is not none -%}
             {%- set task_tokens = {"action": "<｜action｜>", "query": "<｜query｜>", "authority": "<｜authority｜>", "domain": "<｜domain｜>", "title": "<｜title｜>", "read_url": "<｜read_url｜>"} -%}
             {%- if task not in task_tokens -%}{{- raise_exception("Invalid task: '" ~ task ~ "'") -}}{%- endif -%}
-            {%- if task == "action" -%}{{- "<｜Assistant｜>" ~ ("<think>" if is_thinking else "</think>") -}}{%- endif -%}
+            {%- if task == "action" -%}{{- "<｜Assistant｜>" ~ ("<think>" if thinking else "</think>") -}}{%- endif -%}
             {{- task_tokens[task] -}}
         {%- elif (m.role == "user" or (m.role == "system" and idx > 0)) and (add_generation_prompt or not loop.last) -%}
-            {{- "<｜Assistant｜>" ~ ("<think>" if is_thinking and (not effective_drop or idx >= state.last_user) else "</think>") -}}
+            {{- "<｜Assistant｜>" ~ ("<think>" if thinking and (not effective_drop or idx >= state.last_user) else "</think>") -}}
         {%- endif -%}
     {%- endif -%}
 {%- endfor -%}
