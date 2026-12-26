@@ -7,6 +7,7 @@
 #include "plan178.hpp"
 #ifdef OWN_LAB_FF179
 #include "plan179.hpp"
+#include "wave275.hpp"
 #ifdef OWN_LAB_POST181
 #include "plan181.hpp"
 #endif

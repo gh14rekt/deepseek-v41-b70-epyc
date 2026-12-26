@@ -1,0 +1,148 @@
+// Eight cards run the schedule of wave275.hpp. Every pair of accesses to the same memory, one of them a write, must be
+// ordered by the queues, the producer events, the host joins or the flags the cards raise for each other. No use is made
+// of the join of all ranks between two slots, so the order must hold without it.
+#include "wave275.hpp"
+#include <bitset>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <string>
+#include <tuple>
+#include <vector>
+constexpr int cards=8;
+struct Access { int node; bool write; };
+struct World {
+    std::vector<std::vector<int>> out;
+    std::vector<std::string> name;
+    std::map<std::tuple<int,std::string>,std::vector<Access>> mem;          // (card, region) -> accesses
+    int add(std::string n){ out.emplace_back();name.push_back(std::move(n));return int(out.size())-1; }
+    void edge(int a,int b){ if(a>=0 && b>=0)out[a].push_back(b); }
+    void use(int node,int card,const std::string &r,bool w){ mem[{card,r}].push_back({node,w}); }
+};
+enum Break { sound,one_act,one_out,early_push,one_tag };
+struct Card {
+    World &w;int c;Break broken;int n;
+    Card(World &world,int card,Break b,int width):w(world),c(card),broken(b),n(width){}
+    int queue=-1,copy=-1,host=-1;                                          // last node of the compute queue, copy list, host
+    std::map<int,int> raise,waitv;                                         // by exchange number
+    int seq=0;
+    wave275::Count count;
+    std::string act(int s)const{ return broken!=one_act && wave275::act(s)?"engram":"act"; }
+    std::string ob(int s)const{ return broken!=one_out && wave275::out(s,n)?"oa":"ob"; }
+    std::string tag(int s)const{ return "tag"+std::to_string(broken==one_tag?0:wave275::act(s)); }
+    static std::string part(const std::string &r,int k){ return r+"/"+std::to_string(k); }
+    int kernel(const std::string &n){ int k=w.add(n+" c"+std::to_string(c));w.edge(queue,k);w.edge(host,k);queue=k;return k; }
+    void rendezvous(int id,const std::string &n){                           // the flags of one exchange: raise, then wait
+        raise[id]=kernel(n+" raise");waitv[id]=kernel(n+" wait");
+    }
+    void gate(int s){ int k=kernel("gate"+std::to_string(s));w.use(k,c,"gate",true);w.use(k,c,"group"+std::to_string(s&1),true); }
+    void swiglu(int s){ int k=kernel("swiglu"+std::to_string(s));w.use(k,c,"gate",false);w.use(k,c,part(act(s),c),true); }
+    void push(int s,int carried){
+        if(broken==sound)count.push(s,carried);
+        const int id=++seq;
+        int ready=kernel("ready"+std::to_string(s));w.use(ready,c,"source",true);
+        int k=w.add("X3 "+std::to_string(s)+" c"+std::to_string(c));w.edge(copy,k);w.edge(ready,k);w.edge(host,k);
+        w.use(k,c,part(act(s),c),false);
+        if(carried>=0)w.use(k,c,part(ob(carried),c),false);
+        for(int d=0;d<cards;++d)if(d!=c){ w.use(k,d,part(act(s),c),true);if(carried>=0)w.use(k,d,part(ob(carried),c),true); }
+        int t=w.add("tag "+std::to_string(s)+" c"+std::to_string(c));w.edge(k,t);w.use(t,c,"source",false);
+        for(int d=0;d<cards;++d)if(d!=c)w.use(t,d,part(tag(s),c),true);
+        copy=t;current=id;
+    }
+    int current=0;                                                         // the exchange now under way
+    void join(int s){
+        if(broken==sound)count.join(s);
+        int h=w.add("host "+std::to_string(s)+" c"+std::to_string(c));w.edge(copy,h);w.edge(host,h);host=h;
+        rendezvous(current,"fence"+std::to_string(s));
+        int k=kernel("check"+std::to_string(s));for(int d=0;d<cards;++d)if(d!=c)w.use(k,c,part(tag(s),d),false);
+    }
+    void direct(int s){
+        if(broken==sound)count.direct(s);
+        const int id=++seq;
+        int k=kernel("X4 "+std::to_string(s));w.use(k,c,part(ob(s),c),false);
+        for(int d=0;d<cards;++d)if(d!=c)w.use(k,d,part(ob(s),c),true);
+        rendezvous(id,"X4 "+std::to_string(s));
+    }
+    void down(int s){
+        if(broken==sound)count.down(s);
+        int k=kernel("down"+std::to_string(s));w.use(k,c,"group"+std::to_string(s&1),false);
+        for(int d=0;d<cards;++d)w.use(k,c,part(act(s),d),false);
+        w.use(k,c,part(ob(s),c),true);
+    }
+    void post(int s){
+        if(broken==sound)count.post(s);
+        int k=kernel("post"+std::to_string(s));for(int d=0;d<cards;++d)w.use(k,c,part(ob(s),d),false);
+    }
+    // The attention half of the layer: its two exchanges per slot use three of the same regions.
+    void gather(const std::string &r,const std::string &n){
+        const int id=++seq;int k=kernel(n);w.use(k,c,part(r,c),false);
+        for(int d=0;d<cards;++d)if(d!=c)w.use(k,d,part(r,c),true);
+        rendezvous(id,n);
+    }
+    void attention(int s){
+        const std::string a=s&1?"act":"oa";
+        int k=kernel("output a"+std::to_string(s));w.use(k,c,part(a,c),true);
+        gather(a,"X1 "+std::to_string(s));
+        k=kernel("output b"+std::to_string(s));for(int d=0;d<cards;++d)w.use(k,c,part(a,d),false);
+        w.use(k,c,part("ob",c),true);
+        gather("ob","X2 "+std::to_string(s));
+        k=kernel("attention post"+std::to_string(s));for(int d=0;d<cards;++d)w.use(k,c,part("ob",d),false);
+    }
+};
+static int races(Break broken,int n,bool show){
+    World w;std::vector<Card> all;
+    for(int c=0;c<cards;++c)all.push_back(Card(w,c,broken,n));
+    for(int layer=0;layer<2;++layer){
+        for(int s=0;s<n;++s)for(auto &x:all)x.attention(s);
+        for(int s=0;s<n;++s)for(auto &x:all){
+            if(broken==sound)x.count.enter(0,layer+3,s,n);
+            if(broken==early_push && s && s+1<n){                             // the next exchange leaves before this one's flags
+                x.gate(s+1);x.swiglu(s+1);const int was=x.current;x.push(s+1,s-1);const int now=x.current;
+                x.current=was;x.join(s);x.current=now;if(s>=2)x.post(s-2);x.down(s);
+            }else wave275::visit(s,n,x);
+            if(broken==sound)x.count.leave(s);
+        }
+    }
+    for(auto &x:all)x.attention(0);                                         // the first slot of a layer that follows
+    if(broken==sound)for(auto &x:all)x.count.done(2);
+    for(auto &x:all)for(auto &[id,node]:x.waitv)for(auto &y:all)if(&x!=&y)w.edge(y.raise.at(id),node);
+    // Reachability. Nodes were not added in topological order across cards, so sort first.
+    const int nodes=int(w.out.size());std::vector<int> in(nodes),order;
+    for(auto &v:w.out)for(int b:v)++in[b];
+    for(int i=0;i<nodes;++i)if(!in[i])order.push_back(i);
+    for(size_t i=0;i<order.size();++i)for(int b:w.out[order[i]])if(!--in[b])order.push_back(b);
+    if(int(order.size())!=nodes){ std::fprintf(stderr,"the cards wait for each other\n");return -1; }
+    static constexpr int most=8192;if(nodes>most){ std::fprintf(stderr,"%d nodes\n",nodes);std::exit(1); }
+    std::vector<std::bitset<most>> reach(nodes);
+    for(int i=nodes;i--;)for(int b:w.out[order[i]]){ reach[order[i]]|=reach[b];reach[order[i]].set(b); }
+    int bad=0;long pairs=0;
+    for(auto &[where,v]:w.mem)for(size_t i=0;i<v.size();++i)for(size_t j=0;j<i;++j){
+        if((!v[i].write && !v[j].write) || v[i].node==v[j].node)continue;
+        ++pairs;
+        if(!reach[v[i].node][v[j].node] && !reach[v[j].node][v[i].node]){
+            if(show && bad<6)std::fprintf(stderr,"  race on %s of card %d: %s, %s\n",std::get<1>(where).c_str(),std::get<0>(where),w.name[v[j].node].c_str(),w.name[v[i].node].c_str());
+            ++bad;
+        }
+    }
+    if(show)std::printf("%d slots: %d steps, %ld pairs, %d races\n",n,nodes,pairs,bad);
+    return bad;
+}
+template<class F> static bool refuses(F f){ try{ f(); }catch(const std::runtime_error&){ return true; } return false; }
+int main(){
+    for(int n=2;n<=wave275::most;++n)if(races(sound,n,true)){ std::fprintf(stderr,"FAIL\n");return 1; }
+    // The search must see the faults it is there for.
+    for(Break b:{one_act,one_out,early_push,one_tag}){
+        const int r=races(b,16,false);
+        std::printf("broken variant %d: %d races\n",int(b),r);
+        if(r<=0){ std::fprintf(stderr,"FAIL not noticed\n");return 1; }
+    }
+    wave275::Count c;
+    const bool ok=refuses([&]{ auto x=c;x.enter(0,3,1,16); }) && refuses([&]{ auto x=c;x.enter(0,3,0,1); }) &&
+        refuses([&]{ auto x=c;x.enter(0,3,0,16);x.join(0); }) && refuses([&]{ auto x=c;x.done(1); }) &&
+        refuses([&]{ auto x=c;x.enter(0,3,0,16);x.push(0,-1);x.push(1,-1); }) &&
+        refuses([&]{ auto x=c;x.enter(0,3,0,16);x.push(0,-1);x.join(0);x.push(1,0); }) &&
+        refuses([&]{ auto x=c;x.enter(0,3,0,16);x.push(0,-1);x.down(0); });
+    static_assert(wave275::out(15,16)==0 && wave275::out(1,2)==0 && wave275::saved(16)==14 && wave275::saved(2)==0);
+    if(!ok){ std::fprintf(stderr,"FAIL order\n");return 1; }
+    std::puts("wave275 PASS");
+}

@@ -5501,6 +5501,10 @@ void tpm_card_step(int c) {
                         throw std::runtime_error("173 half retirement");
                 }else
 #endif
+#ifdef OWN_LAB_WAVE275
+                if(live275())visit275(c,L);
+                else
+#endif
                 tpm_layer(L,c,range36.pass==1 ?
                     PX_P0A|PX_P0B|PX_P1|PX_P1B|PX_P2A|PX_P2B|PX_P3A :
                     PX_P3B|PX_P4|PX_P5);

@@ -28,6 +28,9 @@ bool early179() const{return request115==1080 || request115==1050;}
 #endif
 bool live179() const {
 #ifdef OWN_LAB_CAP183
+#ifdef OWN_LAB_WAVE275
+    if(use275())return false;                // the same layers in the newer order
+#endif
     return use179() && active36 && width171()==16 && range36.pass==2 && ff179::resident(range36.begin);
 #else
     return use179() && active36 && range36.pass==2 && ff179::resident(range36.begin);
@@ -86,9 +89,17 @@ void proof179(int c,int l,int s,const act_t *ob){
     // Full reference runs L3..14 in its prefix (pass zero). The
     // selected schedule reaches those same layers on union pass two.
     const int expected=request115==1070 && l<15?0:2;
+#ifdef OWN_LAB_WAVE275
+    const bool wave=live275();
+    const unsigned at=wave?ob275(s):xobM;
+#else
+    constexpr bool wave=false;
+    const unsigned at=xobM;
+#endif
     if(range36.pass!=expected || (expected==0 && range36.begin!=0) ||
-       s<0 || s>=16 || mt_n!=256 || ob!=xarena[c]+xobM ||
-       s!=range36.slot-((live179() && ff179::leave(s))?1:0))
+       s<0 || s>=16 || mt_n!=256 || ob!=xarena[c]+at ||
+       (wave ? s>range36.slot || s<range36.slot-2 :
+               s!=range36.slot-((live179() && ff179::leave(s))?1:0)))
         throw std::runtime_error("179 proof binding");
     auto &dst=ref179[x1_173::layer_index(l)*16+s];
     std::vector<uint32_t> data(256*5120);
@@ -223,6 +234,10 @@ void delay179(int c,int l,const Scratch &b,float *mix,const std::string &p){
 void finish179(){
     for(int c=0;c<8;++c){
         auto &v=out179[c];
+#ifdef OWN_LAB_WAVE275
+        finish275(c);
+        if(use275()){ v=Local179{}; continue; }
+#endif
 #ifdef OWN_LAB_CAP183
         v.t.done(use179()?completed184()*15:0);
 #else

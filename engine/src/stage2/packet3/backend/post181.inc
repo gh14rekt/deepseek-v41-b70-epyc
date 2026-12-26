@@ -23,7 +23,11 @@ bool trial181(int l)const{
 void ready181(int c,int l,int s,int phase)const{
     if(!on176() || !active146() || !split168() || first36()!=2 || !skip_head ||
        !span98.limit || borrowed95.limit || !o.resident60 || !un37[c].bound ||
-       s<0 || s>=16 || (s!=range36.slot && !(phase==2 && live179() && s+1==range36.slot)) ||
+       s<0 || s>=16 || (s!=range36.slot && !(phase==2 && live179() && s+1==range36.slot)
+#ifdef OWN_LAB_WAVE275
+        && !(phase==2 && live275() && s<range36.slot && s+2>=range36.slot)
+#endif
+       ) ||
        !un37[c].pool[0] || !un37[c].pool[1] || !un37[c].pool[2] ||
        range36.pass!=phase || range36.begin!=l || range36.end!=l+1 ||
        sizeof(act_t)!=4 || g.h!=5120 || !mt_small || !post_pre_ok() ||

@@ -90,6 +90,7 @@ unsigned span120=0;
 #include "ff179.inc"
 #ifdef OWN_LAB_POST181
 #include "post181.inc"
+#include "wave275.inc"
 #endif
 #endif
 #endif
