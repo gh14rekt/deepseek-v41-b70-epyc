@@ -8,9 +8,19 @@ Measure time from request submission to first token, including time queued. For 
 
 On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 s solo and 18.078 s beside a decoder. In the mixed case the other stream's p95 gap was 0.670 s and its largest gap was 1.008 s. The [profile 250 results](evidence/live250/README.md) include controls, a growth test beyond 256K and measurement limitations.
 
+## Release 269
+
+Releases count the whole package, profiles describe the engine settings. Release 269 still runs profile 262. It adds one change to release 268:
+
+- **Two faster kernels for dense rows.** Projections in Q8_0 that run as a launch of their own use the kernels in [dense269.hpp](../engine/src/stage2/packet3/kernels/dense269.hpp): one for launches of 17 to 256 tokens, one for launches of 4 to 8 tokens on matrices of 5,120 or 8,192 columns. They return the same bits as the old forms. Those stay in place for other shapes and for rows that share a launch with other work.
+
+With old and new kernels in one build, the first token of a fresh 29K prompt came 6.7% sooner, after an addition of 3.9K tokens 7.6% sooner, and writing was 1.8% faster. [Measurements](evidence/live269/README.md).
+
+`-DOWN_LAB_SHADOW269=1` makes a lab build that runs the old form too and stops at the first different output word.
+
 ## Release 268
 
-Releases count the whole package, profiles describe the engine settings. Release 268 still runs profile 262. It adds one change to release 267:
+Release 268 still runs profile 262. It adds one change to release 267:
 
 - **A faster kernel for small groups of experts.** Writing and additions to a conversation compute their experts with an [ESIMD kernel](../engine/src/stage2/packet3/kernels/routed268.hpp). It returns the same bits as the old one, which stays in place for shapes the new one does not cover. Fresh prompts mostly use the XMX kernel and do not change.
 

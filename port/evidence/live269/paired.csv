@@ -1,0 +1,17 @@
+pair,kernel,request,prompt_tokens,reused_tokens,first_token_s,answer_tokens,writing_tok_s,answer_group
+0,old,fresh,29048,0,24.539,16,41.4,1
+0,old,addition,32951,29063,6.16,200,81.6,2
+0,new,fresh,29048,0,21.221,16,43.1,1
+0,new,addition,32951,29063,5.48,200,84.7,2
+1,new,fresh,29048,0,22.414,16,57.7,3
+1,new,addition,32951,29063,5.676,200,101.1,4
+1,old,fresh,29048,0,22.701,16,60.2,3
+1,old,addition,32951,29063,5.938,200,100.3,4
+2,old,fresh,29049,0,24.22,16,74.3,5
+2,old,addition,32952,29064,6.092,200,97.6,6
+2,new,fresh,29049,0,21.245,16,74.6,5
+2,new,addition,32952,29064,5.448,200,99.7,6
+3,new,fresh,29048,0,22.828,16,78.1,5
+3,new,addition,32951,29063,5.687,200,105.5,7
+3,old,fresh,29048,0,22.767,16,80.6,5
+3,old,addition,32951,29063,5.955,200,105.0,7

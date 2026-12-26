@@ -4,7 +4,9 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 
 ## The live worker today
 
-**Release 268** is the engine that serves our users. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. The last three releases made it faster without changing an answer: 266 reads fresh prompts about 16 to 17% faster than 263, 267 answers sooner after a short addition to a long conversation, and 268 writes about 16% faster.
+**Release 269** is the engine that serves our users. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. The last four releases made it faster without changing an answer: 266 reads fresh prompts about 16 to 17% faster than 263, 267 answers sooner after a short addition to a long conversation, 268 writes about 16% faster, and 269 reads about 7% faster.
+
+The table ends at release 268. For 269 there is a direct comparison of old and new kernels in one build, listed below it.
 
 | Workload | Release 263 | Release 266 | Release 267 | Release 268 |
 |---|---:|---:|---:|---:|
@@ -17,6 +19,10 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 | Writing, 23 answers of 300 or more tokens | 78.8 tok/s | 79.7 tok/s | 79.8 tok/s | **92.6 tok/s** |
 
 These are single runs through the HTTP adapter on one machine, one request at a time. Reading speed is the number of new tokens divided by the time to the first token. All 47 requests of the comparison gave the same answers on all four releases. Fresh prompts vary by several percent between runs. When 267's kernel and 268's took turns in one build, reading a fresh prompt took the same time with both.
+
+**What 269 changed**
+
+- **Faster kernels for dense projections.** A second automated search found one kernel for reading and one for writing. Both return the same bits as before. In four paired turns with the same texts, fresh prompts of 29K tokens reached the first token 6.7% sooner on average, additions of 3.9K tokens 7.6% sooner, and writing went from 96.1 to 97.8 tok/s.
 
 **What 268 changed**
 
@@ -33,9 +39,9 @@ These are single runs through the HTTP adapter on one machine, one request at a 
 - **Safer conversation shelf.** A request that is refused or cancelled while it waits leaves every stored conversation where it was.
 - **min-p sampling**, next to temperature and top-p.
 
-**Not measured again for 268:** additions while another client is being served. The lead-in tile of 267 runs only when the request has the cards to itself.
+**Not measured again for 268 and 269:** additions while another client is being served. The lead-in tile of 267 runs only when the request has the cards to itself.
 
-Measurements and their limits: [release 268](port/evidence/live268/README.md), [release 267](port/evidence/live267/README.md), [release 266](port/evidence/live266/README.md).
+Measurements and their limits: [release 269](port/evidence/live269/README.md), [release 268](port/evidence/live268/README.md), [release 267](port/evidence/live267/README.md), [release 266](port/evidence/live266/README.md).
 
 ## Continuing a conversation
 
