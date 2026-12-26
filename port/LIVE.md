@@ -8,9 +8,19 @@ Measure time from request submission to first token, including time queued. For 
 
 On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 s solo and 18.078 s beside a decoder. In the mixed case the other stream's p95 gap was 0.670 s and its largest gap was 1.008 s. The [profile 250 results](evidence/live250/README.md) include controls, a growth test beyond 256K and measurement limitations.
 
+## Release 268
+
+Releases count the whole package, profiles describe the engine settings. Release 268 still runs profile 262. It adds one change to release 267:
+
+- **A faster kernel for small groups of experts.** Writing and additions to a conversation compute their experts with an [ESIMD kernel](../engine/src/stage2/packet3/kernels/routed268.hpp). It returns the same bits as the old one, which stays in place for shapes the new one does not cover. Fresh prompts mostly use the XMX kernel and do not change.
+
+With both kernels in one build, writing rose from 81.5 to 96.1 tok/s and the first token after an addition of 3.9K tokens came after 6.03 s instead of 7.74 s. [Measurements](evidence/live268/README.md).
+
+`-DOWN_LAB_SHADOW268=1` makes a lab build that runs the old kernel too and stops at the first different output word. It needs about an hour to start.
+
 ## Release 267
 
-Releases count the whole package, profiles describe the engine settings. Release 267 still runs profile 262. It adds one change to release 266:
+Release 267 still runs profile 262. It adds one change to release 266:
 
 - **One tile for the lead-in.** Native tiles start at multiples of 128 rows. An append rarely does, and its first rows used to go through the verifier eight at a time. From the first multiple of eight a [single tile](../engine/src/stage2/packet3/backend/extend195.inc) now covers them. It always runs all 40 layers and leaves the same logits, KV rows and draft state.
 
