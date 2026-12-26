@@ -8,6 +8,16 @@ Measure time from request submission to first token, including time queued. For 
 
 On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 s solo and 18.078 s beside a decoder. In the mixed case the other stream's p95 gap was 0.670 s and its largest gap was 1.008 s. The [profile 250 results](evidence/live250/README.md) include controls, a growth test beyond 256K and measurement limitations.
 
+## Release 273
+
+Release 273 still runs profile 262. It adds to release 272:
+
+- **`OWN_CARDS`, the card of every tile.** The driver lists cards by PCI address, so a card in another slot renumbers the tiles. The [pairwise copy order](../engine/src/stage2/packet3/backend/order265.hpp) expects tiles 0 and 1, 3 and 4, and 5 and 6 to share an adapter or root port. Set `OWN_CARDS` to the eight PCI bus numbers in tile order, in hexadecimal and separated by spaces. The engine refuses a missing, repeated or extra card. Without the variable it keeps the driver's order. After any change to the slots, read the `tile N -> card` lines in the worker log. The code is [cards273.hpp](../engine/src/stage2/packet3/backend/cards273.hpp).
+- **A faster start of a block.** One launch computes the embeddings of 256 tokens, and a small crew of host threads copies the Engram rows.
+- **Tool calls read by their grammar.** The [adapter](live86/server.py) used to end a text argument at the first closing tag inside it. Now a value ends where the rest of the answer still reads as a tool-call block. A block that was cut off returns no call. [Tests](live86/test_calls273.py).
+
+On long prompts the first token came 17 to 18% sooner than on release 272. [Measurements](evidence/live273/README.md).
+
 ## Release 272
 
 Release 272 still runs profile 262. It adds one change to release 271:

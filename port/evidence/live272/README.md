@@ -45,7 +45,9 @@ After the comparison, the adapter with two of the cards moved from slot 5 to slo
 | First token after adding 3.9K tokens | 5.37 s | 5.27 s |
 | Writing, 14 answers | 120.8 tok/s | 121.6 tok/s |
 
-Short prompts were 3 to 5% faster and small additions about 2%, in one start each. The change of 272 does not touch such short prompts, so the older reading is a fair comparison. Long prompts did not gain, so the shared root was not what limited them.
+Short prompts were 3 to 5% faster and small additions about 2%, in one start each. The change of 272 does not touch such short prompts, so the older reading is a fair comparison. Long prompts did not gain.
+
+**Correction, release 273:** the "After" column was measured with a fault. The move changed the numbers of five tiles, and the copy order between cards no longer fitted the slots. [Release 273](../live273/README.md) fixes this, and long prompts then gain 17 to 18%.
 
 ## Checks
 
