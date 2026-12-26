@@ -204,19 +204,34 @@ SPACED = Grammar(r"\s*", r"\s*")
 
 def cut_tag(text, i):
     """Whether the text ends at i, or inside the tag that starts there (or in the one after a closed invoke)."""
-    rest = text[i:].lstrip().removeprefix(INVOKE_CLOSE).lstrip()
-    return ">" not in rest and (CALLS_CLOSE.startswith(rest[:3]) or rest[:2] == ("<" + DSML)[:2])
+    i = RE_SPACE.match(text, i).end()
+    if text.startswith(INVOKE_CLOSE, i):
+        i = RE_SPACE.match(text, i + len(INVOKE_CLOSE)).end()
+    return text.find(">", i) < 0 and (CALLS_CLOSE.startswith(text[i:i + 3]) or text.startswith("<" + DSML[0], i))
 
 
 def scan_calls(text, i, cut=False, g=WRITTEN):
     """The calls block at i, read in the order it was written: [(name, [(key, is string, value)])].
     A value is written as it is, so it may hold any tag, even a whole calls block. Of the readings that follow the
     grammar the one with the shortest values that uses the whole text wins, else the first complete one, unless the
-    answer was cut off. None: the text ends inside the block. ValueError: not this grammar."""
+    answer was cut off. None: the text ends inside the block. ValueError: not this grammar.
+    Values stay positions until a reading is chosen: a batch of n parameters has about n * n possible values."""
     start, first, odd, dead = i, None, False, set()
-    todo = [(i + len(CALLS_TAG), None, ())]     # position, name of the open call, what was read (a linked list)
+    todo = [(i + len(CALLS_TAG), None, (), None)]   # position, open call, what was read (a linked list), open value
     while todo:
-        i, name, read = todo.pop()
+        i, name, read, value = todo.pop()
+        if value:                               # the next closer this value may end at; the later ones wait below it
+            j = text.find(PARAM_CLOSE, i)
+            while j >= 0:
+                k = j + len(PARAM_CLOSE)
+                if g.param.match(text, k) or g.invoke_end.match(text, k):
+                    todo.append((k, name, read, value))
+                    key, is_str, at = value
+                    todo.append((k, name, (read, key, (is_str, at, j)), None))
+                    break
+                odd |= not cut_tag(text, k)
+                j = text.find(PARAM_CLOSE, k)
+            continue
         if (i, name is None) in dead:
             continue
         dead.add((i, name is None))
@@ -225,31 +240,23 @@ def scan_calls(text, i, cut=False, g=WRITTEN):
             m = g.invoke.match(text, i)
             if e:
                 if RE_SPACE.match(text, e.end()).end() == len(text):
-                    return unlink(read)
+                    return unlink(text, read)
                 first = first or (read,)
             elif m:
-                todo.append((m.end(), m.group(1), (read, m.group(1), None)))
+                todo.append((m.end(), m.group(1), (read, m.group(1), None), None))
             else:
                 odd |= not cut_tag(text, i)
             continue
         e = g.invoke_end.match(text, i)
         p = g.param.match(text, i)
         if e:
-            todo.append((e.end(), None, read))
+            todo.append((e.end(), None, read, None))
         elif p:
-            ends, j = [], text.find(PARAM_CLOSE, p.end())
-            while j >= 0:
-                k = j + len(PARAM_CLOSE)
-                if g.param.match(text, k) or g.invoke_end.match(text, k):
-                    ends.append((k, name, (read, p.group(1), (p.group(2) == "true", text[p.end():j]))))
-                elif not cut_tag(text, k):
-                    odd = True
-                j = text.find(PARAM_CLOSE, k)
-            todo += reversed(ends)              # the nearest closer is tried first
+            todo.append((p.end(), name, read, (p.group(1), p.group(2) == "true", p.end())))
         else:
             odd |= not cut_tag(text, i)
     if first and not cut:
-        return unlink(first[0])
+        return unlink(text, first[0])
     if odd and g is WRITTEN:
         return scan_calls(text, start, cut, SPACED)
     if odd and not first:
@@ -257,7 +264,7 @@ def scan_calls(text, i, cut=False, g=WRITTEN):
     return None
 
 
-def unlink(read):
+def unlink(text, read):
     flat, out = [], []
     while len(read) == 3:
         flat.append(read[1:])
@@ -266,7 +273,8 @@ def unlink(read):
         if value is None:
             out.append((key, []))
         else:
-            out[-1][1].append((key, *value))
+            is_str, a, b = value
+            out[-1][1].append((key, is_str, text[a:b]))
     return out
 
 
@@ -1197,7 +1205,9 @@ class Answer:
         self.reasoning += tail_r
         if self.stop_hit is None:
             self.content += self.ctext.flush()
-        content, calls, closed = split_tool_calls(self.content, end == "length") if self.tools else (self.content, [], True)
+        content, calls, closed = split_tool_calls(self.content, end != "stop") if self.tools else (self.content, [], True)
+        if self.stop_hit is not None or end == "cancelled":
+            calls = []      # the text ends where the caller's stop string was, maybe inside a value that holds a whole block
         raw = TOK.bytes_of([t for t in gen if t != self.eos]).decode("utf-8", "replace")
         if thinking:
             j = raw.find("</think>")

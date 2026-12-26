@@ -1,6 +1,7 @@
 """CPU checks for the tool-call parser: values that contain the block's own tags. No model or server needed."""
 import json
 import random
+import tracemalloc
 import unittest
 from types import SimpleNamespace
 
@@ -101,6 +102,37 @@ class Calls(unittest.TestCase):
                 answer.take(gen[i:i + step])
             done = answer.finish(gen, "length", False)
             self.assertEqual(("length", []), (done["kind"], done["calls"]))
+
+    def test_stop_string(self):
+        """A caller's stop string ends the text, not the model: no call, wherever the string stands."""
+        server.TOK = SimpleNamespace(encode=list, bytes_of=bytes, pieces=[bytes([b]) for b in range(256)])
+        inner = write([("inner", {"q": "v"})])
+        whole = write([("write", {"text": "before " + inner + "STOP after"})])      # stops right behind the inner block
+        for text in (whole, whole.replace("STOP", "żółw STOP"), write([("a", {"x": "one STOP two"})]), write([("a", {"x": "1"})]) + "STOP"):
+            gen = list(("Text." + text).encode())
+            for step in (1, 7, len(gen)):
+                for end in ("cancelled", "stop", "length"):
+                    answer, used = server.Answer(False, True, ["STOP"], -1), 0
+                    while answer.stop_hit is None:
+                        answer.take(gen[used:used + step])
+                        used += step
+                    done = answer.finish(gen[:used], end, False)
+                    self.assertEqual(("stop_sequence", [], "Text."), (done["kind"], done["calls"], done["content"]))
+            answer = server.Answer(False, True, ["absent"], -1)
+            answer.take(gen)
+            self.assertEqual(1, len(answer.finish(gen, "stop", False)["calls"]))
+
+    def test_large_batch(self):
+        """Hundreds of plain calls in one answer: memory follows the answer's size."""
+        calls = [("read", {"path": "example_%d.txt" % i, "offset": i}) for i in range(400)]
+        text = write(calls)
+        for cut in (False, True):
+            tracemalloc.start()
+            got = server.split_tool_calls(text if not cut else text[:-30], cut)
+            peak = tracemalloc.get_traced_memory()[1]
+            tracemalloc.stop()
+            self.assertEqual(0 if cut else 400, len(got[1]))
+            self.assertLess(peak, 4 << 20)
 
     def test_loose(self):
         text = write([("a", {"x": "1"})]).replace("</" + D + " invoke>", "note</" + D + " invoke>")
