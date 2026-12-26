@@ -861,7 +861,7 @@ void mx_rows(int c, const ops41draft::RoutedMXFP4 &k, const uint8_t *w, const fl
     auto submit_grouped = [&](auto gk, unsigned tile) {
         gk.nexp=k.nexp; gk.hot=k.hot; gk.cold=k.cold; gk.retained86=k.retained86;
         gk.map=ids==original ? nullptr : ids;
-        launch_rows<0>(c,size_t(k.nsl)*k.rows/tile,1024,gk,w,x,static_cast<const uint32_t *>(egrp[c]),y);
+        launch_routed(c,gk,tile,k.nsl,w,x,static_cast<const uint32_t *>(egrp[c]),y);
     };
     if (o.q4_dpas42 && active36 && (!down || o.down85)) {
         project42(c,run,egrp[c],down,w,x,ids==original?nullptr:ids,y,k.cold,k.hot,k.nexp);

@@ -331,7 +331,7 @@ void projection37(int c,int L,int slot,unsigned k,const float *x,float *out,bool
     if (o.q4_dpas42 && (!down || o.down85))
         project42(c,run,(o.pipe48 && (slot&1)) ? z.odd : egrp[c],down,u.hot[k],x,gk.map,out,gk.cold,gk.hot,gk.nexp);
     else
-        launch_rows<0>(c,1536u*gk.rows/2,1024,gk,u.hot[k],x,static_cast<const uint32_t *>(
+        launch_routed(c,gk,2,1536u,u.hot[k],x,static_cast<const uint32_t *>(
             o.pipe48 && (slot&1) ? z.odd : egrp[c]),out);
     ++run.calls;
     ++stats[c].grouped_calls;

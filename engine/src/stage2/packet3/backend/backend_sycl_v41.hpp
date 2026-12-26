@@ -81,6 +81,7 @@
 #include "stage2/packet3/kernels/sycl_v41_qboff.hpp" // query-b rows of the 16-head cards from their neighbours (qb-off-1)
 #include "stage2/packet3/kernels/sycl_v41_draft.hpp"
 #include "stage2/packet3/kernels/routed_mxfp4g_v2.hpp"
+#include "stage2/packet3/kernels/routed268.hpp" // the same outputs from an ESIMD kernel
 #ifdef OWN_LAB_PROFILE141
 #include "stage2/packet3/kernels/routed_mxfp4g_140.hpp"
 #endif
@@ -2564,6 +2565,28 @@ private:
         });
         if (o.trace48 && pipe48[tile].sample) pipe48[tile].samples.push_back(e);
         kev(tile, kname<K>(), e);
+    }
+    // Grouped MXFP4 experts. The ESIMD kernel where it fits, else the sub-group kernel k with its tile height; same bits either way.
+    template <typename K>
+    void launch_routed(int tile, const K &k, unsigned height, unsigned slots, const uint8_t *w, const float *x, const uint32_t *grp, float *y) {
+        if (xt[tile].on || !routed268::fits(k, slots)) return launch_rows<0>(tile, size_t(slots) * k.rows / height, 1024, k, w, x, grp, y);
+        auto e = routed268::launch(qs[tile], k, slots, w, x, grp, y);
+        if (o.trace48 && pipe48[tile].sample) pipe48[tile].samples.push_back(e);
+        kev(tile, kname<routed268::Kernel>(), e);
+#ifdef OWN_LAB_SHADOW268
+        // Lab only: the old kernel into a buffer of its own, every word compared, the first difference ends the run.
+        static struct alignas(64) { float *y = nullptr; uint64_t *bad = nullptr, runs = 0, words = 0; } shadow[TILES];
+        auto &s = shadow[tile];
+        const size_t n = size_t(slots) * k.rows;
+        if (!s.y) { s.y = sycl::malloc_device<float>(1536u * 640u, qs[tile]); s.bad = sycl::malloc_shared<uint64_t>(1, qs[tile]); *s.bad = 0; }
+        if (!s.y || !s.bad || n > 1536u * 640u) throw std::runtime_error("shadow268 buffer");
+        launch_rows<0>(tile, n / height, 1024, k, w, x, grp, s.y);
+        auto *a = reinterpret_cast<const uint32_t *>(y), *b = reinterpret_cast<const uint32_t *>(s.y);
+        qs[tile].parallel_for(sycl::range<1>(n), sycl::reduction(s.bad, sycl::plus<uint64_t>()), [=](sycl::id<1> i, auto &sum) { sum.combine(uint64_t(a[i] != b[i])); }).wait_and_throw();
+        ++s.runs; s.words += n;
+        if (*s.bad) { std::fprintf(stderr, "shadow268 card=%d slots=%u rows=%u DIFFERENT words=%zu\n", tile, slots, k.rows, size_t(*s.bad)); throw std::runtime_error("shadow268"); }
+        if (s.runs % 2000 == 0) std::fprintf(stderr, "shadow268 card=%d runs=%zu words=%zu equal=1\n", tile, size_t(s.runs), size_t(s.words));
+#endif
     }
 #ifndef OWN41_ACT_BF16
     // dense Q8_0 over packed rows; xn > 0 = grouped (row r reads x + (r / xn) * cols)
