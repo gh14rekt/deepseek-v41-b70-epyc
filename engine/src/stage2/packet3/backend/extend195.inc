@@ -93,6 +93,12 @@ bool grouped245(unsigned rows) const {
            !mt_heads && valid195(rows);
 }
 #endif
+// The rest of a fresh prompt after its last whole block of 256: at most two launches of up to 128 rows. Its experts are
+// grouped like those of a tile. Every slot keeps its own sum in the same order, so any number of rows will do.
+bool grouped272(unsigned rows) const {
+    return span98.limit && !lane195.limit && !borrowed95.limit && partial170 && !active36 && !mt_heads &&
+           rows>=3 && rows<=128;
+}
 void extend195(unsigned owner,unsigned cap,unsigned at,const std::vector<int> &input,
                const std::vector<int32_t> &map
 #ifdef OWN_LAB_CONE235

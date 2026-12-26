@@ -901,6 +901,7 @@ void mx_rows(int c, const ops41draft::RoutedMXFP4 &k, const uint8_t *w, const fl
 #ifdef OWN_LAB_RAGGED245
         || (k.nsl%6==0 && grouped245(k.nsl/6))
 #endif
+        || (k.nsl%6==0 && grouped272(k.nsl/6))
 #endif
     )) {
         submit_grouped(q4group::RoutedMXFP4G2<8,true,2>{k.rows,k.cols,k.spt,k.xtok,k.per_slot_x},2);

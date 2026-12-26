@@ -4438,6 +4438,7 @@ void tpm_layer(int L, int c, unsigned seg = PX_ALL) {
 #ifdef OWN_LAB_RAGGED245
         || grouped245(unsigned(M))
 #endif
+        || grouped272(unsigned(M))
 #endif
        )) || (o.q4_groups==2 && mt_heads && (M>=3
 #ifdef OWN_LAB_PROFILE141
