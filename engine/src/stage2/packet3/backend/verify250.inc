@@ -77,7 +77,7 @@ bool switch250(int c,const ops41sycl::DenseRowsM<DK,16>& d){
         using K=DenseRowsWS<WsQ8<cols>,T,R,X,0,PF>;
         if(mt%T || width%R || d.k.xn%R)throw std::runtime_error("250 tile extent");
         const K k{{d.k.rows,d.k.xn},d.w,d.x,d.xs,d.y,d.ys,mt,mt/T};
-        launch_rows<0>(c,k.n(),0,RowsP<K>{k});
+        launch_dense(c,k);
     };
     if constexpr(g==0) {
         if(mt==2)ws.template operator()<1,1,1>();

@@ -4393,6 +4393,15 @@ template <typename A> struct RopeRows {
         rw[2 * i + 1] = A::wr(re * s + im * c);
     }
 };
+// chunks of 32 columns per row of a DenseRows* form over Q8_0 rows; 0: another weight format
+template <typename T> inline constexpr unsigned q8_chunks_v = 0;
+template <unsigned C, typename A> inline constexpr unsigned q8_chunks_v<GemvQ8P<C, A>> = C;
+template <unsigned C> inline constexpr unsigned q8_chunks_v<WsQ8<C>> = C;
+template <typename D, unsigned M, unsigned G> inline constexpr unsigned q8_chunks_v<DenseRowsM<D, M, G>> = q8_chunks_v<D>;
+template <typename D, unsigned G> inline constexpr unsigned q8_chunks_v<DenseRowsG<D, G>> = q8_chunks_v<D>;
+template <typename D, unsigned G, unsigned R> inline constexpr unsigned q8_chunks_v<DenseRowsGR<D, G, R>> = q8_chunks_v<D>;
+template <typename W, unsigned T, unsigned R, unsigned X, unsigned L, unsigned P> inline constexpr unsigned q8_chunks_v<DenseRowsWS<W, T, R, X, L, P>> = q8_chunks_v<W>;
+template <typename W, unsigned T, unsigned R, unsigned X, unsigned L, unsigned P> inline constexpr unsigned q8_chunks_v<DenseRowsWSC<W, T, R, X, L, P>> = q8_chunks_v<W>;
 // rows of R, one per sub-group (16 per 512-item work-group), in launch order
 template <typename R> struct RowsP {
     R rows;

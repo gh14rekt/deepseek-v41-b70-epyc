@@ -194,8 +194,10 @@ struct Kernel {
 };
 
 // What the kernel was checked for. Everything else stays on RoutedMXFP4G2.
+template <typename K> constexpr bool groups_of_eight = false; // the group table this kernel reads
+template <bool B, unsigned T> constexpr bool groups_of_eight<q4group::RoutedMXFP4G2<MT, B, T>> = true;
 template <typename K> inline bool fits(const K &k, unsigned slots) {
-    return slots && slots <= G::MAXU && k.rows && k.rows % R == 0 && k.cols && k.cols % 256 == 0 && k.spt == 6 &&
+    return groups_of_eight<K> && slots && slots <= G::MAXU && k.rows && k.rows % R == 0 && k.cols && k.cols % 256 == 0 && k.spt == 6 &&
            k.xtok == (k.per_slot_x ? 7 * k.cols : k.cols);
 }
 template <typename K>

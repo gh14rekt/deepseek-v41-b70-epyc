@@ -995,11 +995,11 @@ void dense_m(int c, DK dk, const void *w, const act_t *x, size_t xs, act_t *y, s
                     if constexpr(qb) {
                         auto k=d;
                         k.cg=4;
-                        return launch_rows<0>(c,k.n(),0,ops41sycl::RowsP<D>{k});
+                        return launch_dense(c,k);
                     } else {
                         using K=ops41sycl::DenseRowsWSC<ops41sycl::WsQ8<256>,16,2,2,0>;
                         const K k{d.k,d.w,d.x,d.xs,d.y,d.ys,mt,mt/16,2};
-                        return launch_rows<0>(c,k.n(),0,ops41sycl::RowsP<K>{k});
+                        return launch_dense(c,k);
                     }
                 }
             }
@@ -1019,12 +1019,12 @@ void dense_m(int c, DK dk, const void *w, const act_t *x, size_t xs, act_t *y, s
 #endif
                     using K = ops41sycl::DenseRowsWSC<ops41sycl::WsQ8<192>,8,2,2,1>;
                     const K k{{d.k.rows,0},static_cast<const uint8_t *>(w),x,xs,y,ys,mt,mt/8,32/8};
-                    return launch_rows<0>(c,k.n(),0,ops41sycl::RowsP<K>{k});
+                    return launch_dense(c,k);
                 }
             }
         }
 #endif
-        if constexpr (std::is_same_v<RD, ops41sycl::NoRows>) launch_rows<0>(c, d.n(), 0, ops41sycl::RowsP<D>{d});
+        if constexpr (std::is_same_v<RD, ops41sycl::NoRows>) launch_dense(c, d);
         else if constexpr (ops41sycl::is_qbm_heavy_v<RD>) qbm_heavy_launch(c, rider, d); // OWN_QB_OFF_M (qb-off-2)
         else if (!ck2_dots<DK>(c, rider, d)) { // (OWN_CK2 bit 2: the router's dot rows as work-groups)
             const ops41sycl::RowsPair<RD, D> rp{rider, d};

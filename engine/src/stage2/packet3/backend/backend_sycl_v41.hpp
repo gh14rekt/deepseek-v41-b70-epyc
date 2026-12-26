@@ -82,6 +82,7 @@
 #include "stage2/packet3/kernels/sycl_v41_draft.hpp"
 #include "stage2/packet3/kernels/routed_mxfp4g_v2.hpp"
 #include "stage2/packet3/kernels/routed268.hpp" // the same outputs from an ESIMD kernel
+#include "stage2/packet3/kernels/dense269.hpp" // dense Q8_0 rows of several tokens, the same outputs in less time
 #ifdef OWN_LAB_PROFILE141
 #include "stage2/packet3/kernels/routed_mxfp4g_140.hpp"
 #endif
@@ -2578,7 +2579,7 @@ private:
         static struct alignas(64) { float *y = nullptr; uint64_t *bad = nullptr, runs = 0, words = 0; } shadow[TILES];
         auto &s = shadow[tile];
         const size_t n = size_t(slots) * k.rows;
-        if (!s.y) { s.y = sycl::malloc_device<float>(1536u * 640u, qs[tile]); s.bad = sycl::malloc_shared<uint64_t>(1, qs[tile]); *s.bad = 0; }
+        if (!s.y) { s.y = sycl::malloc_device<float>(1536u * 640u, qs[tile]); s.bad = sycl::malloc_shared<uint64_t>(1, qs[tile]); if (s.bad) *s.bad = 0; }
         if (!s.y || !s.bad || n > 1536u * 640u) throw std::runtime_error("shadow268 buffer");
         launch_rows<0>(tile, n / height, 1024, k, w, x, grp, s.y);
         auto *a = reinterpret_cast<const uint32_t *>(y), *b = reinterpret_cast<const uint32_t *>(s.y);
@@ -2587,6 +2588,39 @@ private:
         if (*s.bad) { std::fprintf(stderr, "shadow268 card=%d slots=%u rows=%u DIFFERENT words=%zu\n", tile, slots, k.rows, size_t(*s.bad)); throw std::runtime_error("shadow268"); }
         if (s.runs % 2000 == 0) std::fprintf(stderr, "shadow268 card=%d runs=%zu words=%zu equal=1\n", tile, size_t(s.runs), size_t(s.words));
 #endif
+    }
+    // Dense rows d (a DenseRows* form) as a launch of their own. Q8_0 goes to dense269 where it fits, everything else runs d; same bits.
+    template <typename D> struct DenseName269 {};
+    template <typename D>
+    void launch_dense(int tile, const D &d) {
+        constexpr unsigned C = ops41sycl::q8_chunks_v<D>;
+        if constexpr (C != 0 && std::is_same_v<std::decay_t<decltype(d.x)>, const float *>) if constexpr (dense269::width<C>) {
+            if (!xt[tile].on && (!d.k.xn || d.k.xn >= d.k.rows) && d.xs <= 0xffffffffu && dense269::fits<C>(d.k.rows, d.mt, d.w, d.x, d.xs, d.y)) {
+                auto e = dense269::launch<C>(qs[tile], d.k.rows, d.mt, d.w, d.x, d.xs, d.y, d.ys);
+                if (o.trace48 && pipe48[tile].sample) pipe48[tile].samples.push_back(e);
+                kev(tile, kname<DenseName269<D>>(), e);
+#ifdef OWN_LAB_SHADOW269
+                // Lab only: the old form into a buffer of its own, every word compared, the first difference ends the run.
+                static struct alignas(64) { float *y = nullptr; uint64_t *bad = nullptr, runs = 0, words = 0; } all[TILES];
+                auto &s = all[tile];
+                constexpr size_t room = size_t(4096) * 256;
+                const size_t rows = d.k.rows, ys = d.ys, n = rows * d.mt;
+                if (!s.y) { s.y = sycl::malloc_device<float>(room, qs[tile]); s.bad = sycl::malloc_shared<uint64_t>(1, qs[tile]); if (s.bad) *s.bad = 0; }
+                if (!s.y || !s.bad || n > room) throw std::runtime_error("shadow269 buffer");
+                D old = d; old.y = s.y; old.ys = rows;
+                launch_rows<0>(tile, old.n(), 0, ops41sycl::RowsP<D>{old});
+                auto *a = reinterpret_cast<const uint32_t *>(d.y), *b = reinterpret_cast<const uint32_t *>(s.y);
+                qs[tile].parallel_for(sycl::range<1>(n), sycl::reduction(s.bad, sycl::plus<uint64_t>()), [=](sycl::id<1> i, auto &sum) { sum.combine(uint64_t(a[i / rows * ys + i % rows] != b[i])); }).wait_and_throw();
+                ++s.runs; s.words += n;
+                if (*s.bad) { std::fprintf(stderr, "shadow269 card=%d chunks=%u rows=%zu tokens=%u DIFFERENT words=%zu\n", tile, C, rows, d.mt, size_t(*s.bad)); throw std::runtime_error("shadow269"); }
+                static std::atomic<uint64_t> seen[TILES][9]; // per card: tokens 4 to 8, and prompt launches at 0
+                const unsigned form = d.mt <= 8 ? d.mt : 0;
+                if (seen[tile][form].fetch_add(1) % 2000 == 0) std::fprintf(stderr, "shadow269 card=%d chunks=%u rows=%zu tokens=%u runs=%zu words=%zu equal=1\n", tile, C, rows, d.mt, size_t(s.runs), size_t(s.words));
+#endif
+                return;
+            }
+        }
+        launch_rows<0>(tile, d.n(), 0, ops41sycl::RowsP<D>{d});
     }
 #ifndef OWN41_ACT_BF16
     // dense Q8_0 over packed rows; xn > 0 = grouped (row r reads x + (r / xn) * cols)
