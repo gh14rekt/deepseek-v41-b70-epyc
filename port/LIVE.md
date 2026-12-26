@@ -8,6 +8,17 @@ Measure time from request submission to first token, including time queued. For 
 
 On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 s solo and 18.078 s beside a decoder. In the mixed case the other stream's p95 gap was 0.670 s and its largest gap was 1.008 s. The [profile 250 results](evidence/live250/README.md) include controls, a growth test beyond 256K and measurement limitations.
 
+## Release 274
+
+Release 274 still runs profile 262. It adds to release 273:
+
+- **Engram rows from pinned memory.** The rows of a prompt block sit in host memory that all cards of the context can read directly, and go out on the copy queue while layer 0 runs. Layer 1 waits for them behind a barrier. The code is [pinned274.hpp](../engine/src/stage2/packet3/backend/pinned274.hpp).
+- **Cut answers stay text.** The adapter reads tool calls in a loose format only from an answer that ended by itself.
+
+Text that can be read as a tool call in more than one way is not proven to give the call the model meant. The tests show that a call written by the adapter's own template is read back unchanged.
+
+On long prompts the first token came about 3% sooner than on release 273. [Measurements](evidence/live274/README.md).
+
 ## Release 273
 
 Release 273 still runs profile 262. It adds to release 272:

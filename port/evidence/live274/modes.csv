@@ -1,0 +1,13 @@
+round,rows,prompt_tokens,first_token_s
+1,plain memory at layer 1 (273),11644,8.833
+2,plain memory at layer 1 (273),11643,8.827
+3,plain memory at layer 1 (273),11644,8.852
+1,plain memory during layer 0,11644,8.946
+2,plain memory during layer 0,11643,8.856
+3,plain memory during layer 0,11643,8.837
+1,pinned memory at layer 1,11643,8.571
+2,pinned memory at layer 1,11644,8.618
+3,pinned memory at layer 1,11644,8.595
+1,pinned memory during layer 0 (274),11644,8.594
+2,pinned memory during layer 0 (274),11643,8.527
+3,pinned memory during layer 0 (274),11644,8.591
