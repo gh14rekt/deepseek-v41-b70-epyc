@@ -36,8 +36,10 @@ void enter275(int c,int l,const Scratch &b) {
     const auto &q=copy115[c];
     const auto &a=xp8[c];
     const int s=range36.slot,n=width171();
+    // Appends run the exact shared and expert kernels (mode 0, modes108.inc), fresh
+    // prompts the paired ones (2). The calls below choose by the same settings.
     if(!on176() || !active146() || !owned146(true) || !skip_head || mt_heads || dr_step || packed78 || !mt_small ||
-       !o.pipe48 || !o.pipe49 || o.trace48 || !o.shared_mode56 || !span98.limit || borrowed95.limit || !o.resident60 ||
+       !o.pipe48 || !o.pipe49 || o.trace48 || (o.shared_mode56 && o.shared_mode56!=2) || !span98.limit || borrowed95.limit || !o.resident60 ||
        o.mt_dsplit || o.prt || o.wire85 || mt_rfuse || px_tok || px_run[c] || xt[c].on || virtual81>=0 ||
        !un37[c].bound || !un37[c].live || un37[c].layer!=l || o.q4_span46!=16 || !use115 || !both119() || check110 ||
        o.q4_hash37 || !qs[c].is_in_order() || range36.begin!=l || range36.end!=l+1 || mt_n!=256 || g.h!=5120 ||
