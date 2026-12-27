@@ -8,6 +8,20 @@ Measure time from request submission to first token, including time queued. For 
 
 On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 s solo and 18.078 s beside a decoder. In the mixed case the other stream's p95 gap was 0.670 s and its largest gap was 1.008 s. The [profile 250 results](evidence/live250/README.md) include controls, a growth test beyond 256K and measurement limitations.
 
+## Release 275
+
+Release 275 still runs profile 262. It adds to release 274:
+
+- **Overlapped expert exchanges.** In layers 3 to 19 without 8 and 14, whose experts all stay on the cards, one exchange carries the mid-step data of a block and the finished output of the block before it. Groups of 2 to 16 blocks use it, in fresh prompts and in long additions. The code is [wave275.inc](../engine/src/stage2/packet3/backend/wave275.inc).
+- **Tool calls only from answers the model ended.** The adapter delivers no call when the token limit or a stop string of the client cut the answer. Its reader also needs far less memory for long arguments.
+- **Refusals before any move.** A request that does not fit into the shared context pool is refused before the scheduler parks or restores a conversation.
+- **Engram copies are tracked** from their submission and finished before their memory is freed.
+- **The chat template in the repository** is now the one that has been served since profile 260.
+
+After a cancelled long addition the owner stays busy until the running group of blocks ends, up to 8 s in the test.
+
+On long prompts the first token came 5 to 6.5% sooner than on release 274. [Measurements](evidence/live275/README.md).
+
 ## Release 274
 
 Release 274 still runs profile 262. It adds to release 273:
