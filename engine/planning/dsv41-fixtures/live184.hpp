@@ -508,6 +508,7 @@ struct Live86 {
 #ifdef OWN_LAB_ELASTIC234
         // No resident prefix, borrowed cache or active lease changes before
         // enqueue. Re-evaluate the exact input and physical cap on replay.
+        bool full275=false;
         if(busy && !lab93) {
             static_assert(kv83::Pool::page==256);
             const unsigned candidate=extending?unsigned(kept264):
@@ -525,6 +526,7 @@ struct Live86 {
                 if(!checking195)std::fprintf(stderr,"elastic234 wait capacity=1\n");
                 return queue203(rid,line);
             }
+            full275=need>cap183::logical;
         }
 #endif
         if(busy && !extending && !lab93) {
@@ -543,6 +545,11 @@ struct Live86 {
                 return queue203(rid,line);
             }
         }
+#ifdef OWN_LAB_ELASTIC234
+        // The running leases leave no room, however they are packed. Refuse here,
+        // before the borrowed cache, the lane or the shelf change.
+        if(full275)return error("context_busy");
+#endif
 #endif
         // On contention, drain and discard the borrowed cache before
         // rebinding any tail. The committed KV lease stays in the pool.

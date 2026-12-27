@@ -145,6 +145,39 @@ int main(){
             assert(slot(0).held==x);w.request("C 9001");
         }
     }
+    // Two running 256K clients fill the pool. Refusing a third changes nothing, whatever it would have reused.
+    {
+        w.shelf260.clear();
+        for(int i=0;i<4;++i){w.slots[i]={};w.lane184[i]=i;}
+        be.discard184();
+        w.total198=40ull<<20;
+        std::vector<int> x(4352,81),y(4352,82),p(700,83),q(700,84);
+        ask(2,1,x,65536);ask(2,1,y,65536);
+        assert(w.shelf260.size()==1 && w.shelf260[0].held==x && slot(2).held==y);
+        ask(0,2,p,262144,200000);const int first=rid;
+        ask(1,3,q,262144,200000);const int second=rid;
+        assert(slot(0).rid && slot(1).rid && slot(0).cap==262144 && slot(1).cap==262144);
+        const auto saves=be.saved198;
+        const auto stamp=w.shelf260.at(0).used;
+        const auto leases=be.layout195();
+        const auto lane=w.lane184[2];
+        auto refused=[&](const std::vector<int> &in){
+            w.request("W 1 2 1");
+            std::string s="D 9100 65536 2 1 0 "+std::to_string(in.size());
+            for(int v:in)s+=" "+std::to_string(v);
+            w.request(s);
+            assert(!slot(2).rid && w.deferred184.empty() && w.lane184[2]==lane && be.saved198==saves && be.layout195()==leases);
+            assert(w.shelf260.size()==1 && w.shelf260[0].held==x && w.shelf260[0].used==stamp && slot(2).held==y && slot(2).host198);
+            assert(slot(0).rid==first && slot(1).rid==second);
+        };
+        refused(grow(x,1,4));                                     // from the shelf
+        refused(grow(y,1,4));                                     // from the lane
+        refused(std::vector<int>(700,85));                        // a short new prompt
+        w.request("C "+std::to_string(first));
+        assert(ask(2,1,grow(x,1,4),65536)==4352 && w.shelf260.size()==1 && w.shelf260[0].held==y);
+        assert(ask(2,1,grow(y,1,4),65536)==4352);
+        w.request("C "+std::to_string(second));
+    }
     w.total198=1000000;
     // Random traffic against a reference. Reuse is always an exact own prefix.
     std::mt19937 rng(260);
