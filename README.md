@@ -2,9 +2,11 @@
 
 This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://github.com/steveseguin/deepseek-v4.1-flash-b70/tree/3c50ad6e724853d9bca567157d480b8fe6054ac7). It targets two AMD EPYC processors, eight 32 GB B70 cards and the [Unsloth 1214 UD-Q4_K_XL GGUF](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF) with Q8_0 DSpark. The model exceeds aggregate VRAM. A fixed subset of experts stays on the GPUs while the rest stream from host memory.
 
+> **This is the exact variant.** The branch `exact` stays at release 275. Every speed change since release 263 returned the same bits as before. The branch [`main`](https://github.com/gh14rekt/deepseek-v41-b70-epyc) goes on with release 277. It can read prompts 20 to 29% faster with rounded kernels, and its answers can be worded differently.
+
 ## The live worker today
 
-**Release 275** is the current engine. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. The last releases made it faster without changing an answer.
+**Release 275** is the last exact engine. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. The last releases made it faster without changing an answer.
 
 The table compares nine releases on the same 20 requests, each release straight after its start. All 20 answers are the same in every column.
 

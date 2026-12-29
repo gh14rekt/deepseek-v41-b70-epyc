@@ -1,5 +1,7 @@
 # Rules for agents
 
+This is the branch `exact`: release 275, without the rounded kernels of `main`. Nothing here may change a token or a logit. Never merge `prod` or `main` into it. It is public like `main` and needs the operator's approval for every push.
+
 ## Never push to `main`
 
 `main` is copied to a public GitHub repository within minutes, and a published commit cannot be taken back. Push to it only when the operator has approved that specific release in their own words. A finished task, passing tests or an earlier approval are not enough.
