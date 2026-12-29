@@ -42,8 +42,23 @@ struct Model {
     void select94(bool on){assert(on);}
     void init76(int n,bool live){assert(n==4 && live);}
     void finish76(){assert(!core && !borrowed && safe);}
+#ifdef OWN_LAB_APPROX276
+    // A span request finds a value outside FP16 when its counters are read: at its last span or when it is cancelled.
+    int mode276=0;
+    bool over276=false;
+    unsigned overflow276=0,taken276=0,cleaned276=0;
+    std::vector<int> read276;                 // mode of every finished or cancelled pass of spans
+    int approx276()const{return mode276;}
+    void approx276(int m){assert(m>=0 && m<=31 && safe);mode276=m;over276=false;}
+    bool take276(){const bool v=over276;over276=false;taken276+=v;return v;}
+    bool pending276()const{return over276;}
+    void clean276(){assert(safe && !active && !core && !borrowed);++cleaned276;}
+    void count276(){read276.push_back(mode276);if((mode276&30) && overflow276){--overflow276;over276=true;}}
+#else
+    void count276(){}
+#endif
     unsigned aborted=0;
-    void cancel184(){assert(safe && active && !borrowed);core=active=false;discard184();clean184();aborted++;}
+    void cancel184(){assert(safe && active && !borrowed);count276();core=active=false;discard184();clean184();aborted++;}
     void clean184(){assert(!active && !borrowed && !core);profile=0;serve184::current={1,1,65536,false,false};}
     void check184(){assert(active && !core && borrowed && profile==1100);}
     bool lab108(){return true;}
@@ -83,7 +98,7 @@ struct Model {
         while(comp_ids.size()<input.size()){
             auto s=plan.tail(comp_ids.size());comp_ids.insert(comp_ids.end(),input.begin()+s.base,input.begin()+s.end());
         }
-        assert(comp_ids==input);return 24;
+        assert(comp_ids==input);count276();return 24;
     }
 #ifdef OWN_LAB_WIDE262
     bool poison262=false,coarse262=false,remask262=true;
@@ -97,7 +112,7 @@ struct Model {
         assert(safe && core && active && !borrowed && !owner && profile==serve184::fast);
         const auto &p=serve184::active(profile);
         assert(p.joined && (p.base>=4096 || (!p.base && p.spans==1 && p.aligned>=1280 && p.aligned<4096)) && p.base%256==0 && comp_ids.size()==p.aligned && p.aligned<p.tokens);
-        core=active=false;++closed262;clean184();
+        core=active=false;++closed262;count276();clean184();
     }
 #endif
     void end98(long p){assert(core && active && safe && p==profile);core=false;completed++;}

@@ -38,5 +38,6 @@ live=(-DOWN_LAB_SAMPLE231 -DOWN_LAB_SHARE233 -DOWN_LAB_CONE235 -DOWN_LAB_PROMOTE
       -DOWN_LAB_SHORT241 -DOWN_LAB_BLEND242 -DOWN_LAB_RAGGED245 -DOWN_LAB_ROWS250=3276
       -DOWN_LAB_HEAD267=${HEAD_ROWS:-24})
 run_test live262 "${live[@]}" & pids+=($!)
+run_test live276 "${live[@]}" -DOWN_LAB_APPROX276=1 & pids+=($!)
 OUT=live262-full run_test live262 "${live[@]}" -DOWN_LAB_FULLBOOT & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done

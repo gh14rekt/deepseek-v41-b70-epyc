@@ -84,6 +84,10 @@
 #include "stage2/packet3/kernels/routed_mxfp4g_v2.hpp"
 #include "stage2/packet3/kernels/routed268.hpp" // the same outputs from an ESIMD kernel
 #include "stage2/packet3/kernels/dense269.hpp" // dense Q8_0 rows of several tokens, the same outputs in less time
+#ifdef OWN_LAB_APPROX276
+#include "stage2/packet3/kernels/dense276.hpp" // the same rows on the matrix units, not bit-exact, prompt tiles only
+#include "stage2/packet3/kernels/half276.hpp" // exchanges in FP16, not bit-exact, overlapped expert layers only
+#endif
 #include "stage2/packet3/kernels/mix271.hpp" // the stream mix's dot rows of many tokens, the same finish inputs in less time
 #ifdef OWN_LAB_PROFILE141
 #include "stage2/packet3/kernels/routed_mxfp4g_140.hpp"
@@ -2010,6 +2014,22 @@ private:
                                               // pinned host buffers were in the run that faulted, e72), same alternation
     uint8_t *tengr[TILES][2] = {};           // eng_dev: the raw rows on the card
   public:
+#ifdef OWN_LAB_APPROX276
+    int approx276() const { return mode276; }
+    void approx276(int m) { if (m < 0 || m > 31) throw std::invalid_argument("mode276 is 0 to 31"); mode276 = m; over276 = false; }
+    // A value of the prompt just read did not fit FP16 on some card. Asked once per span request, after finish275 read all eight counters.
+    bool take276() { return std::exchange(over276, false); }
+    bool pending276() const { return over276; }
+    // Before the prompt is read again: the counters of all eight cards are zero, read back from the cards.
+    void clean276() {
+        for (int c = 0; c < TILES; ++c) {
+            uint32_t v[16];
+            if (!out275[c].seen276) throw std::runtime_error("276 missing range counters");
+            qs[c].memcpy(v, out275[c].seen276, sizeof v).wait_and_throw();
+            for (uint32_t x : v) if (x) throw std::runtime_error("276 counters not cleared");
+        }
+    }
+#endif
     void host_phase_report(const char *phase) {
         if(o.xchgp8) verify_direct(phase);
         report_host_q4(phase);
@@ -2609,12 +2629,30 @@ private:
 #endif
     }
     // Dense rows d (a DenseRows* form) as a launch of their own. Q8_0 goes to dense269 where it fits, everything else runs d; same bits.
+#ifdef OWN_LAB_APPROX276
+    bool over276 = false;
+    int mode276 = 0; // sum of 1: dense Q8_0 rows of prompt tiles run dense276 (other rounding), 2: middle activations travel as FP16,
+                     // 4: carried expert outputs travel as FP16 (wave275.inc), 8: exchanges of span visits on the compute queue,
+                     // 16: carried attention exchanges (x1173.inc)
+    unsigned half276_off = 0;
+#endif
     template <typename D> struct DenseName269 {};
     template <typename D>
     void launch_dense(int tile, const D &d) {
         constexpr unsigned C = ops41sycl::q8_chunks_v<D>;
         if constexpr (C != 0 && std::is_same_v<std::decay_t<decltype(d.x)>, const float *>) if constexpr (dense269::width<C>) {
             if (!xt[tile].on && (!d.k.xn || d.k.xn >= d.k.rows) && d.xs <= 0xffffffffu && dense269::fits<C>(d.k.rows, d.mt, unsigned(MTA), d.w, d.x, d.xs, d.y, d.ys)) {
+#ifdef OWN_LAB_APPROX276
+                if ((mode276 & 1) && d.mt > 16) {
+                    static struct alignas(64) { sycl::half *b = nullptr; } pack276[TILES]; // one per card; its queue is in order
+                    auto &b = pack276[tile].b;
+                    if (!b && !(b = sycl::aligned_alloc_device<sycl::half>(64, dense276::ROOM, qs[tile]))) throw std::runtime_error("dense276 buffer");
+                    return dense276::launch<C>(qs[tile], d.k.rows, d.mt, d.w, d.x, d.xs, d.y, d.ys, b, [&](sycl::event e) {
+                        if (o.trace48 && pipe48[tile].sample) pipe48[tile].samples.push_back(e);
+                        kev(tile, kname<DenseName269<D>>(), e);
+                    });
+                }
+#endif
                 auto e = dense269::launch<C>(qs[tile], d.k.rows, d.mt, d.w, d.x, d.xs, d.y, d.ys);
                 if (o.trace48 && pipe48[tile].sample) pipe48[tile].samples.push_back(e);
                 kev(tile, kname<DenseName269<D>>(), e);
@@ -5761,6 +5799,10 @@ private:
                 packed_off85=(nfq+15)&~size_t(15);
                 nfq=packed_off85+1792*1152;
             }
+#ifdef OWN_LAB_APPROX276
+            half276_off=unsigned((nfq+31)&~size_t(31));
+            nfq=size_t(half276_off)+half276::total;
+#endif
             direct.allocate(qs,nfq);
         }
         for (int c = 0; c < N; ++c) {
@@ -6086,6 +6128,9 @@ private:
 #ifdef OWN_LAB_X1173
             else if(mix && ex173[c].send>=0)push173(c,op,mix);
 #endif
+#ifdef OWN_LAB_APPROX276
+            else if(direct276(part,nslot,stride,mode,half,post))rotate276(c,op,part,mix);
+#endif
             else if(mix) tp8::rotate146(qs[c],op,direct.p[c],xerr[c],mix);
 #endif
 #ifdef OWN_LAB_MHC162
@@ -6109,7 +6154,14 @@ private:
 #ifdef OWN_LAB_OWNER146
         if(mix){a.bytes+=7*32*96;ow146[c].armed=0;}
 #endif
-        a.last=id; a.n++; a.guards+=guard; a.bytes+=size_t(7)*(half?2:4)*nslot*(r1-r0);
+        a.last=id; a.n++; a.guards+=guard;
+#ifdef OWN_LAB_APPROX276
+        const bool wire16=half || (ex173[c].send>=0 ? half276(16) :
+            !op.protect && !pipe48[c].armed && words>=8192 && direct276(part,nslot,stride,mode,half,post));
+        a.bytes+=size_t(7)*(wire16?2:4)*nslot*(r1-r0);
+#else
+        a.bytes+=size_t(7)*(half?2:4)*nslot*(r1-r0);
+#endif
         ++a.families[part<0?6:part];
         ++stats[c].exchanges; // exchange_bytes measures actual host round trips only
         return id;

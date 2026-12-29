@@ -9,6 +9,9 @@ struct alignas(64) Exchange173 {
     int send=-1;
     unsigned checked=0;
     uint64_t payload=0,submit=0,sync=0;
+#ifdef OWN_LAB_APPROX276
+    bool h276=false;                         // the transfer under way carries output-b as FP16
+#endif
 } ex173[TILES];
 #ifdef OWN_LAB_CAP183
 // Rank zero saves one full span in each reference pass. Compare all
@@ -101,6 +104,13 @@ void compare173(int c,int l,const float *oa,const float *mix) {
     }
     ++ex173[c].checked;
 }
+// bytes to one peer: output-a and the owners' mix
+size_t wire173() const {
+#ifdef OWN_LAB_APPROX276
+    if(half276(16))return size_t(256)*(g.ototal/8)*2+32*24*4;
+#endif
+    return (size_t(256)*(g.ototal/8)+32*24)*4;
+}
 void finish173() {
     if(phase173.half)throw std::runtime_error("173 half did not close");
     for(unsigned c=0;c<8;++c){
@@ -108,12 +118,12 @@ void finish173() {
 #ifdef OWN_LAB_CAP183
         z.count.finish(use173()?completed184():0);
         const unsigned proof=request115==1080 || (request115==1070 && !c)?240:0;
-        if(z.send!=-1 || z.checked!=proof || z.payload!=uint64_t(z.count.sent)*7*(256*(g.ototal/8)+32*24)*4 ||
+        if(z.send!=-1 || z.checked!=proof || z.payload!=uint64_t(z.count.sent)*7*wire173() ||
            bool(z.submit)!=bool(use173() && completed184()) || bool(z.sync)!=bool(use173() && completed184()))
 #else
         z.count.finish(use173()?spans120():0);
         const unsigned proof=request115==1080 || (request115==1070 && !c)?240:0;
-        if(z.send!=-1 || z.checked!=proof || z.payload!=uint64_t(z.count.sent)*7*(256*(g.ototal/8)+32*24)*4 ||
+        if(z.send!=-1 || z.checked!=proof || z.payload!=uint64_t(z.count.sent)*7*wire173() ||
            bool(z.submit)!=use173() || bool(z.sync)!=use173())
 #endif
             throw std::runtime_error("173 payload coverage");
@@ -156,6 +166,21 @@ void push173(int c,tp8::XchgP8 op,unsigned mix){
         throw std::runtime_error("173 transfer shape");
     const auto begun=stamp();
     const auto event=v.produced[count119()+z.count.joined];
+#ifdef OWN_LAB_APPROX276
+    // Before the producer event, so the copies wait for the packed strips.
+    const bool wire16=half276(16);
+    const unsigned plane=half276_off+half276::oa_at(unsigned(z.send)),planeB=half276_off+half276::out_at(0);
+    if(wire16){
+        if(op.stride!=8*half276::oa_strip)throw std::runtime_error("276 output-a");
+        half276::pack(qs[c],half276::OA,256,half276::oa_strip,op.me,xarena[c]+op.off,xarena[c]+plane,seen276(c,half276::OA,false),seen276(c,half276::OA,true));
+        ++out275[c].oa276;
+        z.h276=carry178(c);
+        if(z.h276){
+            half276::pack(qs[c],half276::OUT,256,half276::out_strip,op.me,xarena[c]+xobM,xarena[c]+planeB,seen276(c,half276::OUT,false),seen276(c,half276::OUT,true));
+            ++out275[c].h276;
+        }
+    }
+#endif
     auto tag=reinterpret_cast<unsigned*>(direct.p[c][c])+source115;
     qs[c].fill(tag,op.seq,16);
     auto q=sycl::get_native<sycl::backend::ext_oneapi_level_zero>(qs[c]);
@@ -172,6 +197,13 @@ void push173(int c,tp8::XchgP8 op,unsigned mix){
     auto src=direct.p[c][c];
     for(unsigned k=1;k<8;++k){
         auto dst=direct.p[c][order265::peer(unsigned(c),k,order265::first)];
+#ifdef OWN_LAB_APPROX276
+        if(wire16){
+            const ze_copy_region_t h={0,0,0,half276::oa_strip*2,256,1};
+            const unsigned at=plane+half276::oa_strip/2*unsigned(c),line=half276::oa_strip*2*8;
+            check115(zeCommandListAppendMemoryCopyRegion(v.copy,dst+at,&h,line,line*256,src+at,&h,line,line*256,nullptr,0,nullptr),"276 OA");
+        }else
+#endif
         check115(zeCommandListAppendMemoryCopyRegion(v.copy,dst+op.off+op.lo,&region,pitch,pitch*256,
                  src+op.off+op.lo,&region,pitch,pitch*256,nullptr,0,nullptr),"173 OA");
         check115(zeCommandListAppendMemoryCopyRegion(v.copy,dst+pp,&pair,4096,8192,
@@ -184,6 +216,14 @@ void push173(int c,tp8::XchgP8 op,unsigned mix){
                td1[c]!=td0[c]+640 || g.h!=5120 || xobM+256u*5120>xactM ||
                xoaM+256u*8192>xobM || size_t(xobM)+256u*5120>direct.words)
                 throw std::runtime_error("178 carried output");
+#ifdef OWN_LAB_APPROX276
+            if(wire16){
+                const ze_copy_region_t h={0,0,0,half276::out_strip*2,256,1};
+                const unsigned at=planeB+half276::out_strip/2*unsigned(c),line=half276::out_strip*2*8;
+                check115(zeCommandListAppendMemoryCopyRegion(v.copy,dst+at,&h,line,line*256,src+at,&h,line,line*256,nullptr,0,nullptr),"276 OB");
+                continue;
+            }
+#endif
             const unsigned offset=xobM+x2_178::ob(0,0,c);
             const ze_copy_region_t regionB={0,0,0,640*4,256,1};
             check115(zeCommandListAppendMemoryCopyRegion(v.copy,dst+offset,&regionB,5120*4,5120*4*256,
@@ -197,13 +237,17 @@ void push173(int c,tp8::XchgP8 op,unsigned mix){
                  64,nullptr,0,nullptr),"173 arrival tag");
 #ifdef OWN_LAB_X2178
     if(carry178(c)){
+#ifdef OWN_LAB_APPROX276
+        const size_t bytes=7*256*640*(wire16?2:4);
+#else
         constexpr size_t bytes=7*256*640*4;
+#endif
         ++ex178[c].copies;
         ex178[c].payload+=bytes;
         xp8[c].bytes+=bytes;
     }
 #endif
-    z.payload+=7*(256*(op.hi-op.lo)+32*24)*4;
+    z.payload+=7*wire173();
     z.op=op;
     z.submit+=stamp()-begun;
 }
@@ -239,6 +283,13 @@ void join173(int c){
     // All incoming tags were checked on the same in-order list. End this
     // cross-engine handoff before either the proof or the real consumers.
     check115(zeCommandListAppendBarrier(v.compute,nullptr,0,nullptr),"173 consumer barrier");
+#ifdef OWN_LAB_APPROX276
+    if(half276(16)){
+        half276::unpack(qs[c],half276::OA,256,half276::oa_strip,xarena[c]+half276_off+half276::oa_at(unsigned(z.send)),xarena[c]+which173(z.send));
+        if(z.h276)half276::unpack(qs[c],half276::OUT,256,half276::out_strip,xarena[c]+half276_off+half276::out_at(0),xarena[c]+xobM);
+        z.h276=false;
+    }
+#endif
     z.send=-1;
     z.count.retire();
 }

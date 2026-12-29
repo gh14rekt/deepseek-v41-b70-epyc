@@ -208,7 +208,13 @@ void finish178(){
         const unsigned proof=request115==1080 || (request115==1070 && !c)?240:0;
         if(z.groups!=n || z.visits!=17*n || z.rebinds!=(dual178()?29:15)*n ||
            z.copies!=z.joined || z.joined!=(dual178()?14:0)*n || z.checks!=proof ||
-           z.slot!=-1 || z.t.pending!=-1 || z.t.next || z.payload!=uint64_t(z.copies)*7*256*640*4)
+           z.slot!=-1 || z.t.pending!=-1 || z.t.next || z.payload!=uint64_t(z.copies)*7*256*640*
+#ifdef OWN_LAB_APPROX276
+             (half276(16)?2:4))
+#else
+             4)
+#endif
+
             throw std::runtime_error("178 incomplete schedule");
         std::fprintf(stderr,"x2178 arm=%ld card=%d groups=%u visits=%u local=%u joined=%u checks=%u bytes=%llu\n",
                     request115,c,z.groups,z.visits,z.rebinds,z.joined,z.checks,(unsigned long long)z.payload);

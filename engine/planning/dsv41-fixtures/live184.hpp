@@ -63,6 +63,9 @@ struct Live86 {
         uint64_t native_ns195=0;
 #endif
         std::vector<int> input,stops,held,aligned;
+#ifdef OWN_LAB_APPROX276
+        std::string line276;      // the request as it came, kept while its prompt is read with FP16 exchanges
+#endif
 #ifdef OWN_LAB_PARK198
         typename Model::Store198 host198;
         uint64_t stamp198=0;
@@ -88,6 +91,16 @@ struct Live86 {
 #endif
     uint64_t bytes93=0,bypass93=0;
     int lane184[4]={0,1,2,3};
+#ifdef OWN_LAB_APPROX276
+    const char *file276="/src/build/mode276";
+    long again276=0;              // request being admitted once more
+    bool exact276=false;          // the running owners are on the exact kernels because of such a request
+    unsigned repeats276=0;
+#ifdef OWN_LAB_FORCE276
+    const char *forced276="/src/build/force276";
+    long force276=0;
+#endif
+#endif
     std::vector<std::pair<long,std::string>> deferred184;
 #ifdef OWN_LAB_PARK198
     // A cold fast prompt must start with an exclusive arena. Do not feed
@@ -332,6 +345,10 @@ struct Live86 {
 #ifdef OWN_LAB_ROWS250
         if(!checking195)be.usage250();
 #endif
+#ifdef OWN_LAB_APPROX276
+        s.line276.clear();
+        if(reason)                // none: the same request starts again
+#endif
         send("@@END "+std::to_string(s.rid)+" "+reason);
 #ifdef OWN_LAB_SHARE233
         // Generation boundary. A replacement in this lane did not pay for the tile.
@@ -416,6 +433,11 @@ struct Live86 {
 #endif
         if(op=="D!" && limit==524288){
             if(!(in>>required223) || required223<1 || required223>=limit)return error("badreq");
+#ifdef OWN_LAB_APPROX276
+            // It was admitted as a cheap continuation. That prefix is gone, so the whole prompt is read.
+            if(again276)required223=0;
+            else
+#endif
             if(!deferred184.empty() || slots[0].tail95)return error("continuation_unavailable");
             op="D";
         }
@@ -425,7 +447,11 @@ struct Live86 {
 #ifdef OWN_LAB_PARK198
         // Cancellations above always bypass the queue. A stream of later
         // arrivals cannot keep an older cold request waiting indefinitely.
-        if(!deferred184.empty() || (slots[0].tail95 && slots[0].anchor<0))
+        if(
+#ifdef OWN_LAB_APPROX276
+           !again276 &&           // keeps its place before those that wait
+#endif
+           (!deferred184.empty() || (slots[0].tail95 && slots[0].anchor<0)))
             return queue203(rid,line);
 #else
         if(slots[0].tail95 && slots[0].anchor<0){
@@ -466,6 +492,34 @@ struct Live86 {
 #endif
             busy|=1u<<i;
         }
+#ifdef OWN_LAB_APPROX276
+        // Lab: build/mode276 is read before anything moves. No file means exact kernels, as in the start proofs. The mode holds for all
+        // owners, so it may not change beside a running one. Kept rows and snapshots do not know their mode: the test keeps modes in
+        // separate spaces.
+        {
+            int m=0;
+            if(FILE *f=std::fopen(file276,"r")){if(std::fscanf(f,"%d",&m)!=1)m=-1;std::fclose(f);}
+            if(again276){check(!busy,"276 repeat beside another owner");m=0;}
+            else if(busy && exact276)m=0;     // beside a repeated prompt until all of them are done
+            if(m<0 || m>31 || (busy && m!=be.approx276()))return error("badreq");
+            if(!busy)exact276=again276!=0;
+            be.approx276(m);
+            if(m&30)q.line276=line;
+#ifdef OWN_LAB_FORCE276
+            // Test builds only: "<number> <limit> <card>". A new number arms the limit for one admission.
+            half276::force={};
+            if(FILE *f=m&30?std::fopen(forced276,"r"):nullptr){
+                long id=0;half276::Force x;
+                if(std::fscanf(f,"%ld %f %d",&id,&x.most,&x.card)==3 && id!=force276 && x.most>0.f){
+                    force276=id;half276::force=x;
+                    std::fprintf(stderr,"force276 id=%ld most=%g card=%d\n",id,x.most,x.card);
+                }
+                std::fclose(f);
+            }
+#endif
+            std::fprintf(stderr,"mode276 value=%d\n",m);
+        }
+#endif
 #ifdef OWN_LAB_SAMPLE231
         // Entropy acquisition can throw. Leave existing KV and leases
         // untouched if a fresh request cannot obtain a private stream.
@@ -479,7 +533,11 @@ struct Live86 {
         stale260=false;
         // Choose now, move after admission. A queued, refused or cancelled
         // request must leave the lane, the shelf and the borrowed cache alone.
-        const bool shelf264=!required223 && !lab93 && (!checking195 || proofing260);
+        const bool shelf264=!required223 && !lab93 && (!checking195 || proofing260)
+#ifdef OWN_LAB_APPROX276
+            && !again276          // no older copy read with FP16 exchanges: every row on the exact kernels
+#endif
+            ;
         const size_t choice264=shelf264?pick264(unsigned(u),q):none264;
 #endif
         // Exact extension only. Re-evaluate the pending last token, never
@@ -810,6 +868,9 @@ struct Live86 {
         }
 #ifdef OWN_LAB_ELASTIC234
         check(q.cap<=q.client185 && serve184::fits185(q.cap,n,q.left),"234 promise");
+#ifdef OWN_LAB_APPROX276
+        if(!again276)             // the adapter takes one such frame per request
+#endif
         send("@@P "+std::to_string(rid)+" reused="+std::to_string(q.used)+" prefill="+std::to_string(n-q.used)
              +" physical="+std::to_string(q.cap));
         if(!checking195)std::fprintf(stderr,"elastic234 logical=%d physical=%d active=%u\n",
@@ -934,6 +995,9 @@ struct Live86 {
         }
         const auto ended=std::chrono::steady_clock::now();
         be.close262();
+#ifdef OWN_LAB_APPROX276
+        if(be.take276()){redo276(s);return true;}
+#endif
         s.used=plan.aligned;
         s.spans262+=plan.spans;
         auto us=[](auto a,auto b){return (long long)std::chrono::duration_cast<std::chrono::microseconds>(b-a).count();};
@@ -947,6 +1011,27 @@ struct Live86 {
 #endif
         s.held.insert(s.held.end(),s.input.begin()+s.held.size(),s.input.begin()+s.used);
         return true;
+    }
+#endif
+#ifdef OWN_LAB_APPROX276
+    // A value of this prompt did not fit FP16 on its way between the cards. Nothing of the answer has been sent. End the request as after
+    // its last token, but without a frame, forget its rows and admit the same line again on the exact kernels, from
+    // the first token. Spans run
+    // only for a sole owner, so nobody else is on the cards. Invalidates every reference to a slot.
+    void redo276(Slot &s) {
+        const std::string line=std::move(s.line276);
+        const long rid=s.rid;
+        const size_t rows=s.input.size();
+        check(&s==slots && rid && !line.empty() && s.anchor<0 && be.approx276() && !again276,"276 repeat state");
+        for(const auto &o:slots)check(&o==&s || !o.rid,"276 repeat beside another owner");
+        end(s,nullptr);
+        check(!s.rid && s.held.empty() && !s.tail95 && !s.wide98,"276 repeat release");
+        be.clean276();
+        ++repeats276;
+        std::fprintf(stderr,"redo276 rid=%ld rows=%zu repeats=%u counters=0\n",rid,rows,repeats276);
+        again276=rid;
+        request(line);
+        again276=0;
     }
 #endif
     void prefill(int u,bool solo) {
@@ -1117,8 +1202,14 @@ struct Live86 {
 #endif
         }
         check(s.held.size()<s.used && s.used<=s.input.size(),"184 prefix extent");
+#ifdef OWN_LAB_APPROX276
+        const bool redo=be.pending276();      // this reading will be repeated: no progress frame for its end, no draw from its head
+        check(!redo || (s.wide98 && s.used==s.input.size()),"276 late overflow");
+#else
+        [[maybe_unused]] constexpr bool redo=false;  // profiles without progress frames and sampling
+#endif
 #ifdef OWN_LAB_PARK198
-        if(s.progress207){
+        if(s.progress207 && !redo){
             const auto time=std::chrono::steady_clock::now();
             if(s.used==s.input.size() || time>=s.next207){
                 // Only after the backend has joined and committed this slice.
@@ -1134,13 +1225,16 @@ struct Live86 {
         s.held.insert(s.held.end(),s.input.begin()+s.held.size(),s.input.begin()+s.used);
         if(s.used==s.input.size()){
 #ifdef OWN_LAB_SAMPLE231
-            if(s.sampling231.enabled())next=be.prompt231(s.sampling231,verifier231,next);
+            if(s.sampling231.enabled() && !redo)next=be.prompt231(s.sampling231,verifier231,next);
 #endif
             if(s.wide98){
                 be.end98(serve184::fast);
                 be.borrow95(serve184::fast);
                 be.check184();
                 be.snapshot93(serve184::fast,"prompt");
+#ifdef OWN_LAB_APPROX276
+                if(be.take276())return redo276(s);
+#endif
             }
 #ifdef OWN_LAB_SUFFIX195
 #ifdef OWN_LAB_RAGGED245

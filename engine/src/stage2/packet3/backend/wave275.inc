@@ -9,6 +9,11 @@ struct alignas(64) Local275 {
     wave275::Count t;
     Saved saved[2];
     unsigned sent=0,carried=0;
+#ifdef OWN_LAB_APPROX276
+    unsigned act276=0,ob276=0;               // exchanges whose activations, outputs went as FP16
+    unsigned direct276=0,oa276=0,h276=0;     // the same for the compute queue's exchanges, the carried output-a and output-b
+    uint32_t *seen276=nullptr;               // half276::Seen on the card, kept between requests
+#endif
 } out275[TILES]{};
 static bool on275() {
     static const bool on=[]{
@@ -22,6 +27,37 @@ bool use275() const { return use179() && early179() && on275(); }
 bool live275() const {
     return use275() && active36 && width171()>=2 && range36.pass==2 && ff179::resident(range36.begin);
 }
+#ifdef OWN_LAB_APPROX276
+bool half276(int which) const { return (mode276&which)!=0; }              // see mode276
+uint32_t *seen276(int c,half276::Kind kind,bool over) {
+    auto *&p=out275[c].seen276;
+    if(!p){
+        if(half276_off%32 || half276_off<size_t(base146)+n146+plane146 || size_t(half276_off)+half276::total>direct.words)
+            throw std::runtime_error("276 half planes");
+        p=dalloc<uint32_t>(c,16);
+        qs[c].memset(p,0,64);
+    }
+    return p+(over?3:0)+kind;
+}
+// An exchange of a span visit that runs on the compute queue: output-a and output-b outside the carried layers, the last
+// outputs of a visit, and the expert layers that wave275 does not take.
+bool direct276(int part,unsigned rows,unsigned stride,int mode,bool half,bool post) const {
+    if(!half276(8) || !active36 || mt_n!=256 || mode || half || post)return false;
+    return part==XP_ACT ? rows==half276::act_rows && stride==8*half276::act_strip :
+           rows==half276::out_rows && (part==XP_H ? stride==8*half276::out_strip :
+                                       part==xp_oa_m(256) && stride==8*half276::oa_strip);
+}
+void rotate276(int c,tp8::XchgP8 op,int part,unsigned mix) {
+    const auto kind=part==XP_ACT?half276::ACT:part==XP_H?half276::OUT:half276::OA;
+    const unsigned strip=op.hi-op.lo,rows=op.rows,plane=half276_off+half276::direct_at(out275[c].direct276++&1);
+    float *x=xarena[c]+op.off,*y=xarena[c]+plane;
+    half276::pack(qs[c],kind,rows,strip,op.me,x,y,seen276(c,kind,false),seen276(c,kind,true));
+    op.off=plane;op.stride/=2;op.lo/=2;op.hi/=2;
+    tp8::rotate276(qs[c],op,direct.p[c],xerr[c],mix);
+    half276::unpack(qs[c],kind,rows,strip,y,x);
+}
+unsigned plane276(int which,unsigned i) const { return half276_off+(which==2?half276::act_at(i):half276::out_at(i)); }
+#endif
 unsigned act275(int s) const { return wave275::act(s)?xengM:xactM; }
 unsigned ob275(int s) const { return wave275::out(s,width171())?xoaM:xobM; }
 unsigned mix275(int s) const { return base146+(1u+unsigned(s))*plane146; }
@@ -51,6 +87,13 @@ void enter275(int c,int l,const Scratch &b) {
        xactM+wave275::act_words>xengM || size_t(xengM)+wave275::act_words>base146 || base146>direct.words ||
        (xengM|xoaM)%16 || b.ob!=xarena[c]+xobM || b.act!=xarena[c]+xactM)
         throw std::runtime_error("275 buffers");
+#ifdef OWN_LAB_APPROX276
+    if(mode276&6){
+        if(half276_off<base146+n146+plane146 || size_t(half276_off)+half276::total>direct.words || half276_off%32 ||
+           half276::act_words*2!=wave275::act_words || half276::out_words*2!=wave275::out_words)
+            throw std::runtime_error("276 half planes");
+    }
+#endif
     if(z.armed || z.launched || z.x4 || z.shared_x || !z.odd || z.odd==egrp[c] || group_run[c].raw || ow146[c].armed ||
        (s?(!z.next.raw || z.next.raw!=un37[c].ids+1536*s || z.next.slots!=1536 || z.next.calls!=2 || z.layer!=l):
           (z.next.raw!=nullptr || z.layer!=-1)) ||
@@ -81,6 +124,21 @@ void push275(int c,int s,int carried) {
     const tp8::XchgP8 op{me,off,2304,1792,288*me,288*me+288,seq,unsigned(XSPIN),false};
     auto event=q.produced[q.issued];
     auto *local=reinterpret_cast<uint32_t*>(direct.p[c][c]);
+#ifdef OWN_LAB_APPROX276
+    // Before the producer event, so the copies wait for the packed strips.
+    const bool act16=half276(2),ob16=carried>=0 && half276(4);
+    const unsigned act_plane=plane276(2,wave275::act(s)),ob_plane=ob16?plane276(4,wave275::out(carried,width171())):0;
+    if(act16){
+        half276::pack(qs[c],half276::ACT,half276::act_rows,half276::act_strip,me,xarena[c]+off,xarena[c]+act_plane,
+                      seen276(c,half276::ACT,false),seen276(c,half276::ACT,true));
+        ++v.act276;
+    }
+    if(ob16){
+        half276::pack(qs[c],half276::OUT,half276::out_rows,half276::out_strip,me,xarena[c]+ob275(carried),xarena[c]+ob_plane,
+                      seen276(c,half276::OUT,false),seen276(c,half276::OUT,true));
+        ++v.ob276;
+    }
+#endif
     qs[c].fill(local+source115,seq,16);
     auto native=sycl::get_native<sycl::backend::ext_oneapi_level_zero>(qs[c]);
     require115(std::holds_alternative<ze_command_list_handle_t>(native) &&
@@ -94,10 +152,18 @@ void push275(int c,int s,int carried) {
     };
     for(unsigned k=1;k<8;++k){
         const unsigned dst=order265::peer(me,k,order265::copies);
+#ifdef OWN_LAB_APPROX276
+        if(act16)region(dst,act_plane+144*me,288*2,1792,2304*2);
+        else
+#endif
         region(dst,off+288*me,288*4,1792,2304*4);
         region(dst,mix+128*me,512,2,4096);
         check115(zeCommandListAppendMemoryCopy(q.copy,direct.p[c][dst]+mix+2048+512*me,
                  direct.p[c][c]+mix+2048+512*me,2048,nullptr,0,nullptr),"275 combine");
+#ifdef OWN_LAB_APPROX276
+        if(ob16)region(dst,ob_plane+320*me,640*2,256,5120*2);
+        else
+#endif
         if(carried>=0)region(dst,ob275(carried)+640*me,640*4,256,5120*4);
     }
     check115(zeCommandListAppendBarrier(q.copy,nullptr,0,nullptr),"275 payload barrier");
@@ -112,7 +178,11 @@ void push275(int c,int s,int carried) {
     v.carried+=unsigned(carried>=0);
     a.begin=off;a.end=off+wave275::act_words;a.last=seq;
     ++a.n;++a.rotations;++a.families[XP_ACT];++stats[c].exchanges;
+#ifdef OWN_LAB_APPROX276
+    a.bytes+=7*(size_t(act16?2:4)*1792*288+32*96+(carried>=0?size_t(ob16?2:4)*256*640:0));
+#else
     a.bytes+=7*(size_t(4)*1792*288+32*96+(carried>=0?size_t(4)*256*640:0));
+#endif
     ++ow146[c].sent[1];
     if(s+1<width171())++ow146[c].copy;       // the last mix used to travel on the compute queue
 }
@@ -141,6 +211,13 @@ void join275(int c,int s) {
             }
     });
     check115(zeCommandListAppendBarrier(q.compute,nullptr,0,nullptr),"275 receiver barrier");
+#ifdef OWN_LAB_APPROX276
+    // Everything has arrived. The FP32 buffers are this card's own from here on: with FP16 on the wire no peer writes them.
+    if(half276(2))
+        half276::unpack(qs[c],half276::ACT,half276::act_rows,half276::act_strip,xarena[c]+plane276(2,wave275::act(s)),xarena[c]+act275(s));
+    if(s>=2 && half276(4))
+        half276::unpack(qs[c],half276::OUT,half276::out_rows,half276::out_strip,xarena[c]+plane276(4,wave275::out(s-2,width171())),xarena[c]+ob275(s-2));
+#endif
     ++q.joined;
 }
 // One card's steps of a visit. The kernels are those of the ordinary path.
@@ -252,6 +329,27 @@ void finish275(int c) {
         throw std::runtime_error("275 incomplete");
     if(use275())std::fprintf(stderr,"wave275 arm=%ld card=%d layers=%u sent=%u carried=%u checked=%u\n",
                              request115,c,v.t.groups,v.sent,v.carried,old.checked);
+#ifdef OWN_LAB_APPROX276
+    if(v.act276!=(half276(2)?v.sent:0u) || v.ob276!=(half276(4)?v.carried:0u))throw std::runtime_error("276 exchanges");
+    const unsigned carried178=half276(16) && use173()?completed184()*15:0u;
+    if(v.oa276!=15*carried178 || v.h276!=(dual178()?14*carried178:0u) || (v.direct276!=0)!=(half276(8) && span120))throw std::runtime_error("276 attention");
+    uint32_t *seen=v.seen276;
+    if(mode276&30){
+        half276::Seen h;
+        if(v.act276 || v.ob276 || v.direct276 || v.oa276 || v.h276){
+            if(!seen)throw std::runtime_error("276 missing range counters");
+            qs[c].memcpy(&h,seen,sizeof h).wait_and_throw();
+            qs[c].memset(seen,0,64).wait_and_throw();        // the next request counts from zero
+        }
+        auto f=[&](int k){return double(sycl::bit_cast<float>(h.max[k]));};
+        std::fprintf(stderr,"half276 arm=%ld card=%d mode=%d act=%u ob=%u direct=%u oa=%u h=%u act_max=%g ob_max=%g oa_max=%g act_over=%u ob_over=%u oa_over=%u\n",
+                     request115,c,mode276,v.act276,v.ob276,v.direct276,v.oa276,v.h276,f(0),f(1),f(2),h.over[0],h.over[1],h.over[2]);
+        if(h.over[0] || h.over[1] || h.over[2])over276=true;       // the scheduler reads the prompt again, see redo276 in live184.hpp
+    }
     v=Local275{};
+    v.seen276=seen;
+#else
+    v=Local275{};
+#endif
 }
 #endif

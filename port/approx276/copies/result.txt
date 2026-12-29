@@ -1,0 +1,42 @@
+tile 0 0000:83:00.0 copy group 1 engines 1
+tile 1 0000:87:00.0 copy group 1 engines 1
+tile 2 0000:a3:00.0 copy group 1 engines 1
+tile 3 0000:23:00.0 copy group 1 engines 1
+tile 4 0000:27:00.0 copy group 1 engines 1
+tile 5 0000:c3:00.0 copy group 1 engines 1
+tile 6 0000:c7:00.0 copy group 1 engines 1
+tile 7 0000:e3:00.0 copy group 1 engines 1
+busy kernel + exchange 2.60 ms
+ms per exchange
+arena words 33820512
+FP32 [app 0.10]                               2.374  end by card  2.29  2.29  2.14  2.37  2.37  2.30  2.30  2.08
+FP32 no carry [app 0.08]                      1.810  end by card  1.79  1.79  1.63  1.80  1.80  1.80  1.80  1.61
+FP16 plane [app 0.10]                         1.528  end by card  1.16  1.53  1.14  1.31  1.31  1.45  1.45  1.07
+FP16 plane no carry [app 0.08]                1.173  end by card  0.84  1.17  0.90  1.01  1.02  1.11  1.12  0.85
+FP16 blocks [app 0.23]                        1.475  end by card  1.34  1.34  1.14  1.46  1.46  1.35  1.35  1.09
+FP16 blocks no carry [app 0.18]               1.117  end by card  0.96  0.96  0.88  1.11  1.12  1.06  1.06  0.82
+FP16 plane + pack [app 0.11]                  1.542  end by card  1.18  1.54  1.16  1.32  1.33  1.47  1.47  1.09
+FP16 blocks + pack [app 0.24]                 1.472  end by card  1.35  1.35  1.15  1.47  1.47  1.37  1.37  1.10
+FP16 plane + pack + unpack [app 0.11]         1.593  end by card  1.27  1.59  1.21  1.37  1.37  1.52  1.52  1.14
+FP16 blocks + pack + unpack [app 0.24]        1.539  end by card  1.40  1.40  1.20  1.51  1.51  1.43  1.43  1.15
+FP32 [app 0.10]                               2.371  end by card  2.30  2.30  2.14  2.37  2.37  2.30  2.29  2.08
+FP32 no carry [app 0.08]                      1.808  end by card  1.79  1.79  1.63  1.79  1.80  1.80  1.80  1.61
+FP16 plane [app 0.10]                         1.533  end by card  1.19  1.53  1.14  1.31  1.32  1.46  1.45  1.07
+FP16 plane no carry [app 0.08]                1.173  end by card  0.85  1.17  0.90  1.01  1.02  1.12  1.12  0.85
+FP16 blocks [app 0.23]                        1.471  end by card  1.35  1.35  1.14  1.45  1.45  1.36  1.36  1.09
+FP16 blocks no carry [app 0.18]               1.115  end by card  0.94  0.95  0.87  1.11  1.11  1.05  1.05  0.83
+FP16 plane + pack [app 0.11]                  1.542  end by card  1.20  1.54  1.16  1.32  1.33  1.47  1.47  1.09
+FP16 blocks + pack [app 0.24]                 1.483  end by card  1.35  1.35  1.15  1.47  1.47  1.36  1.36  1.10
+FP16 plane + pack + unpack [app 0.11]         1.591  end by card  1.29  1.59  1.20  1.38  1.38  1.52  1.52  1.14
+FP16 blocks + pack + unpack [app 0.24]        1.539  end by card  1.42  1.42  1.21  1.53  1.53  1.43  1.43  1.15
+FP32 [app 0.10]                               2.370  end by card  2.30  2.30  2.14  2.37  2.37  2.29  2.29  2.08
+FP32 no carry [app 0.08]                      1.814  end by card  1.79  1.79  1.63  1.80  1.80  1.80  1.81  1.61
+FP16 plane [app 0.10]                         1.538  end by card  1.16  1.54  1.14  1.31  1.31  1.46  1.46  1.07
+FP16 plane no carry [app 0.08]                1.176  end by card  0.85  1.18  0.90  1.02  1.02  1.12  1.12  0.85
+FP16 blocks [app 0.23]                        1.475  end by card  1.35  1.35  1.14  1.46  1.47  1.35  1.35  1.09
+FP16 blocks no carry [app 0.18]               1.123  end by card  0.97  0.97  0.87  1.12  1.12  1.05  1.05  0.83
+FP16 plane + pack [app 0.11]                  1.540  end by card  1.18  1.54  1.15  1.32  1.32  1.46  1.47  1.09
+FP16 blocks + pack [app 0.24]                 1.478  end by card  1.37  1.37  1.15  1.46  1.46  1.37  1.37  1.09
+FP16 plane + pack + unpack [app 0.11]         1.594  end by card  1.26  1.59  1.21  1.37  1.38  1.52  1.52  1.14
+FP16 blocks + pack + unpack [app 0.24]        1.539  end by card  1.41  1.41  1.21  1.53  1.53  1.42  1.42  1.15
+END

@@ -188,6 +188,22 @@ inline void route176(sycl::queue &q,XchgP8 x,float *const *p,uint32_t *err,
     });
 }
 #endif
+#ifdef OWN_LAB_APPROX276
+// Rows whose words hold two FP16 values, with the owners' mix (mix=0: without). The plane lies behind the mix.
+inline sycl::event rotate276(sycl::queue &q,const XchgP8 x,float *const *p,uint32_t *err,unsigned mix) {
+    if(x.protect || !x.seq || x.me>=8 || ((mix|x.off|x.stride|x.lo|x.hi)%16) || !x.rows || x.hi<=x.lo || x.hi>x.stride ||
+       !x.spin || size_t(mix)+6144>x.off || !q.is_in_order())
+        throw std::invalid_argument("276 rows");
+    const unsigned plan=order265::kernels;
+    auto a=p[0], b=p[1], c=p[2], d=p[3], e=p[4], f=p[5], g=p[6], h=p[7];
+    if(mix)return q.parallel_for(sycl::nd_range<1>(1024,256),[=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(32)]] {
+        XchgQ8{x,plan}.operator()<true,true>(it,a,b,c,d,e,f,g,h,err,mix);
+    });
+    return q.parallel_for(sycl::nd_range<1>(1024,256),[=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(32)]] {
+        XchgQ8{x,plan}.operator()<false,true>(it,a,b,c,d,e,f,g,h,err);
+    });
+}
+#endif
 inline sycl::event rotate(sycl::queue &q,const XchgP8 x,float *const *p,uint32_t *err) {
     if(x.protect) return submit(q,x,p,err);
     if(x.seq && ((x.off|x.stride|x.lo|x.hi)%16 || !x.rows || x.hi<=x.lo || x.hi>x.stride || !x.spin))
