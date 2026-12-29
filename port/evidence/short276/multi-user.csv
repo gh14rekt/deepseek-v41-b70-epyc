@@ -1,0 +1,42 @@
+set,request,prompt_tokens,reused,release275_s,short276_s,answers_equal
+multi276.py,edge 1279,1279,0,3.781,3.501,True
+multi276.py,edge 1280,1280,0,3.76,3.491,True
+multi276.py,edge 1281,1281,0,3.487,2.006,True
+multi276.py,edge 1282,1282,0,3.549,2.021,True
+multi276.py,edge 1408,1408,0,4.257,2.365,True
+multi276.py,edge 1409,1409,0,3.893,2.355,True
+multi276.py,edge 3999,3999,0,6.639,4.46,True
+multi276.py,edge 4095,4095,0,6.873,4.662,True
+multi276.py,1300 alone,1300,0,3.698,2.167,True
+multi276.py,2048 alone,2048,0,5.14,3.167,True
+multi276.py,2700 alone,2700,0,5.471,3.38,True
+multi276.py,3900 alone,3900,0,6.631,4.311,True
+multi276.py,1300 burst,1300,0,7.733,2.801,True
+multi276.py,2048 burst,2048,0,9.161,19.435,True
+multi276.py,2700 burst,2700,0,20.007,24.547,True
+multi276.py,3900 burst,3900,0,24.224,12.88,True
+multi276.py,writer alone,1105,0,3.078,3.093,True
+multi276.py,1300 beside a writer,1300,0,5.691,5.734,True
+multi276.py,writer next,1105,0,3.571,3.564,True
+multi276.py,2048 beside a writer,2048,0,9.841,9.769,True
+multi276.py,2700 beside a writer,2700,0,5.464,3.392,True
+multi276.py,3900 beside a writer,3900,0,6.624,4.286,True
+multi276.py,talk 0 turn 0,1500,0,4.51,2.89,True
+multi276.py,talk 1 turn 0,2600,0,5.465,3.215,True
+multi276.py,talk 2 turn 0,3800,0,6.687,4.366,True
+multi276.py,talk 0 turn 1,2315,1589,2.284,2.255,True
+multi276.py,talk 1 turn 1,3416,2690,2.793,2.81,True
+multi276.py,talk 2 turn 1,4593,3867,3.056,2.591,True
+multi276.py,talk 0 turn 2,3201,2474,2.194,2.199,True
+multi276.py,talk 1 turn 2,4170,3444,2.177,2.102,True
+multi276.py,talk 2 turn 2,5479,4752,1.943,1.925,True
+multi276.py,"talk 0 whole, fresh",3201,0,5.818,3.793,True
+multi276.py,"talk 1 whole, fresh",4170,0,3.843,3.806,True
+multi276.py,"talk 2 whole, fresh",5479,0,4.647,4.632,True
+idle276.py,long turn 0,96796,0,53.547,53.528,True
+idle276.py,short 0,1959,0,5.117,3.422,True
+idle276.py,long turn 1,97138,96843,1.152,1.268,True
+idle276.py,short 1,1383,0,4.614,2.631,True
+idle276.py,long turn 2,97480,97185,1.345,1.456,True
+idle276.py,short 2,3506,0,6.724,4.712,True
+idle276.py,long turn 3,97822,97527,1.02,1.159,True

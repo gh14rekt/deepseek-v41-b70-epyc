@@ -136,7 +136,7 @@ void bind76(unsigned user,bool fresh,bool prefill,unsigned quantum,unsigned inpu
 #ifdef OWN_LAB_CONE164
 #ifdef OWN_LAB_CAP183
     // The first span of an append enters over a live sequence.
-    if(prefill && span98.limit)fresh164(fresh || (base262() && pos==base262() && !span120));
+    if(prefill && span98.limit)fresh164(fresh || (serve184::active(request115).joined && pos==base262() && !span120));
 #else
     if(prefill)fresh164(fresh);
 #endif

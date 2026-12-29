@@ -78,6 +78,9 @@ constexpr Slice features186(unsigned r) {
 struct Shape {
     // A span plan starts at base. Everything below it is committed history.
     unsigned tokens,output,capacity,aligned,spans,base=0;
+    // The rows behind this pass run on the ordinary tiles, so its spans use
+    // the same exact kernels and leave a joined owner.
+    bool joined=false;
     constexpr Shape(unsigned n,unsigned budget,unsigned cap,bool exclusive,bool fresh) :
         tokens(n),output(budget),capacity(cap),aligned(0),spans(0){
         if(!n || !budget || n>cap || budget>cap-n ||
@@ -103,9 +106,23 @@ struct Shape {
         unsigned to=(n-1)/256*256;
         if(to<from || to-from<least262*256)return s;
         if(to-from>=(pass262+16)*256)to=from+pass262*256;
-        s.base=from;s.aligned=to;s.spans=(to-from+4095)/4096;
+        s.base=from;s.aligned=to;s.spans=(to-from+4095)/4096;s.joined=true;
         return s;
     }
+#ifdef OWN_LAB_SHORT276
+    // A fresh prompt below one complete span is a single short one from zero.
+    // It has to reach past 1024, so that every lower index layer issues a long
+    // selection and the block whose first row is short lies inside.
+    static constexpr unsigned least276=5;
+    static constexpr Shape opening(unsigned n,unsigned budget,unsigned cap,bool exclusive) {
+        Shape s(n,budget,cap,false,false);
+        if(!exclusive || n>=solo_floor186)return s;
+        const unsigned to=(n-1)/256*256;
+        if(to<least276*256)return s;
+        s.aligned=to;s.spans=1;s.joined=true;
+        return s;
+    }
+#endif
 #endif
     constexpr unsigned blocks()const{return (aligned-base)/256;}
     constexpr unsigned first()const{return aligned ? 1+(blocks()-1)%16 : 0;}
@@ -137,8 +154,13 @@ constexpr bool proof186(unsigned n) {
 // L20 publishes all rows, but issues a long selection only after 512.
 // A short leading span can consume zero, one or both short-list blocks.
 constexpr unsigned fills186(unsigned blocks){
+#ifdef OWN_LAB_SHORT276
+    if(blocks<Shape::least276 || blocks>cap183::prompt/256)throw std::invalid_argument("186 index shape");
+    return blocks<16?2:blocks<18?18-blocks:0;
+#else
     if(blocks<16 || blocks>cap183::prompt/256)throw std::invalid_argument("186 index shape");
     return blocks<18?18-blocks:0;
+#endif
 }
 inline constexpr long fast=1100;
 inline bool booted=false;
@@ -146,7 +168,7 @@ inline bool booted=false;
 inline unsigned last186=32768;
 inline Shape current{1,1,65536,false,false};
 inline void select(Shape s) {
-    if(!s.spans || (!s.full() && !s.base))throw std::runtime_error("184 empty plan");
+    if(!s.spans || (!s.full() && !s.joined))throw std::runtime_error("184 empty plan");
     current=s;
 }
 inline const Shape &active(long request) {

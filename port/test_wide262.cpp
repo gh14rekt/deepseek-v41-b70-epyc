@@ -56,6 +56,28 @@ int main() {
         const Shape s(unsigned(256*b),1,524288,true,true);
         assert(!s.base && int(s.blocks())==b && int(s.spans)==g.spans);
     }
+    // A fresh prompt below one span: all whole blocks before the last row.
+    unsigned opened=0;
+    for(unsigned n=1;n<=5000;++n) {
+        const auto s=Shape::opening(n,128,262144,true);
+        assert(bool(s.spans)==(n>=1281 && n<4096) && !Shape::opening(n,128,262144,false).spans);
+        if(!s.spans)continue;
+        const Geometry g(int(s.blocks()));
+        assert(!s.base && s.joined && s.spans==1 && g.spans==1 && g.end()==int(s.aligned) && s.aligned<n && n-s.aligned<=256);
+        assert(g.last()==g.blocks && g.live(0)==g.blocks && g.cursor(0)==0 && g.cursor(g.end())==1);
+        assert(serve184::fills186(s.blocks())==2);
+        int shorts=0,gone=0;
+        for(int l=22;l<40;++l) {
+            const int b=g.band(l),need=128+(39-l)*127;
+            assert(b%2==0 && b==g.band(l^1) && b+2<=g.last() && (!b || 256*(g.last()-b)>=need));
+            gone+=b;
+            if(l%4==0)for(int k=b;k<g.last();++k)shorts+=256*(k+1)<=512;
+        }
+        assert(shorts==g.fills() && gone==g.lost());
+        assert(g.totalLinks(1,2,true)==(g.last()-1)*38-gone);
+        ++opened;
+    }
+    assert(opened==2815 && Geometry(16).fills()==0 && Geometry(15).fills()==0 && Geometry(5).fills()==6);
     assert(!Shape::extend(8192,20000,128,524288,false).spans);
     // The edge depends on where the held prefix ends, not only on the new rows.
     const auto routed=[](unsigned held,unsigned rows){return Shape::extend(held,held+rows,128,524288,true);};
@@ -63,7 +85,7 @@ int main() {
     assert(!routed(315456,306).spans);
     const auto turn=routed(309748,3888); // 12 rows to the grid, 15 blocks, 36 rows for the tail
     assert(turn.spans==1 && turn.base==309760 && turn.aligned==313600 && turn.blocks()==15);
-    assert(throws([]{Geometry(16,0,4095);}) && throws([]{Geometry(3,0,8192);}) && throws([]{Geometry(15);}) && throws([]{Geometry(16,0,2048);}) && throws([]{Geometry(16,0,-256);}));
+    assert(throws([]{Geometry(16,0,4095);}) && throws([]{Geometry(3,0,8192);}) && throws([]{Geometry(4);}) && throws([]{Geometry(16,0,2048);}) && throws([]{Geometry(16,0,-256);}));
     assert(throws([]{Geometry(17,0,int(cap183::prompt)-4096);}) && throws([]{Geometry(32,3,4096);}));
     assert(throws([]{Shape::extend(8192,524288,1,524288,true);}));
     std::printf("wide262 PASS plans=%lu declined=%lu\n",plans,none);

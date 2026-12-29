@@ -27,7 +27,7 @@ case $profile in
             # Shortest lead-in that runs as one tile, a multiple of 8 up to 120.
             [[ ${HEAD_ROWS:-24} =~ ^[1-9][0-9]{0,2}$ ]] || { echo "HEAD_ROWS must be a number" >&2; exit 2; }
             opts+=(-DOWN_LAB_HEAD267=${HEAD_ROWS:-24})
-            opts+=(-DOWN_LAB_SHELF260=${SHELF_GIB:-96} -DOWN_LAB_SHARE261=1 -DOWN_LAB_WIDE262=1)
+            opts+=(-DOWN_LAB_SHELF260=${SHELF_GIB:-96} -DOWN_LAB_SHARE261=1 -DOWN_LAB_WIDE262=1 -DOWN_LAB_SHORT276=1)
         fi
         opts+=(-DOWN_LAB_ELASTIC234=1 -DOWN_LAB_HEAD236=1 -DOWN_LAB_CONE235=1
                -DOWN_LAB_SERVICE238=1 -DOWN_LAB_ROWS250=3276 -DOWN_LAB_ATTN246=1

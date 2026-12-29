@@ -147,6 +147,9 @@ void end148(long rid) {
 #ifdef OWN_LAB_BAND166
         -offset166(24)-offset166(28)-offset166(32)-offset166(36)
 #endif
+#ifdef OWN_LAB_SPAN171
+        -upper276()
+#endif
         ;
 #ifdef OWN_LAB_SPAN171
     unsigned past=0,over=unsigned(grid171().from(16384));

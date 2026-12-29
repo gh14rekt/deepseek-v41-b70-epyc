@@ -79,6 +79,12 @@ unsigned ordinal184() const {
 }
 #endif
 unsigned last262() const {return unsigned(grid171().last());}
+// Short lists of the upper index layers, only in a fresh prompt below 4096.
+unsigned upper276() const {return unsigned(grid171().fills());}
+unsigned upper276(int L) const {
+    const auto g=grid171();
+    return !g.base && g.blocks<16 && g.band(L)<2 ? unsigned(2-g.band(L)) : 0u;
+}
 unsigned old171() const {return deep167()?blocks171()-last262():0u;}
 #endif
 unsigned span120=0;

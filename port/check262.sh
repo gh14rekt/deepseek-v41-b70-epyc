@@ -15,7 +15,7 @@ for d in LONG215 SERVE184 SLOTS157 CACHE163 CARRY216 BORROW217 TILE220 SUFFIX218
 do
     flags+=("-DOWN_LAB_$d")
 done
-flags+=(-DOWN_LAB_SHELF260=96 -DOWN_LAB_SHARE261=1 -DOWN_LAB_WIDE262=1)
+flags+=(-DOWN_LAB_SHELF260=96 -DOWN_LAB_SHARE261=1 -DOWN_LAB_WIDE262=1 -DOWN_LAB_SHORT276=1)
 sed '/^long complete170=0;$/,$d' "$h/native170.inc" > build/native262/native-head195.inc
 grep -q 'void bind170(' build/native262/native-head195.inc
 run_test() {

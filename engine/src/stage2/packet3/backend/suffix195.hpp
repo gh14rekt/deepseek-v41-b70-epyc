@@ -59,7 +59,13 @@ constexpr unsigned proof_min=2*block+1;
 #endif
 constexpr bool index228(long at,int rows,int si,int slot,int direct,int scored,const long *lengths) {
     if(at<0 || at>=long(floor) || !native_at(size_t(at)) ||
+#ifdef OWN_LAB_SHORT276
+       // The rest of a prompt on one more tile: whole groups of eight rows.
+       !(rows==int(block) || rows==int(align) ? at%rows==0 :
+         at>=long(block) && at%block==0 && rows>=96 && rows<int(block) && rows%8==0) || !lengths ||
+#else
        (rows!=int(block) && rows!=int(align)) || at%rows || !lengths ||
+#endif
        slot<0 || slot>=8 || si!=(slot<3?slot:3))return false;
     const bool fill=direct==rows && scored==0;
     if(!fill && !(scored==rows && direct==0))return false;
@@ -154,7 +160,13 @@ static_assert(!native_at(0) && !native_at(mixed228) && !large218(mixed228));
 // exactly as it would run with all groups on the verifier. Four shapes.
 constexpr unsigned keep245=8, least245=96;
 constexpr unsigned ragged245(size_t at,size_t n,unsigned cap) {
-    if(at<floor || !native_at(at) || at%block || n<=at || n>cap183::prompt || n>=cap ||
+#ifdef OWN_LAB_SHORT276
+    // Behind one committed ring. The tile at 1024 stays with the verifier.
+    constexpr unsigned from=block;
+#else
+    constexpr unsigned from=floor;
+#endif
+    if(at<from || !native_at(at) || at%block || n<=at || n>cap183::prompt || n>=cap ||
        at>cap183::prompt-block || n-at>block || n-at<=least245) return 0;
     return unsigned(n-at-1)/keep245*keep245;
 }

@@ -137,7 +137,7 @@ void arm108(long rid) {
 #ifdef OWN_LAB_WIDE262
     // An append must equal the native tiles bit for bit. Those use the exact
     // expert and shared kernels, so its spans do too. Fresh prompts keep theirs.
-    const bool exact262=serve184::active(rid).base!=0 && !coarse262;
+    const bool exact262=serve184::active(rid).joined && !coarse262;
 #else
     constexpr bool exact262=false;
 #endif
@@ -281,6 +281,12 @@ void cancel184(){
 }
 #ifdef OWN_LAB_WIDE262
 bool poison262=false;   // boot proof only: old upper windows become garbage
+// The only owner, wherever the last step of another one was bound.
+bool alone276() const {
+    const auto l=arena83.get(0);
+    return safe76 && !l.begin && l.limit && !l.owner && !arena83.get(1).limit &&
+           !arena83.get(2).limit && !arena83.get(3).limit;
+}
 bool sole262() const {
     const auto l=arena83.get(0);
     return safe76 && !bound76 && !l.begin && l.limit && !l.owner && !arena83.get(1).limit &&
@@ -291,7 +297,7 @@ bool sole262() const {
 // cache. The remaining rows continue on the ordinary tiles and verifier.
 void close262(){
     const long rid=request115;
-    if(!serve184::booted || rid!=serve184::fast || !base262() || !safe76 || !use115 || !span98.limit ||
+    if(!serve184::booted || rid!=serve184::fast || !serve184::active(rid).joined || !safe76 || !use115 || !span98.limit ||
        borrowed95.limit || packed78 || active36 || mt_heads || mt_n || bound76 || skip_head ||
        span120!=spans120() || pos!=grid171().end() || comp_ids.size()!=size_t(pos) || !eng_ahead.empty())
         throw std::runtime_error("262 unfinished append");

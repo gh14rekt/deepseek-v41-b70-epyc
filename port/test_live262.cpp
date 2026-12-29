@@ -16,6 +16,9 @@ int main(){
     w.on233=false;w.enabled195=true;w.first228=128;
     w.proof239();
     w.proof245();
+#ifdef OWN_LAB_SHORT276
+    w.first228=suffix195::zero261;w.proof245();w.first228=128;       // with the partial tiles below 4096
+#endif
 #ifdef OWN_LAB_HEAD267
     w.proof267();
     assert(be.heads267==(120-suffix195::least267)/8+4 && !w.on267 && !w.proofing267);
@@ -24,11 +27,15 @@ int main(){
     w.proof260();
     assert(be.renamed260>=1 && be.alone>=1);
     be.rule235=false;
-    w.proof262();
+    w.on245=false;w.proof262();w.on245=true;
 #if __has_include("notes262.inc")
     constexpr unsigned spans=10;            // two more appends are measured
 #else
+#ifdef OWN_LAB_SHORT276
+    constexpr unsigned spans=15;
+#else
     constexpr unsigned spans=8;
+#endif
 #endif
 #else
     // The short start: same settings, one case per path.
@@ -39,7 +46,11 @@ int main(){
     w.on233=true;w.on245=true;be.rule235=true;
     w.proof260(true);
     assert(be.renamed260>=1);
+#ifdef OWN_LAB_SHORT276
+    constexpr unsigned spans=3;
+#else
     constexpr unsigned spans=2;
+#endif
 #endif
     be.rule235=true;
     assert(be.closed262==spans && w.on262 && !w.proofing262 && !be.poison262);
@@ -62,6 +73,30 @@ int main(){
         reset();go(1,0,8192,1);all(0);go(2,0,8192+1024,1);all(0);assert(!be.closed262 && lane(0).visits195);
         reset();go(1,0,8192,1);all(0);go(2,0,8192+1025,1);all(0);assert(be.closed262==1 && lane(0).last195==1 && !lane(0).visits195);
         reset();go(1,0,8192,1);all(0);go(2,0,8192+4097,1);all(0);assert(be.closed262==1 && lane(0).last195==1 && !lane(0).visits195);
+#ifdef OWN_LAB_SHORT276
+        // Fresh prompts below 4096: one span, then ordinary tiles, every row once.
+        const unsigned gate276=w.first228;w.first228=suffix195::zero261;
+        for(unsigned n:{1280u,1281u,1500u,2048u,2305u,3000u,4095u}){
+            reset();go(1,0,n,1);all(0);
+            assert(be.closed262==(n>=1281) && lane(0).spans262==(n>=1281) && be.comp_ids==std::vector<int>(n,7) && lane(0).held.size()==n);
+            assert(lane(0).tails245==unsigned((n-1)%128>=96));
+        }
+        // The one after 4096 keeps its own path.
+        reset();go(1,0,4096,1);all(0);assert(!be.closed262);
+        // An idle neighbour is parked first, and its conversation comes back.
+        reset();go(1,1,6001,1);all(1);go(2,0,2000,1);all(0);
+        assert(be.closed262==1 && lane(1).host198 && lane(1).held.size()==6001 && be.comp_ids==std::vector<int>(2000,7));
+        go(3,1,6101,1);assert(lane(1).used==6001);all(1);assert(lane(1).held.size()==6101);
+        // The same external owner in another lane moves to lane zero.
+        reset();go(1,0,900,1);all(0);go(2,2,1900,1);assert(!w.lane184[2]);all(2);assert(be.closed262==1 && lane(2).held.size()==1900);
+        // A busy neighbour or one arriving before the pass: tiles only.
+        reset();go(1,1,900,400);all(1);assert(lane(1).anchor>=0);
+        go(2,0,2000,1);assert(!lane(0).wide262);while(lane(0).rid && lane(0).anchor<0)w.prefill(w.lane184[0],false);
+        assert(!be.closed262 && lane(0).held.size()==2000);
+        reset();go(1,0,2000,1);assert(lane(0).wide262);while(lane(0).rid && lane(0).anchor<0)w.prefill(w.lane184[0],false);
+        assert(!be.closed262 && !lane(0).wide262 && lane(0).held.size()==2000);
+        w.first228=gate276;
+#endif
         // A decoding client between passes: the rest runs on shared tiles.
         reset();go(1,0,5001,1);all(0);go(2,0,40001,400);
         while(!be.closed262)w.prefill(w.lane184[0],true);

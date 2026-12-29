@@ -91,11 +91,12 @@ struct Model {
     bool rule235=false;
 #endif
     unsigned closed262=0;
+    bool alone276()const{return safe && pool.get(0).limit && !pool.get(0).begin && !pool.get(1).limit && !pool.get(2).limit && !pool.get(3).limit;}
     bool sole262()const{return safe && !owner && pool.get(0).limit && !pool.get(0).begin && !pool.get(1).limit && !pool.get(2).limit && !pool.get(3).limit;}
     void close262(){
         assert(safe && core && active && !borrowed && !owner && profile==serve184::fast);
         const auto &p=serve184::active(profile);
-        assert(p.base>=4096 && p.base%256==0 && comp_ids.size()==p.aligned && p.aligned<p.tokens);
+        assert(p.joined && (p.base>=4096 || (!p.base && p.spans==1 && p.aligned>=1280 && p.aligned<4096)) && p.base%256==0 && comp_ids.size()==p.aligned && p.aligned<p.tokens);
         core=active=false;++closed262;clean184();
     }
 #endif

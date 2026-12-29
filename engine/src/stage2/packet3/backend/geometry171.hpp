@@ -20,13 +20,18 @@ struct Geometry {
     // A short append is one incomplete span that is also the last one. Its
     // slots stand for the newest columns of a complete one.
     static constexpr int short262=4;
+#ifdef OWN_LAB_SHORT276
+    static constexpr int least=int(serve184::Shape::least276);
+#else
+    static constexpr int least=16;
+#endif
     explicit constexpr Geometry(int b,int split=0,int from=0):blocks(b),spans(0),k(0),divided(split!=0),base(from) {
 #ifdef OWN_LAB_CAP183
         constexpr int most=int(cap183::prompt/256);
 #else
         constexpr int most=512;
 #endif
-        if(b<(from?short262:16) || b>most || (divided && (b%16 || b<32 || b>496 || split<1 || split>15)))
+        if(b<(from?short262:least) || b>most || (divided && (b%16 || b<32 || b>496 || split<1 || split>15)))
             throw std::runtime_error("171 block count");
         if(from<0 || from%256 || from>256*(most-b) || (from && (divided || from<4096)))
             throw std::runtime_error("262 span base");
@@ -70,6 +75,13 @@ struct Geometry {
         if(layer>=40)throw std::runtime_error("262 band layer");
         const int need=128+(39-layer)*127, first=(4096-need)/256/2*2-(16-last());
         return first>0 ? first/2*2 : 0;
+    }
+    // Slots of the reused selections above L20 whose lists are still short.
+    // Only a fresh prompt below a complete span runs any of them.
+    constexpr int fills() const {
+        int n=0;
+        if(!base && blocks<16)for(int l=24;l<40;l+=4)n+=band(l)<2?2-band(l):0;
+        return n;
     }
     constexpr int lost(int layer=40) const {
         int n=0;

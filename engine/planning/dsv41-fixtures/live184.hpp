@@ -718,6 +718,11 @@ struct Live86 {
         q.ragged245=on245 && enabled195 && !lab93 && (!checking195 || proofing245) && q.used>=suffix195::floor &&
                     (exclusive195 || shared233);
         q.rshared245=q.ragged245 && shared233;
+#ifdef OWN_LAB_SHORT276
+        // Below the floor only for a client alone on the cards.
+        if(q.used<suffix195::floor)
+            q.ragged245=on245 && exclusive195 && solo57 && first228==suffix195::zero261 && (!checking195 || proofing245);
+#endif
 #endif
 #ifdef OWN_LAB_HEAD267
         q.head267=on267 && exclusive195 && solo57 && bool(q.window195) && q.used>=suffix195::floor &&
@@ -744,7 +749,16 @@ struct Live86 {
         q.wide262=on262 && q.used && !u && exclusive195 && solo57 && (!checking195 || proofing262);
 #endif
         const serve184::Shape plan(n,q.left,q.cap,!busy,!q.used);
-        if(plan.spans){
+#ifdef OWN_LAB_SHORT276
+        // A fresh prompt below one complete span: one short span of the exact
+        // kernels, then the ordinary tiles. It needs the cards alone as well.
+        const bool short276=on262 && !q.used && exclusive195 && solo57 && (!checking195 || proofing262) &&
+            serve184::Shape::opening(n,q.left,q.cap,true).spans;
+        if(short276)q.wide262=true;
+#else
+        constexpr bool short276=false;
+#endif
+        if(plan.spans || short276){
             check(!q.used && !busy && q.held.empty(),"184 solo state");
 #ifdef OWN_LAB_PARK198
             // Park once, even across consecutive exclusive prompts. A fresh
@@ -770,9 +784,11 @@ struct Live86 {
             }
             u=lane184[ext];
             check(!u,"184 owner remap");
-            serve184::select(plan);
-            q.tail95=q.wide98=true;
-            q.aligned.assign(q.input.begin(),q.input.begin()+plan.aligned);
+            if(plan.spans){
+                serve184::select(plan);
+                q.tail95=q.wide98=true;
+                q.aligned.assign(q.input.begin(),q.input.begin()+plan.aligned);
+            }
         }
         if(!q.used){
 #ifdef OWN_LAB_PARK198
@@ -881,8 +897,21 @@ struct Live86 {
         if(!s.wide262)return false;
         if(u || !solo || !deferred184.empty()){s.wide262=false;return false;}
         if(s.used%256)return false;
+#ifdef OWN_LAB_SHORT276
+        const bool opening=!s.used;
+        const auto plan=opening ? serve184::Shape::opening(unsigned(s.input.size()),unsigned(s.left),unsigned(s.cap),true) :
+            serve184::Shape::extend(unsigned(s.used),unsigned(s.input.size()),unsigned(s.left),unsigned(s.cap),true);
+        if(!plan.spans || !(opening ? be.alone276() : be.sole262())){s.wide262=false;return false;}
+        if(opening){
+            // Clears the windows and the cursors, as before a first tile.
+            be.bind76(0,true,true,2048,s.cap-1,1);
+            be.drain76();
+            check(be.sole262(),"276 fresh owner");
+        }
+#else
         const auto plan=serve184::Shape::extend(unsigned(s.used),unsigned(s.input.size()),unsigned(s.left),unsigned(s.cap),true);
         if(!plan.spans || !be.sole262()){s.wide262=false;return false;}
+#endif
         check(plan.base==s.used && plan.aligned<s.input.size() && !s.wide98 && !s.tail95 && s.anchor<0 &&
               s.aligned.empty() && s.held.size()==s.used,"262 append state");
         const auto t=std::chrono::steady_clock::now();

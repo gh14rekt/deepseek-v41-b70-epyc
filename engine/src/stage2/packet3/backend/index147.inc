@@ -119,6 +119,7 @@ void end147(long rid) {
 #ifdef OWN_LAB_BAND166
                 -offset166(4*i+8)
 #endif
+                -upper276(4*i+8)
                 :blocks-(base262()?0u:i<3?4u:2u)))throw std::runtime_error("index147 layer coverage");
             count+=v.used[i];
         }
@@ -126,6 +127,7 @@ void end147(long rid) {
 #ifdef OWN_LAB_PUBLISH167
            -(deep167() && !base262()?2u-fills262():0u)
 #endif
+           +upper276()
             || v.sent!=(share147()?count:0) ||
            v.checks!=(proof147()?count:0) || v.query!=(localq147()?count:0))
             throw std::runtime_error("index147 incomplete");

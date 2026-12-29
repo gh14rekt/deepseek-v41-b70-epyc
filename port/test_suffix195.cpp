@@ -112,6 +112,24 @@ static void test228(){
         assert(!index228(a,m,si,slot,direct,m-direct,lengths));
         ++seen;
     }
+#if defined(OWN_LAB_SHORT276) && defined(OWN_LAB_RAGGED245)
+    // Partial tiles behind the first ring: every grid point but 1024, whole
+    // groups of eight, and never a mix of direct and scored rows.
+    for(unsigned a=0;a<4096;a+=8)for(unsigned n=a+1;n<=a+140;++n){
+        const unsigned rows=ragged245(a,n,65536);
+        const bool want=a>=128 && a%128==0 && a!=1024 && n-a>96 && n-a<=128;
+        assert(bool(rows)==want);
+        if(!want)continue;
+        assert(rows%8==0 && rows>=96 && a+rows<n && n-a-rows<=8);
+        for(int slot=0;slot<8;++slot){
+            const int si=std::min(3,slot);
+            long lengths[128]{};int direct=0;
+            for(unsigned i=0;i<rows;++i){lengths[i]=(a+i+1)/(si==3?1:2);direct+=lengths[i]<=512;}
+            assert(index228(a,int(rows),si,slot,direct,int(rows)-direct,lengths));
+            assert(!index228(a+8,int(rows),si,slot,direct,int(rows)-direct,lengths) && !index228(a,int(rows)-1,si,slot,direct,int(rows)-1-direct,lengths));
+        }
+    }
+#endif
     std::cout<<"228 short plans "<<pairs<<" index sets "<<seen<<" OK\n";
 }
 #endif

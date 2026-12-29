@@ -73,10 +73,22 @@ void proof245(){
         return result;
     };
 
+#ifdef OWN_LAB_SHORT276
+    constexpr size_t tails245=8;
+#else
+    constexpr size_t tails245=5;
+#endif
     // Tail, window followed by tail and a fresh odd prefix followed by
     // short verifier groups. Resume on the same lease without rebuilding.
-    for(auto shape:std::array<std::array<unsigned,4>,5>{{
-           {4096,103,96,1},{4096,111,104,129},{4096,120,112,0},{4097,382,120,700},{4096,384,120,0}}}){
+    for(auto shape:std::array<std::array<unsigned,4>,tails245>{{
+           {4096,103,96,1},{4096,111,104,129},{4096,120,112,0},{4097,382,120,700},{4096,384,120,0}
+#ifdef OWN_LAB_SHORT276
+           ,{128,104,96,1},{640,376,112,0},{1408,112,104,1}      // direct lists, both kinds, selections only
+#endif
+           }}){
+#ifdef OWN_LAB_SHORT276
+        if(shape[0]<suffix195::floor && first228!=suffix195::zero261)continue;
+#endif
         const unsigned held=shape[0],n=held+shape[1],rows=shape[2],extra=shape[3];
         typename Model::Proof195 one,two;
         std::vector<int> continuation;
