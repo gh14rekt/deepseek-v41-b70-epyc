@@ -3,6 +3,7 @@
 struct alignas(64) Token159 {
     unsigned next=0, width=0, lists=0, owned=0, limited=0, writes=0, reads=0, checked=0;
     unsigned rounds[4]{};
+    unsigned brief[4]{}, step=0;   // rounds below 4096: every rank keeps the ordinary lists
     unsigned attn=0;
     long pos=-1;
     int rows[8]{};
@@ -23,6 +24,17 @@ struct alignas(64) Token159 {
 #else
     static bool selected(long rid) { return proof(rid) || rid==1040 || rid==1090; }
 #endif
+    // Below 4096 positions no token owns a list. The round still counts for
+    // the checks of the borrowed cache and of the finish exchange.
+    void below(int c, int L, int slot, unsigned m, long p) {
+        constexpr int layers[]={2,8,14,20,24,28,32,36};
+        if(c<0 || c>=8 || slot<0 || slot>=8 || unsigned(slot)!=step || layers[slot]!=L ||
+           m<2 || m>8 || m%2 || p<0 || p>=4096 || lists || next || (slot ? p!=pos || m!=width : p<=pos))
+            throw std::runtime_error("159 short round order");
+        if(!slot){pos=p;width=m;++brief[m/2-1];}
+        step=(step+1)%8;
+    }
+    unsigned total(unsigned j) const { return rounds[j]+brief[j]; }
     void visit(int c, int L, int slot, unsigned m, long p, const int *lens, long lmax,
                bool ccm, unsigned oa) {
         constexpr int layers[]={2,8,14,20,24,28,32,36};
@@ -32,7 +44,7 @@ struct alignas(64) Token159 {
 #else
            m<2 || m>8 || m%2 || p<4096 || p>132096 || p+long(m)>132096 ||
 #endif
-           !lens || !oa || (lists && oa<=attn))
+           !lens || !oa || step || (lists && oa<=attn))
             throw std::runtime_error("159 index order");
         if(!slot) {
             if(p<=pos)throw std::runtime_error("159 repeated round");

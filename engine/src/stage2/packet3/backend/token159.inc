@@ -78,7 +78,7 @@ void end159(long rid) {
             if(unsigned(c)<2*j+2)local+=v.rounds[j];
         }
 #ifdef OWN_LAB_CAP183
-        if((count && !Token159::selected(rid)) || v.lists!=8*count || v.next ||
+        if((count && !Token159::selected(rid)) || v.lists!=8*count || v.next || v.step ||
            v.owned!=8*local || v.writes!=local || v.reads!=4*local ||
            v.limited>v.reads || (serve184::current.tokens>=16384 && v.limited!=v.reads) ||
 #else

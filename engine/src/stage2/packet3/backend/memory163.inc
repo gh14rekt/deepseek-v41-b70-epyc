@@ -105,7 +105,7 @@ void audit163(long rid) {
 #endif
         const auto &t=tokens159[c];
         unsigned count=0;
-        for(auto n:t.rounds)count+=n;
+        for(unsigned j=0;j<4;j++)count+=t.total(j);
 #ifdef OWN_LAB_RETENTION174
         if(replace174() && !arm)throw std::runtime_error("174 mixed cache required");
         unsigned visits=0;

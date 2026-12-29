@@ -19,6 +19,9 @@
 #endif
 #include <chrono>
 #endif
+#ifdef OWN_LAB_COPY277
+#include "copy277.hpp"
+#endif
 #include "kv83.hpp"
 #include <shape184.hpp>
 #include "geometry171.hpp"

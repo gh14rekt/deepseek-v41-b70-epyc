@@ -35,3 +35,28 @@
         }
         return s;
     }
+#ifdef OWN_LAB_COPY277
+    // The whole conversation as the target writes it. Copies are kept as far as they agree with it.
+    std::vector<int> script277;
+    unsigned copied277=0,drafted277=0;
+    Spec spec79(int n,int width,const int *a,const std::vector<int32_t>& map,int eos,unsigned const *owners,
+                const int *limits,bool solo,sample231::Stream *const *streams,copy277::Draft *d){
+        if(!d || script277.empty()) return spec79(n,width,a,map,eos,owners,limits,solo,streams);
+        assert(n==1 && solo && !owners[0] && safe && limits[0]>0);
+        bind76(0,false,false,2048);
+        const auto at=comp_ids.size();
+        assert(at+1<script277.size() && a[0]==script277[at]);
+        d->used=limits[0]>=copy277::width && copy277::take(*d,false);
+        d->asked=!d->used;
+        ++(d->used?copied277:drafted277);
+        Spec s{};s.verified_width=8;s.keep[0]=0;
+        do {
+            const auto k=s.keep[0]++;
+            comp_ids.push_back(script277[at+k]);
+            s.predictions[k]=script277.at(at+k+1);
+            if(!d->used || s.keep[0]==limits[0])break;
+        } while(s.keep[0]<8 && d->copy[s.keep[0]-1]==s.predictions[s.keep[0]-1]);
+        drain76();
+        return s;
+    }
+#endif

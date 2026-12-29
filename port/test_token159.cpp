@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include <algorithm>
+#include <tuple>
 #include "token159_plan.inc"
 
 template<typename F>
@@ -66,5 +67,30 @@ int main(){
             if(m<8)std::copy(saved,saved+8,rank);
         }
     }
+    // A conversation that starts below 4096 and grows past it: ordinary lists first, owners after that.
+    T v;long p=18;
+    auto below=[&](T &x,int s,unsigned m,long q){x.below(0,layers[s],s,m,q);};
+    auto owned=[&](T &x,int s,unsigned m,long q){
+        int L=layers[s],lens[8]{};
+        for(unsigned t=0;t<m;t++)lens[t]=(q+t+1)/(L<20?2:1);
+        x.visit(0,L,s,m,q,lens,lens[m-1],false,++attn);
+    };
+    unsigned want[4]{},w=0;
+    for(;p<4096;p+=1+w%7,++w){
+        const unsigned m=2*(w%4+1);
+        for(int s=0;s<8;s++){
+            for(auto [t,n,q]:{std::tuple(s+1,m,p),std::tuple(s,m+1,p),std::tuple(s,10u,p),std::tuple(s,m,4096l),std::tuple(s,m,p-1)})
+                if(t<8)reject([&]{auto x=v;x.pos=std::max(x.pos,p-1);below(x,t,n,q);});
+            if(s){reject([&]{auto x=v;owned(x,0,m,4096);});reject([&]{auto x=v;below(x,s,m==8?2:m+2,p);});}
+            below(v,s,m,p);
+        }
+        ++want[m/2-1];
+        for(unsigned j=0;j<4;j++)assert(v.total(j)==want[j] && !v.rounds[j]);
+        assert(!v.step && !v.lists && !v.owned);
+    }
+    for(int s=0;s<8;s++)owned(v,s,4,p);
+    ++want[1];
+    for(unsigned j=0;j<4;j++)assert(v.total(j)==want[j] && v.rounds[j]==(j==1));
+    reject([&]{auto x=v;below(x,0,4,4095);});       // never back to the short form
     puts("PASS token159 all widths, length boundaries, order, owner and stale-state guards");
 }

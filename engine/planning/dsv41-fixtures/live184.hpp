@@ -28,6 +28,9 @@ struct Live86 {
         unsigned five=0,seven=0,multi=0;
 #ifdef OWN_LAB_BORROW217
         bool eligible217=false;
+#ifdef OWN_LAB_COPY277
+        bool short277=false;      // eligible with less than 4096 kept positions
+#endif
         unsigned verifier217=0;
 #ifdef OWN_LAB_PROBE217
         unsigned bins217[4]{},count217=0;
@@ -101,6 +104,10 @@ struct Live86 {
     long force276=0;
 #endif
 #endif
+#ifdef OWN_LAB_COPY277
+    const char *file277="/src/build/copy277";
+    copy277::State copier277;
+#endif
     std::vector<std::pair<long,std::string>> deferred184;
 #ifdef OWN_LAB_PARK198
     // A cold fast prompt must start with an exclusive arena. Do not feed
@@ -160,6 +167,9 @@ struct Live86 {
 #endif
     void resume217(Slot &s) {
         if(!be.can217(s.cap) || !be.candidate198(0,s.cap,s.held,map))return;
+#ifdef OWN_LAB_COPY277
+        if(s.short277 && !be.sole262())return;      // parked neighbours keep their leases
+#endif
 #ifdef OWN_LAB_PROBE217
         // Isolated fixture driver only. A-B-C-C-B-A, no API knob.
         constexpr unsigned order[]={0,1,2,2,1,0};
@@ -335,6 +345,15 @@ struct Live86 {
     }
     void end(Slot &s,const char *reason) {
         release184(s);
+#ifdef OWN_LAB_COPY277
+        if(copier277.rid==s.rid) {
+            const auto &c=copier277;
+            if(c.mode)std::fprintf(stderr,"copy277 mode=%d min=%d rounds=%llu copied=%llu skipped=%llu kept_copied=%llu kept_other=%llu\n",
+                c.mode,c.least,(unsigned long long)c.rounds,(unsigned long long)c.copied,(unsigned long long)c.skipped,
+                (unsigned long long)c.kept_copied,(unsigned long long)c.kept_other);
+            copier277.rid=0;
+        }
+#endif
 #ifdef OWN_LAB_SAMPLE231
         if(s.sampling231.enabled()) {
             const auto &c=s.sampling231.counts;
@@ -888,6 +907,12 @@ struct Live86 {
 #ifdef OWN_LAB_C16_236
         be.policy240(busy && (checking195 ? (proofing233 && on233) : allow240),false);
 #endif
+#ifdef OWN_LAB_COPY277
+        // Alone on the cards in lane zero, below the span planner: the answer may use the verifier cache too.
+        if(!q.eligible217 && !u && !busy && !lab93 && !checking195 && solo57 && !plan.spans && q.used<4096 &&
+           q.left>=128 && deferred184.empty() && copy277::Settings::read(file277).cache)
+            q.eligible217=q.short277=true;
+#endif
         slots[u]=std::move(q);
         policy.rate[u]=.84;
     }
@@ -1425,6 +1450,29 @@ struct Live86 {
             }
         }
     }
+#ifdef OWN_LAB_COPY277
+    static long long clock277() {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    template<class R> void note277(const copy277::Draft &d,const R &r,long long find,long long ns) {
+        copier277.done(d,r.keep[0]);
+#ifdef OWN_LAB_TRACE277
+        // Test builds with public text only: one line per round, with token numbers.
+        std::string line="round277 rid="+std::to_string(copier277.rid)+" used="+std::to_string(int(d.used))+
+            " asked="+std::to_string(int(d.asked))+" match="+std::to_string(d.match)+" need="+std::to_string(d.need)+
+            " agree="+std::to_string(d.agree)+" dwidth="+std::to_string(d.dwidth)+" width="+std::to_string(r.verified_width)+
+            " keep="+std::to_string(r.keep[0])+" find_ns="+std::to_string(find)+" ns="+std::to_string(ns)+
+            " draft_ns="+std::to_string(r.draft_ns)+" bytes="+std::to_string(r.bytes)+" ids=";
+        auto list=[&](const auto *p,int n){for(int j=0;j<n;++j)line+=(j?",":"")+std::to_string(p[j]);};
+        list(r.predictions,r.keep[0]);line+=" copy=";list(d.copy,d.match?copy277::rows:0);
+        line+=" guess=";list(d.guess,d.asked?copy277::rows:0);line+=" score=";list(d.score,d.asked?copy277::rows:0);
+        std::fprintf(stderr,"%s\n",line.c_str());
+#else
+        (void)find;(void)ns;
+#endif
+    }
+#endif
     void decode_turn86(const std::string &mode) {
 #ifdef OWN_LAB_SHARE233
         const long long start233=clock233();
@@ -1461,7 +1509,25 @@ struct Live86 {
             auto &sampling=slots[owners[j]].sampling231;
             if(sampling.enabled())streams[j]=&sampling;
         }
+#ifdef OWN_LAB_COPY277
+        copy277::Draft copy;
+        const bool copies=gated && !checking195 && owners[0]==0 && !slots[0].held.empty();
+        long long find277=0;
+        if(copies) {
+            auto &s=slots[0];
+            if(copier277.rid!=s.rid)copier277.start(s.rid,file277);
+            if(copier277.mode) {
+                find277=clock277();
+                copy=copier277.ask(s.held,s.anchor);
+                find277=clock277()-find277;
+            }
+        }
+        const long long start277=clock277();
+        auto r=be.spec79(n,w,anchors,map,eos,owners,limits,gated,streams,copy.mode?&copy:nullptr);
+        if(copy.mode)note277(copy,r,find277,clock277()-start277);
+#else
         auto r=be.spec79(n,w,anchors,map,eos,owners,limits,gated,streams);
+#endif
 #else
         auto r=be.spec79(n,w,anchors,map,eos,owners,limits,gated);
 #endif
@@ -1502,6 +1568,9 @@ struct Live86 {
             if(n>1)++slot.multi;
             else if(w==8)++slot.seven;
             else if(w==6)++slot.five;
+#ifdef OWN_LAB_COPY277
+            if(!copy.used)        // the policy for several clients is about the draft
+#endif
             policy.update(owners[j],r.keep[j],w,limits[j]);
             emit(slots[owners[j]],r.predictions+w*j,r.keep[j]);
         }

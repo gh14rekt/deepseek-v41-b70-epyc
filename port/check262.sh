@@ -39,5 +39,12 @@ live=(-DOWN_LAB_SAMPLE231 -DOWN_LAB_SHARE233 -DOWN_LAB_CONE235 -DOWN_LAB_PROMOTE
       -DOWN_LAB_HEAD267=${HEAD_ROWS:-24})
 run_test live262 "${live[@]}" & pids+=($!)
 run_test live276 "${live[@]}" -DOWN_LAB_APPROX276=1 & pids+=($!)
+run_test copy277 & pids+=($!)
+for t in token159 mhc162; do
+    (g++ -std=c++20 -Wall -Wextra -Werror -Wno-psabi -O1 -fsanitize=undefined,address -fno-sanitize-recover=all -I"$h" \
+        "port/test_$t.cpp" -o "build/test-$t-262" && "build/test-$t-262" </dev/null >"build/log/$t-262.log" 2>&1 && echo "$t OK") & pids+=($!)
+done
+run_test live277 "${live[@]}" -DOWN_LAB_APPROX276=1 -DOWN_LAB_COPY277=1 & pids+=($!)
+OUT=live276-copy277 run_test live276 "${live[@]}" -DOWN_LAB_APPROX276=1 -DOWN_LAB_COPY277=1 & pids+=($!)
 OUT=live262-full run_test live262 "${live[@]}" -DOWN_LAB_FULLBOOT & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done

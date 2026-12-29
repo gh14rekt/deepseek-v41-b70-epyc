@@ -81,6 +81,9 @@ Round79 spec79(int n,int width,const int *anchors,const std::vector<int32_t>& ma
 #ifdef OWN_LAB_SAMPLE231
     ,sample231::Stream *const *streams=nullptr
 #endif
+#ifdef OWN_LAB_COPY277
+    ,copy277::Draft *draft277=nullptr
+#endif
     ) {
     if(solo57 && (n!=1 || width!=8 || !limits || !o.live66))
         throw std::runtime_error("invalid solo57 shape");
@@ -147,6 +150,12 @@ Round79 spec79(int n,int width,const int *anchors,const std::vector<int32_t>& ma
 #ifdef OWN_LAB_MODES108
         if(solo57 && lab108() && depth108==5)guesses=5;
 #endif
+#ifdef OWN_LAB_COPY277
+        // The copy needs a full block. The anchor check above leaves room for it, the solo arenas also bound it below.
+        if(!solo57 || limits[0]<copy277::width)draft277=nullptr;
+        if(draft277 && copy277::take(*draft277,false))draft277->used=true;
+        else
+#endif
         draft_tp(anchors[u],raw,guesses,score);
         if(solo57)width=guesses==5 ? 6 : solo_width88(score,limits[0]);
 #ifdef OWN_LAB_MODES108
@@ -178,6 +187,31 @@ Round79 spec79(int n,int width,const int *anchors,const std::vector<int32_t>& ma
 #else
         if(solo57 && lab108())width=narrow128(width,score,request115);
 #endif
+#endif
+#ifdef OWN_LAB_COPY277
+        if(draft277) {
+            auto &d=*draft277;
+            d.asked=!d.used;
+            if(d.asked) {
+                d.dwidth=width;
+                std::copy_n(raw,copy277::rows,d.guess);
+                std::copy_n(score,copy277::rows,d.score);
+                while(d.match && d.agree<guesses && d.copy[d.agree]==raw[d.agree])++d.agree;
+                d.used=copy277::take(d,true);
+            }
+            if(d.used) {
+                width=copy277::width;
+#ifdef OWN_LAB_SERVE184
+                unsigned limit277=lab108() ? borrowed95.limit : 0;
+#ifdef OWN_LAB_BORROW217
+                if(width217)limit277=arena83.get(0).limit;
+#endif
+                if(limit277)width=serve184::bounded185(width,pos,cap183::large(limit277)?cap183::whole:cap183::lease);
+#endif
+                std::copy_n(d.copy,copy277::rows,raw);
+                std::fill_n(score,copy277::rows,1.f);
+            }
+        }
 #endif
         r.tokens[i]=anchors[u];
         for(int j=1;j<width;++j) {

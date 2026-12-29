@@ -1937,6 +1937,14 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
     constexpr unsigned end187=0;
 #endif
     const long pos = bpos(); // (OWN_PX: the half's first position; else the member pos)
+#ifdef OWN_LAB_TOKEN159
+    // One owner per token only where every list of the round is long.
+    const bool verify159=borrowed95.limit && Token159::selected(request115), below159=verify159 && pos<4096;
+    if(below159) {
+        if(split || px_tok || packed78 || dr_step || !mt_heads || active36)throw std::runtime_error("159 short round");
+        tokens159[c].below(c,L,slot,unsigned(M),pos);
+    }
+#endif
     const Scratch &b = scm[c][px_tok];
     // (OWN_PX: the half's tokens' lists and layer-20 block lists; px_tok 0: the block's)
     int32_t *const cix = cidxm[c][slot] + (size_t)px_tok * 512;
@@ -2129,7 +2137,7 @@ void tpm_index(int L, int c, int si, bool yarn, int slot, bool split = false) {
     // Keep projection sizes, RoPE, ccm and qsel decisions for the whole
     // block. Only score/select is invoked with a single token on its owner.
     bool one159=false;
-    const bool take159=borrowed95.limit && Token159::selected(request115);
+    const bool take159=verify159 && !below159;
     const bool dual159=take159 && Token159::proof(request115);
     if(take159 && (carry || ms || sx || rb || px_tok || split || packed78 || dr_step ||
                    !mt_heads || active36 || nshort || M!=nlong || !blh || !rcd ||

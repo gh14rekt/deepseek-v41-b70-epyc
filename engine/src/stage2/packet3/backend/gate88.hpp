@@ -1,4 +1,7 @@
 #pragma once
+#ifdef OWN_LAB_COPY277
+#include "copy277.hpp"
+#endif
 #ifdef OWN_LAB_MATRIX165
 #include "order165.hpp"
 #ifdef OWN_LAB_X1173

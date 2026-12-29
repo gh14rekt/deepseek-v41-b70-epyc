@@ -58,7 +58,9 @@ void post162(int c,bool f,const float *pre,const float *post,const float *comb) 
 void end162(long rid) {
     for(int c=0;c<8;++c){
         auto &v=mhc162[c];
-        v.audit(c,rid,tokens159[c].rounds);
+        const auto &t=tokens159[c];
+        const unsigned ref[4]={t.total(0),t.total(1),t.total(2),t.total(3)};
+        v.audit(c,rid,ref);
         if(Mhc162::proof(rid)){
             unsigned err[192];
             qs[c].memcpy(err,errors162(c),sizeof err).wait_and_throw();
