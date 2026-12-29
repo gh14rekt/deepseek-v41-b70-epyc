@@ -4,9 +4,59 @@ This experimental SYCL port builds on [Steve Seguin’s tp135 engine](https://gi
 
 ## The live worker today
 
-**Release 275** is the current engine. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM. The last releases made it faster without changing an answer.
+**Release 277** is the current engine. It keeps up to four conversations on the cards, shares one 512K context pool between them and moves idle ones to host RAM.
 
-The table compares nine releases on the same 20 requests, each release straight after its start. All 20 answers are the same in every column.
+### Two variants
+
+| Branch | Release | Arithmetic |
+|---|---|---|
+| `main` (this one) | 277 | Can read prompts with rounded FP16 kernels and FP16 exchanges between the cards. The first token comes 20 to 29% sooner. Answers can be worded differently |
+| [`exact`](https://github.com/gh14rekt/deepseek-v41-b70-epyc/tree/exact) | 275 | None of the rounded code. Every speed change since release 263 returned the same bits as before |
+
+**If you need reproducible answers, use [`exact`](https://github.com/gh14rekt/deepseek-v41-b70-epyc/tree/exact).** It stays at release 275 and does not get the later speed changes.
+
+The rounded kernels are compiled into `main` but do nothing until you [switch them on](port/LIVE.md#release-277). They are used only while a prompt is read, never while an answer is written. The FP16 exchanges also need a request that has the cards to itself. The same prompt can therefore get one wording alone and another beside other users.
+
+In 140 coding tasks with unit tests both settings solved the same 120, and 125 answers were equal to the letter. That is one kind of task. Long conversations with many tool calls have not been compared for quality.
+
+"Exact" here means equal to the earlier releases of this port. Both variants read prompts with residual DPAS kernels, which already differ from a plain FP32 computation, see [a single coding request](#a-single-coding-request).
+
+### Releases 276 and 277
+
+Both settings ran in turns on one engine start, on eight cards.
+
+| Time to first token, fresh prompt | Off | On (`mode276` = 31) | Change |
+|---|---:|---:|---:|
+| 2K tokens | 2.63 s | 2.03 s | -23% |
+| 4.9K tokens | 4.70 s | 3.67 s | -22% |
+| 11.6K tokens | 8.03 s | 5.84 s | -27% |
+| 29K tokens | 17.01 s | 12.13 s | -29% |
+| 116K tokens | 64.72 s | 46.09 s | -29% |
+| 3.9K tokens added to 29K | 4.49 s | 3.50 s | -22% |
+
+| Writing speed, one user | Off | On (`copy277` = `3 16 1`) |
+|---|---:|---:|
+| Answer to a prompt below 4K tokens | 75 to 78 tok/s | 104 to 112 tok/s |
+| File edits through tool calls | 119 tok/s | 182 tok/s |
+| Repeating a passage, 145K tokens of context | 103 to 105 tok/s | 202 to 204 tok/s |
+| Repeating a passage, 387K tokens of context | 77 to 83 tok/s | 145 to 147 tok/s |
+| New text behind a prompt of 5K tokens | 96 tok/s | 95 tok/s |
+
+**What 277 changed**
+
+- **Drafts copied from the conversation.** When the last tokens of an answer occurred before, the engine proposes the text that followed them. The full model still checks every token, so a wrong copy costs time and never changes the answer. Edits and quotes gain, new text does not.
+- **A larger expert cache for answers to short prompts.** Long conversations had it already.
+
+**What 276 changed**
+
+- **Rounded prompt kernels and FP16 exchanges**, as described above. If a value in an exchange does not fit into FP16, the engine reads the prompt once more with the exact kernels before it sends anything.
+- **Short prompts in one span.** Fresh prompts of 1,281 to 4,095 tokens reach the first token 33 to 43% sooner. This change is exact and always on.
+
+Measurements and their limits: [rounded kernels](port/approx276/README.md), [FP16 exchanges and coding tasks](port/approx276/exchanges/README.md), [short prompts](port/evidence/short276/README.md), [copied drafts](port/copy277/README.md).
+
+### Up to release 275
+
+These releases made the engine faster without changing an answer. Release 275 is the one on the `exact` branch. The table compares nine releases on the same 20 requests, each release straight after its start. All 20 answers are the same in every column.
 
 | Workload | 263 | 266 | 268 | 269 | 271 | 272 | 273 | 274 | 275 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -27,7 +77,7 @@ The table compares nine releases on the same 20 requests, each release straight 
 
 Reading speed is the number of new tokens divided by the time to the first token. Releases 267 and 270 are not in the table: 267 changed only short additions, and 270 was a test version.
 
-**How to read it:** releases 271 and 272 run the same code for everything except the last incomplete block of a fresh prompt. Even so, 272 was 6 to 9% slower here on long prompts and long additions, so that much can come from one start to the next. Differences of a few percent between neighbouring columns say little. Each release was therefore also tested against the one before it, with old and new code in one build. Those results are listed below. From column 273 on there is also a hardware change: two of the cards moved to a slot with its own PCIe root.
+**How to read it:** releases 271 and 272 run the same code for everything except the last incomplete block of a fresh prompt. Even so, 272 was 6 to 9% slower here on long prompts and long additions, so that much can come from one start to the next. Differences of a few percent between neighbouring columns say little. Each release was therefore also tested against the one before it, with old and new code in one build. Those results are listed below. Releases 276 and 277 have not run these 20 requests. From column 273 on there is also a hardware change: two of the cards moved to a slot with its own PCIe root.
 
 **What 275 changed**
 

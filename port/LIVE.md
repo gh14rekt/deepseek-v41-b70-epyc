@@ -8,6 +8,34 @@ Measure time from request submission to first token, including time queued. For 
 
 On the reference TP8 machine, extending a 16K prefix by 4,097 tokens took 9.245 s solo and 18.078 s beside a decoder. In the mixed case the other stream's p95 gap was 0.670 s and its largest gap was 1.008 s. The [profile 250 results](evidence/live250/README.md) include controls, a growth test beyond 256K and measurement limitations.
 
+## Release 277
+
+Releases 276 and 277 still run profile 262. `bash port/compile-live.sh` compiles both sets of changes in. Two small files in `build/` of the running checkout switch them on. Without the files prompts are read with the exact kernels and nothing is copied.
+
+| File | Content | Effect | Changes answers |
+| --- | --- | --- | --- |
+| `build/mode276` | `31` | Prompts are read with rounded XMX kernels and FP16 exchanges between the cards | It can |
+| `build/copy277` | `3 16 1` | Drafts copied from the conversation, and the larger verifier cache for answers to short prompts | No |
+
+Write them after `@@READY`, so that the start checks run on the exact kernels, and make them readable for the user of the worker:
+
+```bash
+echo 31 > build/mode276
+echo "3 16 1" > build/copy277
+chmod 444 build/mode276 build/copy277
+```
+
+Remove them before the next start. The worker reads `mode276` at every admission. It refuses a request that would change the mode while another one is running, so change the file only on an idle worker. `copy277` counts from the next answer on. The numbers are explained on the pages for [`mode276`](approx276/exchanges/README.md) and [`copy277`](copy277/README.md).
+
+- **When they work.** The FP16 exchanges, the copies and the cache need a request that has the cards to itself. The rounded dense kernels run in every prompt block of more than 16 tokens, also beside other users. So the same prompt can get one wording alone and another beside others. Writing never uses `mode276`.
+- **Out of range.** If a value in an exchange does not fit into FP16, nothing of that answer reaches the client. The engine reads the prompt again with the exact kernels, which takes about as long as both readings together. This has not happened yet without a limit lowered on purpose. The dense kernels have no such check. Their largest input in a test was 116, and FP16 ends at 65,504.
+- **Known gap.** After several users a short prompt can land beside parked conversations and then gets neither the cache nor the copies, until a prompt of 4,096 or more tokens clears the cards.
+- **Checks.** The short start and the [acceptance run](copy277/README.md#acceptance) passed on the reference machine. The complete boot comparison of 277 has not run. For the short prompts of 276 it ran up to the checks of release 267 and found no difference.
+
+**The exact variant** is the branch [`exact`](https://github.com/gh14rekt/deepseek-v41-b70-epyc/tree/exact): release 275, without any of this code.
+
+Release 276 also reads fresh prompts of 1,281 to 4,095 tokens in one short span. This is always on, returns the same bits as before and brings the first token 33 to 43% sooner. [Measurements](evidence/short276/README.md).
+
 ## Release 275
 
 Release 275 still runs profile 262. It adds to release 274:
